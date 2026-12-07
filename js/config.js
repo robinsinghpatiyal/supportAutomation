@@ -113,7 +113,8 @@ export const BOT_LINES = {
   // S5, the suspension message; and a reply telling a suspended employer the account is fine
   suspended: /temporarily suspended due to a policy flag|temporarily suspend kar diya gaya/i,
   notBlocked: /account is not (?:blocked|suspended)|not been (?:blocked|suspended)|account block nahi/i,
-  // Job tips (the JOB PERFORMANCE template's Edit Job line), S160 and S75: in support hours a handoff follows them
+  // Job tips (the JOB PERFORMANCE template's Edit Job line), S160 and S75: before v123 a handoff followed them in
+  // support hours; from v123 they never bring a handoff in the same turn
   jobTips: /you can make these changes from edit job on your dashboard|you can filter the candidates who applied by|you can control how far candidates can be from your job location/i,
   // "Credits & Usage" is "Plans & Usage" for an apna Unlimited subscriber
   creditsUsage: /credits & usage/i,
@@ -123,7 +124,8 @@ export const BOT_LINES = {
 // Prompt versions: the evaluator is published with each prompt, so eval_version tells
 // which prompt a chat ran on. Dates are IST. A TODO value means that prompt is not live yet.
 export const RULES_LIVE_FROM = {
-  tipsThenHandoff: '2026-11-04', // bot v141 and later: job tips in support hours are followed by a handoff
+  tipsThenHandoff: '2026-11-04', // bot v141 and later: job tips in support hours are followed by a handoff (until v123)
+  v123: '2026-12-02', // job tips never bring a handoff in the same turn
   v124: '2026-12-04T16:15', // bot CSAT removed; platform CSAT took over
   v125: '2026-12-07T14:10',
   v126: 'TODO', // TODO: fill in the IST datetime (YYYY-MM-DDTHH:MM) when prompt v126 is published

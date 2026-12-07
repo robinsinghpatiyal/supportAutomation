@@ -745,7 +745,7 @@ const timedOut = makeChat({
 });
 assert.match(flowReasons(timedOut), /hand-back|though no agent joined/);
 
-// Job tips in support hours are followed by a handoff (from 4 Nov 2026)
+// Job tips in support hours are followed by a handoff (from 4 Nov 2026 until v123)
 const tipsPart = 'AI agent: Your Welder job is on the Classic plan and has received 4 leads so far.\n\n- Add perks\n\nYou can make these changes from Edit Job on your dashboard. Editing an active job may send it for a quick review.';
 const tipsOnly = makeChat({ parts: ['User: not getting applications', tipsPart], interactionDate: '2026-11-04T06:00:00.000Z' });
 assert.match(flowReasons(tipsOnly), /Job tips in support hours with no handoff/);
@@ -753,6 +753,20 @@ const tipsThenHandoff = makeChat({ parts: ['User: not getting applications', tip
 assert.doesNotMatch(flowReasons(tipsThenHandoff), /Job tips in support hours/);
 const tipsBeforeRule = makeChat({ parts: ['User: not getting applications', tipsPart], interactionDate: '2026-11-02T06:00:00.000Z' });
 assert.doesNotMatch(flowReasons(tipsBeforeRule), /Job tips in support hours/);
+// From v123 (eval_version, or 2 Dec 2026 without one) the tips never bring a handoff in the same turn
+const tipsHandoffV123 = makeChat({ parts: ['User: not getting applications', tipsPart, toolBlock('Request sent', 2000)], interactionDate: '2026-12-03T06:00:00.000Z', evalVersion: 'v123' });
+assert.match(flowReasons(tipsHandoffV123), /Handoff in the same turn as the tips/);
+assert.doesNotMatch(flowReasons(tipsHandoffV123), /Job tips in support hours/);
+const tipsOnlyV123 = makeChat({ parts: ['User: not getting applications', tipsPart], interactionDate: '2026-12-03T06:00:00.000Z', evalVersion: 'v123' });
+assert.doesNotMatch(flowReasons(tipsOnlyV123), /Job tips in support hours|Handoff in the same turn as the tips/);
+const tipsHandoffByDate = makeChat({ parts: ['User: not getting applications', tipsPart, toolBlock('Request sent', 2000)], interactionDate: '2026-12-02T06:00:00.000Z' });
+assert.match(flowReasons(tipsHandoffByDate), /Handoff in the same turn as the tips/);
+const tipsOnlyByDate = makeChat({ parts: ['User: not getting applications', tipsPart], interactionDate: '2026-12-02T06:00:00.000Z' });
+assert.doesNotMatch(flowReasons(tipsOnlyByDate), /Job tips in support hours/);
+const tipsHandoffV122 = makeChat({ parts: ['User: not getting applications', tipsPart, toolBlock('Request sent', 2000)], interactionDate: '2026-12-03T06:00:00.000Z', evalVersion: 'v122' });
+assert.doesNotMatch(flowReasons(tipsHandoffV122), /Handoff in the same turn as the tips|Job tips in support hours/);
+const tipsOnlyV122 = makeChat({ parts: ['User: not getting applications', tipsPart], interactionDate: '2026-12-03T06:00:00.000Z', evalVersion: 'v122' });
+assert.match(flowReasons(tipsOnlyV122), /Job tips in support hours with no handoff/);
 
 // ---------- Platform CSAT (v124) and handoff requests ----------
 const AFTER_V124 = '2026-12-05T06:00:00.000Z';

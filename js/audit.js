@@ -676,14 +676,22 @@ const RULES = {
       reasons.push('BlueMachines sent "Hope the support team has resolved your queries" though no agent joined (the handoff timed out or failed).');
     }
 
-    // In support hours the job tips (or S160, S75) go out and the same turn hands off, so the team follows up
-    if (c.inSupportHours && c.dateIST >= RULES_LIVE_FROM.tipsThenHandoff) {
+    // Job tips (or S160, S75) and a handoff in the same turn. From v123 the tips never bring a handoff:
+    // it comes only after a refusal or the same complaint again. Before v123, in support hours, the same
+    // turn handed off so the team followed up.
+    const tipsV123 = onOrAfter(c, 'v123');
+    if (tipsV123 || (c.inSupportHours && c.dateIST >= RULES_LIVE_FROM.tipsThenHandoff)) {
       c.messages.forEach((m, i) => {
         if (m.speaker !== 'Bot' || !BOT_LINES.jobTips.test(m.text)) return;
         let u = i - 1;
         while (u >= 0 && c.messages[u].speaker !== 'User') u--;
-        if (u < 0 || handoffIn(c, u, true).tool) return;
-        reasons.push(`Job tips in support hours with no handoff after them (the team follows up after the tips): "${snip(m.text)}"`);
+        if (u < 0) return;
+        const handedOff = handoffIn(c, u, true).tool;
+        if (tipsV123 && handedOff) {
+          reasons.push(`Handoff in the same turn as the tips: it should only come after a refusal or the same complaint again: "${snip(m.text)}"`);
+        } else if (!tipsV123 && !handedOff) {
+          reasons.push(`Job tips in support hours with no handoff after them (the team follows up after the tips): "${snip(m.text)}"`);
+        }
       });
     }
 
