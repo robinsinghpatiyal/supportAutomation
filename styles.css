@@ -247,6 +247,12 @@ textarea { width: 100%; min-height: 70px; border: 1px solid var(--border); borde
 .rules dt { font-weight: 650; margin-top: 14px; }
 .rules dd { margin: 4px 0 0; color: var(--ink-2); }
 
+.dash-block { margin-top: 20px; }
+.dash-block h3 { margin-bottom: 8px; }
+.dash-defs { margin: 8px 0 0; }
+.dash-defs dt { margin-top: 10px; }
+.dash-defs dd { margin: 2px 0 0; color: var(--ink-2); }
+
 @media (max-width: 900px) {
   .detail-grid, .two-col { grid-template-columns: 1fr; }
   main { padding: 16px; }

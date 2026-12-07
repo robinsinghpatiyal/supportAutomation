@@ -3,7 +3,7 @@
 
 import { parseExport, parseBlueMachinesExport, mergeConversations } from './data.js';
 import { runAudit, explicitlyResolved, turnForUserMessage } from './audit.js';
-import { summarize, daily, topIntents, topTags } from './metrics.js';
+import { summarize, daily, topIntents, topTags, dashboardKpis, DASHBOARD_FIELDS, DASHBOARD_GROUPS } from './metrics.js';
 import { CATEGORIES, THRESHOLDS, HANDOFF_REASONS, HANDOFF_RESULT_LABEL, HANDOFF_SOURCE_LABEL } from './config.js';
 import { dailyChart } from './chart.js';
 import { agentSummary, csatCounts, csatDaily, csatShareLabel, OUTCOME_LABEL, ANSWER_LABEL, NO_AGENT } from './agents.js';
@@ -425,6 +425,85 @@ function renderOverviewBody() {
     </div>
     ${loadedFilesHTML()}`;
   dailyChart(body.querySelector('#daily'), daily(convs));
+}
+
+function dashboardTileSub(k, d) {
+  if (k === 'totalResolved') return 'Employer typed in this range';
+  if (k === 'agentHandoff') return `${fmtPct(d.totalResolved ? (100 * d.agentHandoff) / d.totalResolved : null)} of handled`;
+  if (k === 'botResolved') return `${fmtPct(d.totalResolved ? (100 * d.botResolved) / d.totalResolved : null)} of handled`;
+  if (k === 'ooo') return `${fmtPct(d.totalResolved ? (100 * d.ooo) / d.totalResolved : null)} of handled · outside 9:00-19:00 IST`;
+  if (k === 'csatSent') return `${fmtPct(d.botResolved ? (100 * d.csatSent) / d.botResolved : null)} of bot resolved`;
+  if (k === 'csatSentInactive' || k === 'csatSentOnResolved') {
+    return `${fmtPct(d.csatSent ? (100 * d[k]) / d.csatSent : null)} of CSAT sent`;
+  }
+  if (k === 'csatYes' || k === 'csatNo') {
+    const answers = d.csatYes + d.csatNo;
+    return `${fmtPct(answers ? (100 * d[k]) / answers : null)} of answered`;
+  }
+  if (k === 'csatYesInactive' || k === 'csatYesOnResolved') {
+    return `${fmtPct(d.csatYes ? (100 * d[k]) / d.csatYes : null)} of Yes`;
+  }
+  if (k === 'csatNoInactive' || k === 'csatNoOnResolved') {
+    return `${fmtPct(d.csatNo ? (100 * d[k]) / d.csatNo : null)} of No`;
+  }
+  return '';
+}
+
+function renderDashboard() {
+  app.innerHTML = `
+    <div class="section-head"><h2>Dashboard</h2><span class="muted small">Bot volume, handoff and platform CSAT for the selected dates. Agent CSAT is on its own tab.</span></div>
+    <div class="filters card pad" id="dash-filters">${dateFilters({ withVersion: true })}</div>
+    <div id="dash-body"></div>`;
+  bindDateFilters(app.querySelector('#dash-filters'), (rerenderFilters) => {
+    if (rerenderFilters) renderDashboard(); else renderDashboardBody();
+  });
+  renderDashboardBody();
+}
+
+function renderDashboardBody() {
+  const convs = state.convs.filter(inRange);
+  const d = dashboardKpis(convs);
+  const body = app.querySelector('#dash-body');
+  body.innerHTML = `
+    ${DASHBOARD_GROUPS.map((g) => {
+      const fields = DASHBOARD_FIELDS.filter((f) => f.group === g.id);
+      return `<div class="dash-block">
+        <h3>${esc(g.title)}</h3>
+        <div class="tiles">${fields.map((f) => `<div class="card tile" title="${esc(f.help)}">
+          <div class="label">${esc(f.label)}</div>
+          <div class="value num">${d[f.key]}</div>
+          <div class="sub">${esc(dashboardTileSub(f.key, d))}</div>
+        </div>`).join('')}</div>
+      </div>`;
+    }).join('')}
+    <div class="section card">
+      <div class="pager" style="justify-content:space-between">
+        <b>By day (IST)</b>
+        <button class="btn" id="dash-export">Export dashboard CSV</button>
+      </div>
+      <div class="table-wrap"><table class="list">
+        <thead><tr><th>Date</th>${DASHBOARD_FIELDS.map((f) => `<th class="num">${esc(f.label)}</th>`).join('')}</tr></thead>
+        <tbody>${d.days.map((row) => `<tr><td class="when">${esc(fmtDate(row.date))}</td>${DASHBOARD_FIELDS.map((f) => `<td class="num">${row[f.key]}</td>`).join('')}</tr>`).join('') || '<tr><td colspan="14" class="muted">No chats with an employer message in this range.</td></tr>'}
+        ${d.days.length ? `<tr><td><b>Total</b></td>${DASHBOARD_FIELDS.map((f) => `<td class="num"><b>${d[f.key]}</b></td>`).join('')}</tr>` : ''}</tbody>
+      </table></div>
+    </div>
+    <div class="section card pad">
+      <h3>What each number is</h3>
+      <dl class="dash-defs">${DASHBOARD_FIELDS.map((f) => `<dt>${esc(f.label)}</dt><dd>${esc(f.help)}</dd>`).join('')}</dl>
+      <p class="muted small" style="margin-top:12px">Total Resolved is chats where the employer typed. Agent handoff and BOT resolved split those by whether a human agent joined. CSAT counts are only bot-resolved chats, and only the platform "Was your query resolved?" question (not the bot's own resolve question, and not agent CSAT).</p>
+    </div>`;
+  body.querySelector('#dash-export').addEventListener('click', () => exportDashboardCSV(d));
+}
+
+function exportDashboardCSV(d) {
+  const f = state.filters;
+  const head = ['date_ist', ...DASHBOARD_FIELDS.map((field) => field.csv)];
+  const rows = [
+    ['total', ...DASHBOARD_FIELDS.map((field) => d[field.key])],
+    ...d.days.map((row) => [row.date, ...DASHBOARD_FIELDS.map((field) => row[field.key])]),
+  ];
+  const range = f.from || f.to ? `-${f.from || 'start'}-to-${f.to || 'now'}` : '';
+  download(`apna-expert-dashboard${range}-${istToday()}.csv`, toCSV([head, ...rows]));
 }
 
 function loadedFilesHTML() {
@@ -1036,6 +1115,8 @@ function renderRules() {
         <dt>Handoff results</dt><dd>agent joined, support closed, Freshchat failed, no agent, employer left, not sent, waiting, other.</dd>
         <dt>Handoff reasons</dt><dd>First match, in this order: CSAT No; anger or threat; refund or payment; asked for a person or a call; job stuck in review or not live (bot delay line); bot had no answer; answer did not help (skipped when the message has a job-review or candidate word); account change or hold; verification or documents; job stuck in review or not live (employer text); candidates or applications (or a pushback after the job tips); file or screenshot; something not working; plans or credits. If nothing matched and the last bot line was a which-job question or a connect, the employer message before it is classified with the same rules (shown as follow-up); if that is still not clear, the previous request's reason is used. Then the topic of the last bot reply or last apna_chat_query lookup (also follow-up); not clear.</dd>
       </dl>
+      <h2 style="margin-top:24px">Dashboard</h2>
+      <p class="muted">The Dashboard tab is volume and bot CSAT for reporting. Total Resolved is chats where the employer typed. Agent handoff and BOT resolved split those by whether a human agent joined. OOO is chats that started outside 9:00-19:00 IST. CSAT sent / Yes / No are only bot-resolved chats, and only the platform question, split by inactivity timer vs after the query was addressed (request_csat).</p>
       <h2 style="margin-top:24px">Agent CSAT</h2>
       <dl>
         <dt>Agent chat</dt><dd>One per handoff request (agent_handoff.requested) in the BlueMachines human-support transcript. A chat with two requests has two agent chats.</dd>
@@ -1431,6 +1512,7 @@ function route() {
   if (path.startsWith('/transcripts')) return renderTranscriptList();
   if (path.startsWith('/c/')) return renderDetail(decodeURIComponent(path.slice(3)));
   if (path.startsWith('/list')) return renderList(params);
+  if (path.startsWith('/dashboard')) return renderDashboard();
   if (path.startsWith('/agents/a/')) return renderAgentPage(decodeURIComponent(path.slice('/agents/a/'.length)));
   if (path.startsWith('/agents')) return renderAgents(params);
   return renderOverview();

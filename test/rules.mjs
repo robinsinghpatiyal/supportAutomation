@@ -10,7 +10,7 @@ const { parseBlueMachinesExport, mergeConversations } = await import('../js/data
 const { runAudit } = await import('../js/audit.js');
 const { ANSWER_NO, TEST_USER_IDS } = await import('../js/config.js');
 const { agentSummary, csatCounts, csatDaily, csatShareLabel } = await import('../js/agents.js');
-const { summarize } = await import('../js/metrics.js');
+const { summarize, dashboardKpis } = await import('../js/metrics.js');
 
 const csvCell = (value) => `"${String(value ?? '').replace(/"/g, '""')}"`;
 let sequence = 0;
@@ -897,6 +897,67 @@ const callMeJoined = v124({
 assert.equal(callMeJoined.handoffRequests.length, 1);
 assert.equal(callMeJoined.handoffRequests[0].reason, 'asked_for_person');
 assert.equal(callMeJoined.handoffRequests[0].result, 'agent_joined');
+
+const dashAckYes = v124({
+  parts: [
+    'User: How do I post a job?',
+    'AI agent: Open the Jobs tab and select Post a Job.',
+    'User: Okay',
+    csatBlock(),
+    'AI agent: Was your query resolved?',
+    'User: CSAT question asked: Was your query resolved?',
+    'User: Yes',
+    'User: CSAT answered: YES (POSITIVE)',
+  ],
+});
+const dashAckNo = v124({
+  parts: [
+    'User: How do I post a job?',
+    'AI agent: Open the Jobs tab and select Post a Job.',
+    'User: Okay',
+    csatBlock(),
+    'AI agent: Was your query resolved?',
+    'User: CSAT question asked: Was your query resolved?',
+    'User: No',
+    'User: CSAT answered: NO (NEGATIVE)',
+  ],
+});
+const dashTimerNo = v124({
+  parts: [
+    'User: How many credits do I have?',
+    'AI agent: You have 10 job posting credits.',
+    'User: Inactivity timer: CSAT_QUESTION after 300s of silence',
+    'AI agent: Was your query resolved?',
+    'User: CSAT question asked: Was your query resolved?',
+    'User: No',
+    'User: CSAT answered: NO (NEGATIVE)',
+  ],
+});
+const dashOoo = v124({
+  interactionDate: '2026-12-05T16:00:00.000Z',
+  parts: ['User: How many credits do I have?', 'AI agent: You have 10 job posting credits.'],
+});
+assert.equal(dashOoo.inSupportHours, false);
+assert.equal(dashAckYes.botCsatTrigger, 'after_ack');
+assert.equal(dashAckYes.botCsat, 'yes');
+assert.equal(dashAckNo.botCsat, 'no');
+assert.equal(dashTimerNo.botCsatTrigger, 'timer');
+const dash = dashboardKpis([
+  timerCsatYes, dashAckYes, dashAckNo, dashTimerNo, afterAckCsat, csatNoNeverTyped, callMeJoined, dashOoo,
+]);
+assert.equal(dash.totalResolved, 7);
+assert.equal(dash.agentHandoff, 1);
+assert.equal(dash.botResolved, 6);
+assert.equal(dash.ooo, 1);
+assert.equal(dash.csatSent, 5);
+assert.equal(dash.csatSentInactive, 2);
+assert.equal(dash.csatSentOnResolved, 3);
+assert.equal(dash.csatYes, 2);
+assert.equal(dash.csatYesInactive, 1);
+assert.equal(dash.csatYesOnResolved, 1);
+assert.equal(dash.csatNo, 2);
+assert.equal(dash.csatNoInactive, 1);
+assert.equal(dash.csatNoOnResolved, 1);
 
 const twoRequests = v124({
   parts: [

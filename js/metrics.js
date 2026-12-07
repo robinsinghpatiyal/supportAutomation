@@ -133,6 +133,91 @@ export function topIntents(convs, limit = 8) {
     .slice(0, limit);
 }
 
+function agentJoinedChat(c) {
+  return (c.handoffRequests || []).some((r) => r.result === 'agent_joined')
+    || c.handoffStatus === 'agent_joined';
+}
+
+function botCsatAsked(c) {
+  return (c.botCsatAsked || 0) > 0 || c.botCsat === 'yes' || c.botCsat === 'no';
+}
+
+export const DASHBOARD_FIELDS = [
+  { key: 'totalResolved', csv: 'total_resolved', group: 'volume', label: 'Total Resolved',
+    help: 'Total conversations handled by the AI agent (the employer typed).' },
+  { key: 'agentHandoff', csv: 'agent_handoff', group: 'volume', label: 'Agent handoff',
+    help: 'Conversations where a human agent joined.' },
+  { key: 'botResolved', csv: 'bot_resolved_total', group: 'volume', label: 'BOT resolved Total',
+    help: 'Conversations where a human agent did not join, so the bot handled the chat.' },
+  { key: 'ooo', csv: 'ooo_chats', group: 'volume', label: 'OOO chats count',
+    help: 'Conversations that started outside support hours (9:00 to 19:00 IST).' },
+  { key: 'csatSent', csv: 'bot_resolved_csat_sent_total', group: 'sent', label: 'BOT resolved · CSAT sent total',
+    help: 'Bot-resolved conversations where the platform CSAT question was sent.' },
+  { key: 'csatSentInactive', csv: 'bot_resolved_csat_sent_inactive', group: 'sent', label: 'BOT resolved · CSAT sent · Inactive',
+    help: 'CSAT sent after employer inactivity (the timer).' },
+  { key: 'csatSentOnResolved', csv: 'bot_resolved_csat_sent_on_resolved', group: 'sent', label: 'BOT resolved · CSAT sent · on resolved',
+    help: 'CSAT sent after the query was addressed (request_csat after an acknowledgement).' },
+  { key: 'csatYes', csv: 'bot_resolved_csat_yes_total', group: 'yes', label: 'BOT resolved · CSAT Yes Total',
+    help: 'Bot-resolved conversations where the employer selected Yes.' },
+  { key: 'csatYesInactive', csv: 'bot_resolved_csat_yes_inactive', group: 'yes', label: 'BOT resolved · CSAT Yes · Inactive',
+    help: 'Yes on an inactivity CSAT question.' },
+  { key: 'csatYesOnResolved', csv: 'bot_resolved_csat_yes_on_resolved', group: 'yes', label: 'BOT resolved · CSAT Yes · on resolved',
+    help: 'Yes on a CSAT question sent after the bot addressed the query.' },
+  { key: 'csatNo', csv: 'bot_resolved_csat_no_total', group: 'no', label: 'BOT resolved · CSAT No Total',
+    help: 'Bot-resolved conversations where the employer selected No.' },
+  { key: 'csatNoInactive', csv: 'bot_resolved_csat_no_inactive', group: 'no', label: 'BOT resolved · CSAT No · Inactive',
+    help: 'No on an inactivity CSAT question.' },
+  { key: 'csatNoOnResolved', csv: 'bot_resolved_csat_no_on_resolved', group: 'no', label: 'BOT resolved · CSAT No · on resolved',
+    help: 'No on a CSAT question sent after the bot addressed the query.' },
+];
+
+export const DASHBOARD_GROUPS = [
+  { id: 'volume', title: 'Volume' },
+  { id: 'sent', title: 'BOT resolved · CSAT sent' },
+  { id: 'yes', title: 'BOT resolved · CSAT Yes' },
+  { id: 'no', title: 'BOT resolved · CSAT No' },
+];
+
+function kpisFrom(convs) {
+  const engaged = convs.filter((c) => c.engaged);
+  const joined = engaged.filter(agentJoinedChat);
+  const botResolved = engaged.filter((c) => !agentJoinedChat(c));
+  const sent = botResolved.filter(botCsatAsked);
+  const yes = botResolved.filter((c) => c.botCsat === 'yes');
+  const no = botResolved.filter((c) => c.botCsat === 'no');
+  const trigger = (list, kind) => list.filter((c) => c.botCsatTrigger === kind);
+  return {
+    totalResolved: engaged.length,
+    agentHandoff: joined.length,
+    botResolved: botResolved.length,
+    ooo: engaged.filter((c) => c.inSupportHours === false).length,
+    csatSent: sent.length,
+    csatSentInactive: trigger(sent, 'timer').length,
+    csatSentOnResolved: trigger(sent, 'after_ack').length,
+    csatYes: yes.length,
+    csatYesInactive: trigger(yes, 'timer').length,
+    csatYesOnResolved: trigger(yes, 'after_ack').length,
+    csatNo: no.length,
+    csatNoInactive: trigger(no, 'timer').length,
+    csatNoOnResolved: trigger(no, 'after_ack').length,
+  };
+}
+
+// Volume, bot-resolved CSAT sent/Yes/No split by inactivity timer vs after the query was addressed.
+export function dashboardKpis(convs) {
+  const totals = kpisFrom(convs);
+  const byDay = new Map();
+  for (const c of convs) {
+    if (!c.dateIST) continue;
+    if (!byDay.has(c.dateIST)) byDay.set(c.dateIST, []);
+    byDay.get(c.dateIST).push(c);
+  }
+  const days = [...byDay.entries()]
+    .sort((a, b) => a[0].localeCompare(b[0]))
+    .map(([date, list]) => ({ date, ...kpisFrom(list) }));
+  return { ...totals, days };
+}
+
 export function topTags(convs, limit = 8) {
   const m = new Map();
   for (const c of convs) for (const t of new Set(c.failureTags)) m.set(t, (m.get(t) || 0) + 1);

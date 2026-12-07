@@ -3,6 +3,7 @@
 A small web app for the support team to audit Apna Expert (support bot) chats from a MongoDB export of the `supportPostChat` collection, until the analytics tables are ready.
 
 - Drop a MongoDB export (JSON/NDJSON) or a transcripts CSV downloaded from BlueMachines and it shows 9 audit queues, headline numbers, and every chat with its transcript and the evaluator's turn-by-turn notes.
+- The **Dashboard** tab is the reporting view: total handled, agent handoff, bot-resolved, OOO chats, and bot CSAT sent/Yes/No split by inactivity timer vs after the query was addressed, with a by-day table and CSV.
 - The **Transcript generator** tab lists every loaded chat with user/conversation filters, handoff and CSAT filters, sorting, a formatted transcript view, and individual or bulk plain-text downloads.
 - The **Agent CSAT** tab splits every BlueMachines human-support transcript into agent chats (one per handoff request) and shows, per agent and per day: chats credited and involved, outcomes, how often the feedback (CSAT) question was sent, exact Yes/No button answers (a Yes share only with at least 20 answers), coverage and not-asked reasons, chats where the agent asked for a Yes, quiet time before the question, employers who came back, and first-reply, handle and wait times. Typed replies after the question sit in their own column. Every agent chat is listed with the employer, agents, IST times and the answer text, with CSV downloads for the agent summary and the chat list. Click an agent's name to open their page with their numbers and every chat they were part of; each chat can show its agent messages in place.
 - **Data never leaves the browser.** Files are read locally. Nothing is uploaded or stored on a server, so the Vercel deployment holds no chat data. Refreshing the tab clears the loaded chats.
@@ -101,11 +102,12 @@ Handoff reasons, first match: CSAT No; anger or threat; refund or payment; asked
 | `js/data.js` | Reads exports and turns both record shapes into one conversation object |
 | `js/handoffs.js` | Handoff requests, results and reasons |
 | `js/audit.js` | The 9 queue rules and the reasons shown for each chat |
-| `js/metrics.js` | Headline numbers, daily volume, top intents and failure tags |
-| `js/main.js` | Screens (upload, overview, conversations, transcript generator, chat detail, how it works), routing, exports, escalations |
+| `js/metrics.js` | Headline numbers, dashboard KPIs, daily volume, top intents and failure tags |
+| `js/main.js` | Screens (upload, overview, dashboard, conversations, transcript generator, chat detail, how it works), routing, exports, escalations |
 | `js/chart.js` | Daily stacked bar chart (SVG) |
 | `js/ui.js` | HTML escaping, CSV helpers, download, toast |
 | `test/check.mjs` | Command-line check of the rules against an export |
+| `test/validate-dashboard.mjs` | Identity check of dashboard KPIs against an export |
 | `test/rules.mjs` | Synthetic BlueMachines regression tests for handoff and flow rules |
 
 ## Known limits
