@@ -7,9 +7,10 @@
 //   resolved / closed / timed_out / failed            -> how the session ended
 //   feedback_prompt                                   -> the CSAT question was sent
 //   ai_resumed                                        -> the chat went back to the bot
-// The CSAT answer is the employer's first message after feedback_prompt, before the next request.
+// The CSAT answer is the first exact "Yes"/"No" button click after feedback_prompt,
+// before the next human_active. Any other employer text is a typed reply, not an answer.
 
-import { SUPPORT_HOURS_IST, CSAT_YES, CSAT_NO, AGENT_YES_REQUEST, BOT_LINES } from './config.js';
+import { SUPPORT_HOURS_IST, THRESHOLDS, AGENT_CSAT_BUTTONS, CSAT_YES, CSAT_NO, AGENT_YES_REQUEST, BOT_LINES } from './config.js';
 import { frustrationWords } from './audit.js';
 
 export const NO_AGENT = 'No agent joined';
@@ -28,7 +29,7 @@ export const ANSWER_LABEL = {
   yes: 'Yes',
   no: 'No',
   other: 'Other reply',
-  no_answer: 'Not in export',
+  no_answer: 'No answer',
   not_asked: 'Not asked',
 };
 
@@ -69,6 +70,21 @@ export function csatAnswer(text) {
   return 'other';
 }
 
+export function agentCsatButton(text) {
+  const t = String(text || '').trim();
+  if (AGENT_CSAT_BUTTONS.yes.test(t)) return 'yes';
+  if (AGENT_CSAT_BUTTONS.no.test(t)) return 'no';
+  return null;
+}
+
+export function csatShareLabel(yes, no, min = THRESHOLDS.minCsatAnswers) {
+  const y = Number(yes) || 0;
+  const n = Number(no) || 0;
+  if (y + n < min) return `${y} yes, ${n} no (too few answers to score)`;
+  const p = Math.round((1000 * y) / (y + n)) / 10;
+  return `${p}% (${y} yes, ${n} no)`;
+}
+
 function newSession(no, at) {
   return {
     no,
@@ -94,6 +110,10 @@ function newSession(no, at) {
     frustration: [],
     answerText: null,
     answerAt: null,
+    typedReply: null,
+    typedReplyAt: null,
+    lastCustomerAt: null,
+    answerClosed: false,
     afterEndMessages: 0,
     log: [],
   };
@@ -122,7 +142,10 @@ export function agentSessions(c) {
       x.log.push({ at: item.at, kind: 'event', who: null, text: EVENT_TEXT[item.event] || item.event.replace(/_/g, ' ') });
       if (item.event === 'waiting') x.waitingAt = x.waitingAt || item.at;
       else if (item.event === 'assigned') x.assignedAt = x.assignedAt || item.at;
-      else if (item.event === 'human_active') x.humanActiveAt = x.humanActiveAt || item.at;
+      else if (item.event === 'human_active') {
+        if (x.feedbackAt.length) x.answerClosed = true;
+        x.humanActiveAt = x.humanActiveAt || item.at;
+      }
       else if (item.event === 'reassigned') x.reassignedAt.push(item.at);
       else if (['resolved', 'closed', 'timed_out', 'failed'].includes(item.event) && !x.endEvent) {
         x.endEvent = item.event;
@@ -151,11 +174,23 @@ export function agentSessions(c) {
       continue;
     }
 
-    // Employer message
-    if (x.feedbackAt.length && x.answerText === null) {
-      x.answerText = item.text;
-      x.answerAt = item.at;
-      x.log.push({ at: item.at, kind: 'answer', who: 'Employer (CSAT answer)', text: item.text });
+    // Employer message after the CSAT question: an exact Yes/No is the button answer;
+    // any other text is a typed reply. Stop at the next human_active. Later Yes/No clicks are ignored.
+    if (x.feedbackAt.length && !x.answerClosed) {
+      const button = agentCsatButton(item.text);
+      if (button) {
+        if (x.answerText === null) {
+          x.answerText = item.text;
+          x.answerAt = item.at;
+          x.log.push({ at: item.at, kind: 'answer', who: 'Employer (CSAT answer)', text: item.text });
+        }
+        continue;
+      }
+      if (x.typedReply === null) {
+        x.typedReply = item.text;
+        x.typedReplyAt = item.at;
+      }
+      x.log.push({ at: item.at, kind: 'employer', who: 'Employer', text: item.text });
       continue;
     }
     if (x.endEvent) {
@@ -164,6 +199,7 @@ export function agentSessions(c) {
       continue;
     }
     x.customerMessages++;
+    x.lastCustomerAt = item.at;
     if (!x.waitingSince) x.waitingSince = item.at;
     for (const w of frustrationWords(item.text)) if (!x.frustration.includes(w)) x.frustration.push(w);
     x.log.push({ at: item.at, kind: 'employer', who: 'Employer', text: item.text });
@@ -187,7 +223,9 @@ export function agentSessions(c) {
     const startAt = x.requestedAt || x.assignedAt || x.humanActiveAt || x.firstAgentReplyAt;
     const { date, time } = istParts(startAt || (c.createdAt instanceof Date ? c.createdAt.toISOString() : ''));
     const asked = x.feedbackAt.length;
-    const answer = x.answerText !== null ? csatAnswer(x.answerText) : asked ? 'no_answer' : 'not_asked';
+    const button = x.answerText !== null ? agentCsatButton(x.answerText) : null;
+    const answer = button || (asked ? 'no_answer' : 'not_asked');
+    const quietSeconds = asked && x.lastCustomerAt ? seconds(x.lastCustomerAt, x.feedbackAt[0]) : null;
 
     let wroteToBotAfter = null;
     if (x.resumedAt && handbackNo < handbacks.length) {
@@ -233,9 +271,12 @@ export function agentSessions(c) {
       lastEmployerMessageUnanswered: unansweredAtEnd === 1,
       csatAsked: asked,
       csatAnswer: answer,
-      csatAnswerText: x.answerText,
-      csatAnswerAt: x.answerAt,
-      csatAnswerSeconds: x.answerAt && asked ? seconds(x.feedbackAt[0], x.answerAt) : null,
+      csatAnswerText: button ? x.answerText : null,
+      csatAnswerAt: button ? x.answerAt : null,
+      csatAnswerSeconds: button && asked ? seconds(x.feedbackAt[0], x.answerAt) : null,
+      csatTypedText: x.typedReply,
+      csatTypedAt: x.typedReplyAt,
+      quietBeforeQuestionSeconds: quietSeconds,
       yesRequests: x.yesRequests.length,
       yesRequestText: x.yesRequests.length ? x.yesRequests[x.yesRequests.length - 1].text : null,
       frustration: x.frustration,
@@ -271,9 +312,16 @@ const avg = (xs) => {
 export function csatCounts(sessions) {
   const n = (fn) => sessions.filter(fn).length;
   const asked = sessions.filter((s) => s.csatAsked > 0);
-  const answered = asked.filter((s) => ['yes', 'no', 'other'].includes(s.csatAnswer));
   const yes = n((s) => s.csatAnswer === 'yes');
   const no = n((s) => s.csatAnswer === 'no');
+  const answers = yes + no;
+  const askedForYes = sessions.filter((s) => s.yesRequests > 0);
+  const notAskedForYes = sessions.filter((s) => !s.yesRequests);
+  const yesAsk = askedForYes.filter((s) => s.csatAnswer === 'yes').length;
+  const noAsk = askedForYes.filter((s) => s.csatAnswer === 'no').length;
+  const yesNoAsk = notAskedForYes.filter((s) => s.csatAnswer === 'yes').length;
+  const noNoAsk = notAskedForYes.filter((s) => s.csatAnswer === 'no').length;
+  const notAsked = sessions.filter((s) => !s.csatAsked);
   return {
     sessions: sessions.length,
     chats: new Set(sessions.map((s) => s.conversationId)).size,
@@ -284,24 +332,37 @@ export function csatCounts(sessions) {
     open: n((s) => s.outcome === 'open'),
     noAgent: n((s) => s.outcome === 'no_agent' || s.outcome === 'no_reply'),
     csatAskedSessions: asked.length,
-    csatAskedTimes: sessions.reduce((t, s) => t + s.csatAsked, 0),
-    answered: answered.length,
+    csatAskedTimes: sessions.reduce((t, s) => t + (s.csatAsked || 0), 0),
+    answered: answers,
     yes,
     no,
-    other: n((s) => s.csatAnswer === 'other'),
+    typed: n((s) => !!s.csatTypedText),
     noAnswer: n((s) => s.csatAnswer === 'no_answer'),
-    notAsked: n((s) => s.csatAnswer === 'not_asked'),
+    notAsked: notAsked.length,
+    notAskedClosed: notAsked.filter((s) => s.outcome === 'closed').length,
+    notAskedOpen: notAsked.filter((s) => s.outcome === 'open').length,
+    notAskedNoAgent: notAsked.filter((s) => s.outcome === 'no_agent' || s.outcome === 'no_reply' || s.outcome === 'failed').length,
+    notAskedTimedOut: notAsked.filter((s) => s.outcome === 'timed_out').length,
     resolvedNotAsked: n((s) => s.outcome === 'resolved' && !s.csatAsked),
-    responseRatePct: pct(answered.length, asked.length),
-    yesPctOfAnswers: pct(yes, yes + no),
-    noPctOfAnswers: pct(no, yes + no),
+    responseRatePct: pct(answers, asked.length),
+    yesPctOfAnswers: answers >= THRESHOLDS.minCsatAnswers ? pct(yes, answers) : null,
+    noPctOfAnswers: answers >= THRESHOLDS.minCsatAnswers ? pct(no, answers) : null,
     yesPctOfAsked: pct(yes, asked.length),
-    yesRequestSessions: n((s) => s.yesRequests > 0),
+    yesShareLabel: csatShareLabel(yes, no),
+    yesAsk,
+    noAsk,
+    yesNoAsk,
+    noNoAsk,
+    yesShareAskedForYes: csatShareLabel(yesAsk, noAsk),
+    yesShareDidNotAsk: csatShareLabel(yesNoAsk, noNoAsk),
+    yesRequestSessions: askedForYes.length,
     frustratedSessions: n((s) => s.frustration.length > 0),
     cameBack: n((s) => s.askedForSupportAgain || !!s.wroteToBotAfter),
     notResolvedAfterHandback: n((s) => s.handbackReply === 'no'),
     reassigned: n((s) => s.reassignments > 0),
     unansweredAtEnd: n((s) => s.lastEmployerMessageUnanswered),
+    medianQuietAnsweredSeconds: median(asked.filter((s) => s.csatAnswer === 'yes' || s.csatAnswer === 'no').map((s) => s.quietBeforeQuestionSeconds)),
+    medianQuietUnansweredSeconds: median(asked.filter((s) => s.csatAnswer !== 'yes' && s.csatAnswer !== 'no').map((s) => s.quietBeforeQuestionSeconds)),
     medianFirstReplySeconds: median(sessions.map((s) => s.firstReplySeconds)),
     avgFirstReplySeconds: avg(sessions.map((s) => s.firstReplySeconds)),
     medianHandleSeconds: median(sessions.filter((s) => s.outcome === 'resolved').map((s) => s.handleSeconds)),

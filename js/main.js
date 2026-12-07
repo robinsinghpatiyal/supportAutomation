@@ -6,7 +6,7 @@ import { runAudit, explicitlyResolved, turnForUserMessage } from './audit.js';
 import { summarize, daily, topIntents, topTags } from './metrics.js';
 import { CATEGORIES, THRESHOLDS, HANDOFF_REASONS, HANDOFF_RESULT_LABEL, HANDOFF_SOURCE_LABEL } from './config.js';
 import { dailyChart } from './chart.js';
-import { agentSummary, csatCounts, csatDaily, OUTCOME_LABEL, ANSWER_LABEL, NO_AGENT } from './agents.js';
+import { agentSummary, csatCounts, csatDaily, csatShareLabel, OUTCOME_LABEL, ANSWER_LABEL, NO_AGENT } from './agents.js';
 import { esc, fmtPct, label, fmtDate, toast, download, toCSV, parseCSV } from './ui.js';
 
 const ESC_KEY = 'apnaExpertAudit.escalations.v2';
@@ -213,8 +213,8 @@ function listFiltered() {
     if (f.botCsat === 'none' && c.botCsat !== null) return false;
     if (f.botCsat && f.botCsat !== 'none' && c.botCsat !== f.botCsat) return false;
     if (f.agentCsat === 'none' && c.agentCsat !== null) return false;
-    if (f.agentCsat === 'not_in_export' && !(c.agentSessions || []).some((s) => s.csatAnswer === 'no_answer')) return false;
-    if (f.agentCsat && f.agentCsat !== 'none' && f.agentCsat !== 'not_in_export' && c.agentCsat !== f.agentCsat) return false;
+    if ((f.agentCsat === 'no_answer' || f.agentCsat === 'not_in_export') && !(c.agentSessions || []).some((s) => s.csatAnswer === 'no_answer')) return false;
+    if (f.agentCsat && f.agentCsat !== 'none' && f.agentCsat !== 'no_answer' && f.agentCsat !== 'not_in_export' && c.agentCsat !== f.agentCsat) return false;
     if (f.cat === 'any' && !c.categories.length) return false;
     if (f.cat === 'alerts' && !c.alerts.length) return false;
     if (f.cat && f.cat !== 'any' && f.cat !== 'alerts' && !c.audit[f.cat]) return false;
@@ -367,20 +367,22 @@ function renderOverview() {
 function renderOverviewBody() {
   const convs = state.convs.filter(inRange);
   const s = summarize(convs);
-  const botCsatSub = s.botCsatAsked
-    ? `asked in ${s.botCsatAsked} chats (+${s.botCsatAskedNoMessage} with no employer message) · ${s.botCsatAnswered} answered · ${s.botCsatAfterAck} after "ok", ${s.botCsatTimer} by timer`
+  const ackRate = s.botCsatAfterAckAsked ? `${s.botCsatAfterAckAnswered}/${s.botCsatAfterAckAsked}` : '0';
+  const timerRate = s.botCsatTimerAsked ? `${s.botCsatTimerAnswered}/${s.botCsatTimerAsked}` : '0';
+  const botCsatSub = (s.botCsatAsked || s.botCsatAskedNoMessage)
+    ? `asked in ${s.botCsatAsked} chats where the employer typed · ${s.botCsatAskedNoMessage} asked with no employer message · ${s.botCsatAnswered} answered · after "ok" ${ackRate} · timer ${timerRate} · ${s.botCsatNotSentEarlier} not sent: earlier CSAT unanswered · ${s.botCsatAfterClosed} after support was closed`
     : 'No platform CSAT in this range';
-  const oldResolve = s.resolveAsked ? ` · ${s.resolveAsked} older chats answered "Did this resolve your query?" (${fmtPct(s.resolveYesPct)} yes)` : '';
-  const agentCsatSub = s.agentCsatGiven
-    ? `${s.agentCsatGiven} answers captured`
-    : (s.csatAskedChats ? `questions sent in ${s.csatAskedChats} chats · Answer not in export` : 'No agent CSAT in this range');
+  const ag = s.agentCsat || {};
+  const agentCsatSub = ag.sessions
+    ? `asked in ${ag.csatAskedSessions} of ${ag.sessions} agent chats · not asked: ${ag.notAskedClosed} closed by employer, ${ag.notAskedOpen} still open, ${ag.notAskedNoAgent} no agent, ${ag.notAskedTimedOut} timed out · ${fmtPct(ag.responseRatePct)} answered · agent asked for a Yes: ${ag.yesShareAskedForYes} · did not ask: ${ag.yesShareDidNotAsk} · quiet before the question: answered ${fmtDuration(ag.medianQuietAnsweredSeconds)}, unanswered ${fmtDuration(ag.medianQuietUnansweredSeconds)}`
+    : 'No agent CSAT in this range';
   const tiles = [
     ['Engaged chats', s.engaged, `of ${s.chats} chats; ${s.chats - s.engaged} closed without a message`],
     ['Deflection', fmtPct(s.deflectionPct), `${fmtPct(s.noHandoffRequestedPct)} with no handoff requested · ${fmtPct(s.agentJoinedPct)} with an agent`],
     ['Handoffs', s.handoffRequests ? `${s.handoffRequests} in ${s.handoffChats} chats` : '0',
       `${s.handoffHappened} happened (${fmtPct(s.handoffHappenedPct)}) · ${fmtPct(s.handoffInHoursPct)} in support hours · ${s.handoffSupportClosed} support closed · ${s.handoffFailedOrDropped} failed or dropped`],
-    ['Bot CSAT', s.botCsatAnswered ? fmtPct(s.botCsatYesPct) : '–', botCsatSub + oldResolve],
-    ['Agent CSAT', s.csatAskedChats, agentCsatSub],
+    ['Bot CSAT', s.botCsatAnswered ? fmtPct(s.botCsatYesPct) : '–', botCsatSub],
+    ['Agent CSAT', ag.sessions ? ag.yesShareLabel : '–', agentCsatSub],
     ['Avg conversation time', fmtDuration(s.avgConversationSeconds), 'Average duration in the loaded export'],
     ['Avg bot score', s.avgBotScorePct === null ? '–' : `${Math.round(s.avgBotScorePct)}%`, `evaluator turn scores, ${s.evaluated} evaluated chats`],
     ['In an audit queue', s.flagged, `${fmtPct(s.chats ? (100 * s.flagged) / s.chats : null)} of chats`],
@@ -483,7 +485,7 @@ function renderList(params) {
           <option value="">Any</option>
           <option value="yes" ${f.agentCsat === 'yes' ? 'selected' : ''}>Yes</option>
           <option value="no" ${f.agentCsat === 'no' ? 'selected' : ''}>No</option>
-          <option value="not_in_export" ${f.agentCsat === 'not_in_export' ? 'selected' : ''}>Not in export</option>
+          <option value="no_answer" ${f.agentCsat === 'no_answer' || f.agentCsat === 'not_in_export' ? 'selected' : ''}>No answer</option>
           <option value="none" ${f.agentCsat === 'none' ? 'selected' : ''}>Not given</option>
         </select></div>
       ${dateFilters({ withVersion: true })}
@@ -505,6 +507,14 @@ function renderList(params) {
   root.querySelector('#f-engaged').addEventListener('change', (e) => { f.engagedOnly = e.target.checked; state.page = 1; renderListBody(); });
   bindDateFilters(root, (rerenderFilters) => { if (rerenderFilters) renderList(new URLSearchParams()); else renderListBody(); });
   renderListBody();
+}
+
+function botCsatNotes(c) {
+  const bits = [];
+  if (c.botCsatTrigger === 'after_ack') bits.push('after ok');
+  else if (c.botCsatTrigger === 'timer') bits.push('timer');
+  if (c.botCsatAfterClosed) bits.push('after support was closed');
+  return bits.length ? ` <span class="muted small">(${esc(bits.join(', '))})</span>` : '';
 }
 
 function handoffChip(c) {
@@ -634,7 +644,7 @@ function transcriptText(c) {
     `Time (IST): ${c.dateIST || '–'} ${c.timeIST || ''}`.trim(),
     `Conversation time: ${fmtDuration(c.durationSeconds)}`,
     `Bot score: ${c.botScorePct === null ? '–' : `${Math.round(c.botScorePct)}%`}`,
-    `Bot CSAT: ${c.botCsat || 'not given'}`,
+    `Bot CSAT: ${c.botCsat || 'not given'}${c.botCsatAfterClosed ? ' (after support was closed)' : ''}`,
     `Agent CSAT: ${c.agentCsat || 'not given'}`,
     `Human handoff: ${handoff}`,
   ];
@@ -801,7 +811,7 @@ function renderTranscriptDetail(id) {
             <span>Time <b>${esc(fmtDate(c.dateIST))} ${c.dateIST ? esc(c.dateIST.slice(0, 4)) : ''}, ${esc(c.timeIST)} IST</b></span>
             <span>Conversation time <b>${esc(fmtDuration(c.durationSeconds))}</b></span>
             <span>Bot score <b>${c.botScorePct === null ? '–' : `${Math.round(c.botScorePct)}%`}</b></span>
-            <span>Bot CSAT <b>${esc(c.botCsat || 'Not given')}</b></span>
+            <span>Bot CSAT <b>${esc(c.botCsat || 'Not given')}</b>${botCsatNotes(c)}</span>
             <span>Agent CSAT <b>${esc(c.agentCsat || 'Not given')}</b></span>
             <span>Human handoff ${handoffChip(c)}</span>
             ${c.handoffAgentName ? `<span>Support agent <b>${esc(c.handoffAgentName)}</b></span>` : ''}
@@ -839,16 +849,16 @@ function exportEscalations(conversations = null) {
 function exportCSV(rows) {
   const head = ['conversation_id', 'date_ist', 'time_ist', 'conversation_seconds', 'employer_name', 'employer_number', 'apna_employer_id', 'company_name', 'entry_page', 'primary_intent',
     'employer_messages', 'bot_replies', 'handoff', 'handoff_detail', 'handoff_wait_seconds', 'outcome', 'explicitly_resolved', 'bot_score_pct', 'helpfulness_10',
-    'bot_csat', 'bot_csat_trigger', 'agent_csat', 'handoff_requests', 'handoff_happened', 'handoff_results', 'handoff_reasons', 'anger_flag',
+    'bot_csat', 'bot_csat_trigger', 'bot_csat_after_closed', 'agent_csat', 'handoff_requests', 'handoff_happened', 'handoff_results', 'handoff_reasons', 'anger_flag',
     'support_agents', 'csat_asked', 'audit_queues', 'needs_check', 'reasons', 'escalation_note', 'summary', 'transcript'];
   const data = rows.map((c) => [
     c.id, c.dateIST, c.timeIST, c.durationSeconds, c.userName, c.phoneNumber, c.apnaEmployerId, c.companyName, c.entryPage, c.primaryIntent,
     c.userMessages, c.botReplies, c.handoffStatus, c.handoffDetail, c.handoffWaitSeconds, c.outcome, explicitlyResolved(c) ? 'yes' : 'no', c.botScorePct, c.helpfulness10,
-    c.botCsat, c.botCsatTrigger, c.agentCsat,
+    c.botCsat, c.botCsatTrigger, c.botCsatAfterClosed ? 'yes' : 'no', c.agentCsat,
     (c.handoffRequests || []).length,
     (c.handoffRequests || []).some((r) => r.result === 'agent_joined') ? 'yes' : 'no',
     (c.handoffRequests || []).map((r) => r.result).join('; '),
-    (c.handoffRequests || []).map((r) => `${r.reason}${r.fromContext ? ' (follow-up)' : ''}`).join('; '),
+    (c.handoffRequests || []).map((r) => `${r.reason}${r.fromContext ? ' (follow-up)' : ''}${r.afterOwnCsat ? ' (after the bot\'s own CSAT question (bot error))' : ''}`).join('; '),
     (c.handoffRequests || []).some((r) => r.anger) ? 'yes' : 'no',
     (c.supportAgents || []).join('; '), c.csatAsked || 0, c.categories.map((k) => CATEGORIES.find((x) => x.key === k).name).join('; '), c.alerts.join('; '),
     c.categories.map((k) => `${SHORT[k]}: ${c.audit[k].reasons.join(' ')}`).join(' | '),
@@ -890,7 +900,7 @@ function renderDetail(id) {
             <span>Bot score <b>${c.botScorePct === null ? '–' : Math.round(c.botScorePct) + '%'}</b></span>
             <span>Helpfulness <b>${c.helpfulness10 === null ? '–' : c.helpfulness10 + '/10'}</b></span>
             <span>Handoff ${handoffChip(c)}</span>
-            <span>Bot CSAT <b>${esc(c.botCsat || 'Not given')}</b>${c.botCsatTrigger ? ` <span class="muted small">(${esc(c.botCsatTrigger === 'after_ack' ? 'after ok' : 'timer')})</span>` : ''}</span>
+            <span>Bot CSAT <b>${esc(c.botCsat || 'Not given')}</b>${botCsatNotes(c)}</span>
             <span>Agent CSAT <b>${esc(c.agentCsat || 'Not given')}</b></span>
             ${c.handoffAgentName ? `<span>Support agent <b>${esc(c.handoffAgentName)}</b></span>` : ''}
             ${c.handoffPhase ? `<span>Support status <b>${esc(label(c.handoffPhase))}</b></span>` : ''}
@@ -1019,8 +1029,8 @@ function renderRules() {
         <dt>Engaged chats</dt><dd>Chats where the employer sent at least one typed message. Platform lines (timers, CSAT clicks, idle timeout) do not count.</dd>
         <dt>Deflection</dt><dd>Engaged chats where no agent joined. The sub-line is the share with no handoff requested, and the share with an agent.</dd>
         <dt>Handoffs</dt><dd>The tile is requests in chats (bot tool call, CSAT No, or an agent session with no matching request). Happened means an agent joined. The sub-line is how many happened, the share in support hours, support closed, and failed or dropped (Freshchat failed, no agent, employer left, not sent).</dd>
-        <dt>Bot CSAT</dt><dd>Yes share of platform "Was your query resolved?" answers from employers who typed. Asked with no employer message is a BlueMachines bug. After "ok" means the bot called request_csat; timer means the inactivity timer asked. Older chats that answered "Did this resolve your query?" are shown only when the range has them.</dd>
-        <dt>Agent CSAT</dt><dd>Feedback questions BlueMachines sent after an agent resolved a chat. The button answer is not in the export yet.</dd>
+        <dt>Bot CSAT</dt><dd>Yes share of platform "Was your query resolved?" answers from employers who typed. Asked with no employer message is counted separately and not scored. Answer rate is split by trigger (after "ok" via request_csat, or the timer). Not sent: earlier CSAT unanswered is a BlueMachines skip. Answers after a closed-hours handoff are tagged "after support was closed". The bot's own "Did this resolve your query?" never counts as bot CSAT.</dd>
+        <dt>Agent CSAT</dt><dd>Yes share of exact Yes/No button clicks after agent_handoff.feedback_prompt. A share is shown only with at least 20 answers; below that the tile shows the counts. Coverage is asked in N of M agent chats, then why the rest were not asked, the answer rate, Yes split by whether the agent asked for a Yes, and median quiet time from the employer's last message to the question.</dd>
         <dt>Avg conversation time</dt><dd>Average BlueMachines interaction duration for chats where a duration is available.</dd>
         <dt>Avg bot score</dt><dd>100 × sum of the evaluator's turn scores ÷ (5 × number of turns), averaged over evaluated chats.</dd>
         <dt>Handoff results</dt><dd>agent joined, support closed, Freshchat failed, no agent, employer left, not sent, waiting, other.</dd>
@@ -1031,8 +1041,9 @@ function renderRules() {
         <dt>Agent chat</dt><dd>One per handoff request (agent_handoff.requested) in the BlueMachines human-support transcript. A chat with two requests has two agent chats.</dd>
         <dt>Credited agent</dt><dd>The agent holding the chat at the end (BlueMachines handoffAgentName for the last request, otherwise the last agent who wrote). CSAT, outcome and timings count for this agent. Involved counts every agent who wrote at least once; Passed on counts chats an agent wrote in and someone else ended.</dd>
         <dt>CSAT asked</dt><dd>BlueMachines sent the feedback question (agent_handoff.feedback_prompt), which happens when the agent resolves the chat.</dd>
-        <dt>CSAT answer</dt><dd>BlueMachines does not export the agent CSAT answer yet. A typed message after the question still shows as Yes, No or Other; otherwise it is Not in export.</dd>
-        <dt>Asked for a Yes</dt><dd>An agent message asking the employer to click Yes in the feedback question.</dd>
+        <dt>CSAT answer</dt><dd>The first employer line after feedback_prompt that is exactly "Yes" or "No" (the button click), before the next human_active. Any other text is a typed reply, kept in its own column. Later Yes/No clicks are ignored. A Yes share needs at least 20 answers in the current view.</dd>
+        <dt>Asked for a Yes</dt><dd>An agent message asking the employer to click Yes in the feedback question. Yes share and counts are split by this.</dd>
+        <dt>Quiet before the question</dt><dd>Median time from the employer's last message in that agent chat to feedback_prompt, shown for answered and unanswered questions.</dd>
         <dt>Not resolved after handback</dt><dd>The employer's first message to the bot after the agent handed the chat back was a plain no or "not resolved".</dd>
         <dt>Came back</dt><dd>After the agent chat the employer asked for support again in the same chat or wrote to the bot.</dd>
         <dt>Timings</dt><dd>First reply: handoff request to the agent's first message. Handle time: agent joined to resolved (resolved chats). Active time: the agent's first to last message. Longest wait: the longest gap between an employer message and the next agent message, including a wait still open when the chat ended.</dd>
@@ -1109,10 +1120,9 @@ const answerOptions = (f) => `<div class="field"><label for="ag-answer">CSAT ans
 function agentTilesHTML(t) {
   const tiles = [
     ['Agent chats', t.sessions, `${t.chats} chats · ${t.resolved} resolved · ${t.closedByEmployer} closed by employer · ${t.timedOut} timed out · ${t.open} open · ${t.noAgent + t.failed} no agent`],
-    ['CSAT asked', t.csatAskedTimes, `in ${t.csatAskedSessions} agent chats (${fmtPct(t.sessions ? (100 * t.csatAskedSessions) / t.sessions : null)}); ${t.resolvedNotAsked} resolved without it`],
-    ['Answers captured', t.answered, `${fmtPct(t.responseRatePct)} answer rate · ${t.noAnswer} not in export`],
-    ['CSAT yes', fmtPct(t.yesPctOfAnswers), `${t.yes} yes · ${t.no} no · ${t.other} other reply`],
-    ['Yes of all asked', fmtPct(t.yesPctOfAsked), 'an unanswered question counts as not yes'],
+    ['CSAT asked', t.csatAskedSessions, `asked in ${t.csatAskedSessions} of ${t.sessions} agent chats · not asked: ${t.notAskedClosed} closed by employer, ${t.notAskedOpen} still open, ${t.notAskedNoAgent} no agent, ${t.notAskedTimedOut} timed out · ${fmtPct(t.responseRatePct)} answered`],
+    ['CSAT yes', t.yesShareLabel, `agent asked for a Yes: ${t.yesShareAskedForYes} · did not ask: ${t.yesShareDidNotAsk}`],
+    ['Quiet before the question', fmtDuration(t.medianQuietAnsweredSeconds), `median, answered questions · unanswered ${fmtDuration(t.medianQuietUnansweredSeconds)}`],
     ['Median first reply', fmtDuration(t.medianFirstReplySeconds), `from the handoff request; average ${fmtDuration(t.avgFirstReplySeconds)}`],
     ['Median handle time', fmtDuration(t.medianHandleSeconds), `agent joined to resolved; active ${fmtDuration(t.medianActiveSeconds)}`],
     ['Asked for a Yes', t.yesRequestSessions, `agent chats where the agent asked the employer to click Yes (${fmtPct(t.sessions ? (100 * t.yesRequestSessions) / t.sessions : null)})`],
@@ -1120,8 +1130,7 @@ function agentTilesHTML(t) {
   ];
   return `<div class="section tiles">
       ${tiles.map(([l, v, sub]) => `<div class="card tile"><div class="label">${esc(l)}</div><div class="value num">${esc(v)}</div><div class="sub">${esc(sub)}</div></div>`).join('')}
-    </div>
-    <div class="section card pad small muted">BlueMachines does not export the agent CSAT answer yet. CSAT asked means the feedback question was sent when the agent resolved the chat. ${t.csatAskedSessions ? `A typed reply was captured for ${t.answered} of ${t.csatAskedSessions} questions (${fmtPct(t.responseRatePct)}).` : ''}</div>`;
+    </div>`;
 }
 
 const pctCell = (v) => `<td class="num">${esc(fmtPct(v))}</td>`;
@@ -1130,8 +1139,8 @@ function daysTableHTML(days, title) {
   return `<div class="section card">
       <div class="pager" style="justify-content:space-between"><b>${esc(title)}</b><span class="muted small">Day of the handoff request (IST)</span></div>
       <div class="table-wrap"><table class="list">
-        <thead><tr><th>Date</th><th class="num">Agent chats</th><th class="num">Resolved</th><th class="num">CSAT asked</th><th class="num">Answered</th><th class="num">Yes</th><th class="num">No</th><th class="num">Other</th><th class="num">Answer rate</th><th class="num">CSAT yes</th><th class="num">Asked for a Yes</th><th class="num">Median first reply</th></tr></thead>
-        <tbody>${days.map((d) => `<tr><td class="when">${esc(fmtDate(d.date))}</td><td class="num">${d.sessions}</td><td class="num">${d.resolved}</td><td class="num">${d.csatAskedSessions}</td><td class="num">${d.answered}</td><td class="num">${d.yes}</td><td class="num">${d.no}</td><td class="num">${d.other}</td>${pctCell(d.responseRatePct)}${pctCell(d.yesPctOfAnswers)}<td class="num">${d.yesRequestSessions}</td><td class="num">${esc(fmtDuration(d.medianFirstReplySeconds))}</td></tr>`).join('') || '<tr><td colspan="12" class="muted">No agent chats.</td></tr>'}</tbody>
+        <thead><tr><th>Date</th><th class="num">Agent chats</th><th class="num">Resolved</th><th class="num">CSAT asked</th><th class="num">Answered</th><th class="num">Yes</th><th class="num">No</th><th class="num">Answer rate</th><th>CSAT yes</th><th>Asked for a Yes</th><th>Did not ask</th><th class="num">Quiet (answered)</th><th class="num">Median first reply</th></tr></thead>
+        <tbody>${days.map((d) => `<tr><td class="when">${esc(fmtDate(d.date))}</td><td class="num">${d.sessions}</td><td class="num">${d.resolved}</td><td class="num">${d.csatAskedSessions}</td><td class="num">${d.answered}</td><td class="num">${d.yes}</td><td class="num">${d.no}</td>${pctCell(d.responseRatePct)}<td class="small">${esc(d.yesShareLabel)}</td><td class="small">${esc(d.yesShareAskedForYes)}</td><td class="small">${esc(d.yesShareDidNotAsk)}</td><td class="num">${esc(fmtDuration(d.medianQuietAnsweredSeconds))}</td><td class="num">${esc(fmtDuration(d.medianFirstReplySeconds))}</td></tr>`).join('') || '<tr><td colspan="13" class="muted">No agent chats.</td></tr>'}</tbody>
       </table></div>
     </div>`;
 }
@@ -1166,7 +1175,7 @@ function sessionListHTML(rows, pageKey, heading, linkAgents) {
           <td class="num">${esc(fmtDuration(s.firstReplySeconds))}</td>
           <td class="num">${esc(fmtDuration(s.handleSeconds))}</td>
           <td class="num">${esc(fmtDuration(s.longestWaitSeconds))}${s.lastEmployerMessageUnanswered ? '<br><span class="chip warn">last message unanswered</span>' : ''}</td>
-          <td>${answerChip(s)}${s.csatAsked ? `<br><span class="muted small">asked ${esc(istClock(s.feedbackAt[0]))}${s.csatAsked > 1 ? ` (${s.csatAsked} times)` : ''}</span>` : ''}${s.csatAnswerText !== null ? `<br><span class="muted small">"${esc(truncate(s.csatAnswerText, 40))}" at ${esc(istClock(s.csatAnswerAt))}</span>` : ''}</td>
+          <td>${answerChip(s)}${s.csatAsked ? `<br><span class="muted small">asked ${esc(istClock(s.feedbackAt[0]))}${s.csatAsked > 1 ? ` (${s.csatAsked} times)` : ''}</span>` : ''}${s.csatAnswerText !== null ? `<br><span class="muted small">"${esc(truncate(s.csatAnswerText, 40))}" at ${esc(istClock(s.csatAnswerAt))}</span>` : ''}${s.csatTypedText ? `<br><span class="muted small">typed "${esc(truncate(s.csatTypedText, 40))}"</span>` : ''}</td>
           <td>${s.yesRequests ? `<span class="chip warn" title="${esc(s.yesRequestText || '')}">Asked ×${s.yesRequests}</span>` : '<span class="muted">–</span>'}</td>
           <td class="small">${s.askedForSupportAgain ? 'Asked for support again<br>' : ''}${s.wroteToBotAfter ? `Wrote to the bot: "${esc(truncate(s.wroteToBotAfter, 50))}"` : ''}${s.frustration.length ? `<br><span class="chip alert">${esc(s.frustration.join(', '))}</span>` : ''}${!s.askedForSupportAgain && !s.wroteToBotAfter && !s.frustration.length ? '<span class="muted">–</span>' : ''}</td>
         </tr>`).join('') || '<tr><td colspan="11" class="muted" style="padding:24px">No agent chats match these filters.</td></tr>'}</tbody>
@@ -1263,14 +1272,14 @@ function renderAgentsBody() {
       </div>
       <div class="table-wrap"><table class="list">
         <thead><tr><th>Agent</th><th class="num">Agent chats</th><th class="num">Involved</th><th class="num">Passed on</th><th class="num">Resolved</th><th class="num">Closed by employer</th><th class="num">Timed out</th><th class="num">Open</th>
-          <th class="num">CSAT asked</th><th class="num">Answered</th><th class="num">Yes</th><th class="num">No</th><th class="num">Other</th><th class="num">Answer rate</th><th class="num">CSAT yes</th><th class="num">Yes of asked</th>
-          <th class="num">Asked for a Yes</th><th class="num">Not resolved after handback</th><th class="num">Came back</th><th class="num">Median first reply</th><th class="num">Median handle time</th><th class="num">Longest wait</th><th>Dates (IST)</th></tr></thead>
+          <th class="num">CSAT asked</th><th class="num">Answered</th><th class="num">Yes</th><th class="num">No</th><th class="num">Answer rate</th><th>CSAT yes</th><th>Asked for a Yes</th><th>Did not ask</th>
+          <th class="num">Asked for a Yes chats</th><th class="num">Quiet (answered)</th><th class="num">Not resolved after handback</th><th class="num">Came back</th><th class="num">Median first reply</th><th class="num">Median handle time</th><th class="num">Longest wait</th><th>Dates (IST)</th></tr></thead>
         <tbody>${agents.map((r) => `<tr class="row" data-agent="${esc(r.agent)}">
           <td class="nowrap"><a href="${agentHref(r.agent)}"><b>${esc(r.agent)}</b></a></td><td class="num">${r.sessions}</td><td class="num">${r.involved}</td><td class="num">${r.passedOn}</td>
           <td class="num">${r.resolved}</td><td class="num">${r.closedByEmployer}</td><td class="num">${r.timedOut}</td><td class="num">${r.open}</td>
-          <td class="num">${r.csatAskedSessions}</td><td class="num">${r.answered}</td><td class="num">${r.yes}</td><td class="num">${r.no}</td><td class="num">${r.other}</td>
-          ${pctCell(r.responseRatePct)}${pctCell(r.yesPctOfAnswers)}${pctCell(r.yesPctOfAsked)}
-          <td class="num">${r.yesRequestSessions}</td><td class="num">${r.notResolvedAfterHandback}</td><td class="num">${r.cameBack}</td>
+          <td class="num">${r.csatAskedSessions}</td><td class="num">${r.answered}</td><td class="num">${r.yes}</td><td class="num">${r.no}</td>
+          ${pctCell(r.responseRatePct)}<td class="small">${esc(r.yesShareLabel)}</td><td class="small">${esc(r.yesShareAskedForYes)}</td><td class="small">${esc(r.yesShareDidNotAsk)}</td>
+          <td class="num">${r.yesRequestSessions}</td><td class="num">${esc(fmtDuration(r.medianQuietAnsweredSeconds))}</td><td class="num">${r.notResolvedAfterHandback}</td><td class="num">${r.cameBack}</td>
           <td class="num">${esc(fmtDuration(r.medianFirstReplySeconds))}</td><td class="num">${esc(fmtDuration(r.medianHandleSeconds))}</td><td class="num">${esc(fmtDuration(r.maxLongestWaitSeconds))}</td>
           <td class="when">${esc(r.firstDate ? `${fmtDate(r.firstDate)} to ${fmtDate(r.lastDate)}` : '–')}</td>
         </tr>`).join('')}</tbody>
@@ -1346,12 +1355,12 @@ const round1 = (v) => (v === null || v === undefined ? '' : Math.round(v * 10) /
 function exportAgentsCSV(agents) {
   const f = state.filters;
   const head = ['agent', 'agent_chats', 'chats', 'involved', 'passed_on', 'agent_messages', 'resolved', 'closed_by_employer', 'timed_out', 'open',
-    'csat_asked_chats', 'csat_asked_times', 'resolved_not_asked', 'answered', 'yes', 'no', 'other_reply', 'asked_no_answer', 'answer_rate_pct', 'csat_yes_pct', 'csat_no_pct', 'yes_of_asked_pct',
-    'asked_for_yes_chats', 'not_resolved_after_handback', 'came_back', 'with_frustration_words', 'reassigned_chats', 'last_message_unanswered',
+    'csat_asked_chats', 'csat_asked_times', 'resolved_not_asked', 'answered', 'yes', 'no', 'typed_reply', 'asked_no_answer', 'answer_rate_pct', 'csat_yes', 'csat_yes_asked_for_yes', 'csat_yes_did_not_ask',
+    'asked_for_yes_chats', 'quiet_answered_seconds', 'quiet_unanswered_seconds', 'not_resolved_after_handback', 'came_back', 'with_frustration_words', 'reassigned_chats', 'last_message_unanswered',
     'median_first_reply_seconds', 'avg_first_reply_seconds', 'median_handle_seconds', 'avg_handle_seconds', 'median_active_seconds', 'longest_wait_seconds', 'first_date_ist', 'last_date_ist'];
   const data = agents.map((r) => [r.agent, r.sessions, r.chats, r.involved, r.passedOn, r.messages, r.resolved, r.closedByEmployer, r.timedOut, r.open,
-    r.csatAskedSessions, r.csatAskedTimes, r.resolvedNotAsked, r.answered, r.yes, r.no, r.other, r.noAnswer, round1(r.responseRatePct), round1(r.yesPctOfAnswers), round1(r.noPctOfAnswers), round1(r.yesPctOfAsked),
-    r.yesRequestSessions, r.notResolvedAfterHandback, r.cameBack, r.frustratedSessions, r.reassigned, r.unansweredAtEnd,
+    r.csatAskedSessions, r.csatAskedTimes, r.resolvedNotAsked, r.answered, r.yes, r.no, r.typed, r.noAnswer, round1(r.responseRatePct), r.yesShareLabel, r.yesShareAskedForYes, r.yesShareDidNotAsk,
+    r.yesRequestSessions, r.medianQuietAnsweredSeconds, r.medianQuietUnansweredSeconds, r.notResolvedAfterHandback, r.cameBack, r.frustratedSessions, r.reassigned, r.unansweredAtEnd,
     r.medianFirstReplySeconds, r.avgFirstReplySeconds, r.medianHandleSeconds, r.avgHandleSeconds, r.medianActiveSeconds, r.maxLongestWaitSeconds, r.firstDate, r.lastDate]);
   const range = f.from || f.to ? `-${f.from || 'start'}-to-${f.to || 'now'}` : '';
   download(`apna-expert-agent-csat${range}-${istToday()}.csv`, toCSV([head, ...data]));
@@ -1361,13 +1370,13 @@ function exportAgentChatsCSV(rows, tag) {
   const head = ['conversation_id', 'request_no', 'requests_in_chat', 'date_ist', 'time_ist', 'in_support_hours', 'employer_name', 'apna_employer_id', 'employer_number',
     'credited_agent', 'agents_involved', 'messages_per_agent', 'reassignments', 'outcome', 'requested_at_ist', 'assigned_at_ist', 'agent_joined_at_ist', 'first_agent_reply_at_ist', 'last_agent_reply_at_ist', 'ended_at_ist',
     'first_reply_seconds', 'assign_seconds', 'handle_seconds', 'active_seconds', 'total_seconds', 'longest_wait_seconds', 'last_employer_message_unanswered', 'agent_messages', 'employer_messages',
-    'csat_asked_times', 'csat_asked_at_ist', 'csat_answer', 'csat_answer_text', 'csat_answered_at_ist', 'csat_answer_seconds',
+    'csat_asked_times', 'csat_asked_at_ist', 'csat_answer', 'csat_answer_text', 'csat_answered_at_ist', 'csat_answer_seconds', 'csat_typed_text', 'quiet_before_question_seconds',
     'asked_for_yes', 'asked_for_yes_text', 'asked_for_support_again', 'wrote_to_bot_after', 'reply_to_handback', 'frustration_words', 'agent_transcript'];
   const data = rows.map((s) => [s.conversationId, s.no, s.sessionsInChat, s.dateIST, s.timeIST, s.inSupportHours ? 'yes' : 'no', s.employerName, s.employerId, s.phoneNumber,
     s.creditedAgent, s.agents.join('; '), Object.entries(s.agentMessageCounts).map(([n, k]) => `${n}: ${k}`).join('; '), s.reassignments, OUTCOME_LABEL[s.outcome],
     ...[s.requestedAt, s.assignedAt, s.humanActiveAt, s.firstAgentReplyAt, s.lastAgentReplyAt, s.endAt].map(istStamp),
     s.firstReplySeconds, s.assignSeconds, s.handleSeconds, s.activeSeconds, s.totalSeconds, s.longestWaitSeconds, s.lastEmployerMessageUnanswered ? 'yes' : 'no', s.agentMessages, s.customerMessages,
-    s.csatAsked, s.feedbackAt.map(istStamp).join('; '), ANSWER_LABEL[s.csatAnswer], s.csatAnswerText, istStamp(s.csatAnswerAt), s.csatAnswerSeconds,
+    s.csatAsked, s.feedbackAt.map(istStamp).join('; '), ANSWER_LABEL[s.csatAnswer], s.csatAnswerText, istStamp(s.csatAnswerAt), s.csatAnswerSeconds, s.csatTypedText, s.quietBeforeQuestionSeconds,
     s.yesRequests, s.yesRequestText, s.askedForSupportAgain ? 'yes' : 'no', s.wroteToBotAfter, s.handbackReply ? ANSWER_LABEL[s.handbackReply] : '', s.frustration.join('; '), s.transcript]);
   const agent = tag ? `-${tag.replace(/[^a-z0-9]+/gi, '-')}` : '';
   download(`apna-expert-agent-chats${agent}-${istToday()}.csv`, toCSV([head, ...data]));
@@ -1383,7 +1392,7 @@ function handoffRequestsHTML(c) {
         <td class="num">${r.no}</td>
         <td>${esc(HANDOFF_SOURCE_LABEL[r.source] || r.source)}</td>
         <td>${esc(truncate(r.employerText, 80) || '–')}</td>
-        <td>${esc(r.reasonLabel || r.reason)}${r.fromContext ? ' (follow-up)' : ''}${r.anger ? ' <span class="chip alert">anger</span>' : ''}</td>
+        <td>${esc(r.reasonLabel || r.reason)}${r.fromContext ? ' (follow-up)' : ''}${r.afterOwnCsat ? ' (after the bot\'s own CSAT question (bot error))' : ''}${r.anger ? ' <span class="chip alert">anger</span>' : ''}</td>
         <td>${esc(HANDOFF_RESULT_LABEL[r.result] || r.result)}</td>
         <td class="num">${esc(fmtDuration(r.waitSeconds))}</td>
         <td>${esc((r.agents || []).join(', ') || '–')}</td>
@@ -1400,7 +1409,7 @@ function agentSessionsHTML(c) {
       <div><b>${esc(s.creditedAgent)}</b> · ${esc(OUTCOME_LABEL[s.outcome])}${list.length > 1 ? ` · request ${s.no} of ${list.length}` : ''}</div>
       ${s.agents.length > 1 ? `<div class="muted small">Agents: ${esc(s.agents.join(' → '))} (${s.reassignments} reassignment${s.reassignments === 1 ? '' : 's'})</div>` : ''}
       <div class="muted small">Requested ${esc(istClock(s.requestedAt) || '–')} · first reply ${esc(istClock(s.firstAgentReplyAt) || '–')} (${esc(fmtDuration(s.firstReplySeconds))}) · ended ${esc(istClock(s.endAt) || '–')}${s.handleSeconds !== null ? ` · handle ${esc(fmtDuration(s.handleSeconds))}` : ''}</div>
-      <div style="margin-top:4px">CSAT ${answerChip(s)}${s.csatAsked ? ` <span class="muted small">asked ${esc(istClock(s.feedbackAt[0]))}${s.csatAnswerText !== null ? `, answered "${esc(truncate(s.csatAnswerText, 40))}" at ${esc(istClock(s.csatAnswerAt))}` : ''}</span>` : ''}${s.yesRequests ? ` <span class="chip warn" title="${esc(s.yesRequestText || '')}">Agent asked for a Yes ×${s.yesRequests}</span>` : ''}</div>
+      <div style="margin-top:4px">CSAT ${answerChip(s)}${s.csatAsked ? ` <span class="muted small">asked ${esc(istClock(s.feedbackAt[0]))}${s.csatAnswerText !== null ? `, answered "${esc(truncate(s.csatAnswerText, 40))}" at ${esc(istClock(s.csatAnswerAt))}` : ''}${s.csatTypedText ? `, typed "${esc(truncate(s.csatTypedText, 40))}"` : ''}</span>` : ''}${s.yesRequests ? ` <span class="chip warn" title="${esc(s.yesRequestText || '')}">Agent asked for a Yes ×${s.yesRequests}</span>` : ''}</div>
       ${s.wroteToBotAfter ? `<div class="muted small">After the handback the employer wrote: "${esc(truncate(s.wroteToBotAfter, 80))}"</div>` : ''}
     </div>`).join('')}
     <p class="small" style="margin-top:6px"><a href="${agentHref(list[list.length - 1].creditedAgent)}">All chats of ${esc(list[list.length - 1].creditedAgent)}</a></p></div>`;

@@ -9,7 +9,7 @@ const { default: assert } = await import('node:assert/strict');
 const { parseBlueMachinesExport, mergeConversations } = await import('../js/data.js');
 const { runAudit } = await import('../js/audit.js');
 const { ANSWER_NO, TEST_USER_IDS } = await import('../js/config.js');
-const { agentSummary, csatCounts, csatDaily } = await import('../js/agents.js');
+const { agentSummary, csatCounts, csatDaily, csatShareLabel } = await import('../js/agents.js');
 
 const csvCell = (value) => `"${String(value ?? '').replace(/"/g, '""')}"`;
 let sequence = 0;
@@ -547,6 +547,7 @@ assert.equal(sYes.firstReplySeconds, 30);
 assert.equal(sYes.handleSeconds, 580);
 assert.equal(sYes.longestWaitSeconds, 120);
 assert.equal(sYes.customerMessages, 1);
+assert.equal(sYes.quietBeforeQuestionSeconds, 540);
 assert.equal(sYes.timeIST, '11:30');
 assert.equal(sYes.inSupportHours, true);
 assert.equal(csatYes.agentCsat, 'yes');
@@ -588,7 +589,7 @@ assert.equal(second.customerMessages, 1);
 assert.equal(csatTwice.agentCsat, null);
 assert.equal(csatTwice.csatAsked, 1);
 
-// Only a plain yes or no is an answer; "No" and "Not resolved" both count as No
+// The button click is exactly "Yes" or "No". Any other text is a typed reply, not an answer.
 const answerOf = (text) => makeChat({
   parts: ['User: connect me to support', toolBlock('Request sent')],
   humanTranscript: human([
@@ -600,9 +601,46 @@ const answerOf = (text) => makeChat({
   ]),
 }).agentSessions[0];
 assert.equal(answerOf('No').csatAnswer, 'no');
-assert.equal(answerOf('Not resolved').csatAnswer, 'no');
-assert.equal(answerOf('ok thanks').csatAnswer, 'other');
-assert.equal(answerOf('ok thanks').csatAnswerText, 'ok thanks');
+assert.equal(answerOf('Yes').csatAnswer, 'yes');
+assert.equal(answerOf('yes').csatAnswer, 'no_answer');
+assert.equal(answerOf('yes').csatTypedText, 'yes');
+assert.equal(answerOf('Not resolved').csatAnswer, 'no_answer');
+assert.equal(answerOf('Not resolved').csatTypedText, 'Not resolved');
+assert.equal(answerOf('ok thanks').csatAnswer, 'no_answer');
+assert.equal(answerOf('ok thanks').csatTypedText, 'ok thanks');
+assert.equal(answerOf('ok thanks').csatAnswerText, null);
+
+const typedThenYes = makeChat({
+  parts: ['User: connect me to support', toolBlock('Request sent')],
+  humanTranscript: human([
+    ['06:00:00', 'agent_handoff.requested'],
+    ['06:00:20', 'agent_handoff.human_active'],
+    ['06:00:30', 'Gul Khan EXT (Agent): Done from our side.'],
+    ['06:01:00', 'agent_handoff.resolved'],
+    ['06:01:00', 'agent_handoff.feedback_prompt'],
+    ['06:01:05', 'Customer: thanks'],
+    ['06:01:10', 'Customer: Yes'],
+    ['06:01:15', 'Customer: Yes'],
+  ]),
+}).agentSessions[0];
+assert.equal(typedThenYes.csatAnswer, 'yes');
+assert.equal(typedThenYes.csatTypedText, 'thanks');
+assert.equal(typedThenYes.csatAnswerSeconds, 10);
+
+const afterNextHuman = makeChat({
+  parts: ['User: connect me to support', toolBlock('Request sent')],
+  humanTranscript: human([
+    ['06:00:00', 'agent_handoff.requested'],
+    ['06:00:20', 'agent_handoff.human_active'],
+    ['06:00:30', 'Gul Khan EXT (Agent): Done.'],
+    ['06:01:00', 'agent_handoff.resolved'],
+    ['06:01:00', 'agent_handoff.feedback_prompt'],
+    ['06:01:20', 'agent_handoff.human_active'],
+    ['06:01:25', 'Customer: Yes'],
+  ]),
+}).agentSessions[0];
+assert.equal(afterNextHuman.csatAnswer, 'no_answer');
+assert.equal(afterNextHuman.csatAnswerText, null);
 
 // No agent ever joined, and an employer left waiting until the chat timed out
 const noAgent = makeChat({
@@ -632,7 +670,12 @@ assert.equal(totals.csatAskedSessions, 2);
 assert.equal(totals.answered, 1);
 assert.equal(totals.yes, 1);
 assert.equal(totals.responseRatePct, 50);
-assert.equal(totals.yesPctOfAnswers, 100);
+assert.equal(totals.yesPctOfAnswers, null);
+assert.equal(totals.yesShareLabel, '1 yes, 0 no (too few answers to score)');
+assert.equal(csatShareLabel(8, 4), '8 yes, 4 no (too few answers to score)');
+assert.equal(csatShareLabel(19, 0), '19 yes, 0 no (too few answers to score)');
+assert.equal(csatShareLabel(16, 8), '66.7% (16 yes, 8 no)');
+assert.equal(csatShareLabel(20, 0), '100% (20 yes, 0 no)');
 assert.equal(totals.yesRequestSessions, 1);
 assert.equal(totals.notResolvedAfterHandback, 1);
 const byAgent = Object.fromEntries(agentSummary(all).map((r) => [r.agent, r]));
@@ -765,6 +808,48 @@ const afterAckCsat = v124({
 });
 assert.doesNotMatch(afterAckCsat.audit.flow_checks?.reasons.join(' ') || '', /No reply/);
 assert.equal(afterAckCsat.botCsatTrigger, 'after_ack');
+assert.equal(afterAckCsat.botCsat, null);
+
+const ownCsatThenHandoff = v124({
+  parts: [
+    'User: How do I post a job?',
+    'AI agent: Open the Jobs tab and select Post a Job.\n\nDid this resolve your query?',
+    '[Tool: send_rich_message]\n{"details":{"Tool name":"send_rich_message","Tool input":"{}"},"metrics":["Latency: 20ms"]}',
+    'User: no',
+    toolBlock(undefined, 2000),
+  ],
+});
+assert.equal(ownCsatThenHandoff.botCsat, null);
+assert.equal(ownCsatThenHandoff.handoffRequests.length, 1);
+assert.equal(ownCsatThenHandoff.handoffRequests[0].afterOwnCsat, true);
+assert.equal(ownCsatThenHandoff.resolveAnswers[0].answer, 'no');
+
+const csatNotSentEarlier = v124({
+  parts: [
+    'User: How many credits do I have?',
+    'AI agent: You have 10 job posting credits.',
+    'User: Inactivity timer: CSAT_QUESTION not sent (earlier CSAT unanswered)',
+  ],
+});
+assert.equal(csatNotSentEarlier.botCsatNotSentEarlier, 1);
+assert.equal(csatNotSentEarlier.botCsat, null);
+
+const csatAfterClosedHours = v124({
+  parts: [
+    'User: connect me to support',
+    toolBlock('Human support is closed right now and reopens at 9:00 AM', 500),
+    'AI agent: Human support is closed right now and reopens at 9:00 AM on Monday (Asia/Kolkata).',
+    'User: Inactivity timer: CSAT_QUESTION after 300s of silence',
+    'AI agent: Was your query resolved?',
+    'User: CSAT question asked: Was your query resolved?',
+    'User: Yes',
+    'User: CSAT answered: YES (POSITIVE)',
+  ],
+});
+assert.equal(csatAfterClosedHours.botCsat, 'yes');
+assert.equal(csatAfterClosedHours.botCsatAfterClosed, true);
+assert.equal(csatAfterClosedHours.handoffRequests[0].result, 'support_closed');
+assert.equal(csatAfterClosedHours.handoffRequests[0].afterOwnCsat, false);
 
 const callMeJoined = v124({
   parts: ['User: Plz call me', toolBlock(undefined, 2000)],

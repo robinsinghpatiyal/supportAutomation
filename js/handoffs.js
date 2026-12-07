@@ -295,6 +295,13 @@ function csatNoRequests(c) {
   return out;
 }
 
+function isAfterOwnCsat(c, raw) {
+  if (raw.source === 'csat_no') return false;
+  const prevBot = lastBotBefore(c.messages, raw.messageIndex);
+  if (prevBot && BOT_LINES.resolveQuestion.test(prevBot.text || '')) return true;
+  return (c.resolveAnswers || []).some((a) => a.answer === 'no' && a.index === raw.messageIndex);
+}
+
 function finishRequest(c, raw, session, no, prior = []) {
   const employerText = employerTextAt(c, raw.messageIndex);
   const prevEmployer = prevEmployerTexts(c.messages, raw.messageIndex, 2);
@@ -307,6 +314,7 @@ function finishRequest(c, raw, session, no, prior = []) {
     reason: null,
     reasonLabel: null,
     fromContext: false,
+    afterOwnCsat: isAfterOwnCsat(c, raw),
     anger: angerMatch(employerText, prevEmployer),
     toolResult: raw.toolResult,
     result: resultOf(raw.toolResult, session),

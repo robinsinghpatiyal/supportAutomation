@@ -814,6 +814,11 @@ function enrich(c) {
   });
   if (c.handoffRequests.length) c.handoff = true;
   c.handoffStatus = derived.status;
+  c.botCsatNotSentEarlier = (c.platformEvents || []).filter((e) => e.kind === 'csat_not_sent'
+    && /earlier CSAT unanswered/i.test(`${e.reason || ''} ${e.text || ''}`)).length;
+  const lastBotAnswer = botAnswers[botAnswers.length - 1];
+  c.botCsatAfterClosed = !!(lastBotAnswer && (c.handoffRequests || []).some((r) => r.result === 'support_closed'
+    && r.messageIndex < lastBotAnswer.index));
 
   c.searchText = [c.id, c.apnaEmployerId, c.employerId, c.userName, c.phoneNumber, c.companyName, c.sessionId, c.primaryIntent,
     ...msgs.map((m) => m.text), ...humanMsgs.map((m) => m.text)].filter(Boolean).join(' ').toLowerCase();

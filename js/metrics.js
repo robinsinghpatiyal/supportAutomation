@@ -2,6 +2,7 @@
 
 import { CATEGORIES, HANDOFF_REASONS, HANDOFF_RESULT_LABEL } from './config.js';
 import { explicitlyResolved } from './audit.js';
+import { csatCounts } from './agents.js';
 
 const avg = (xs) => (xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : null);
 const pct = (n, d) => (d ? (100 * n) / d : null);
@@ -24,16 +25,12 @@ export function summarize(convs) {
   const inHours = convs.reduce((n, c) => n + ((c.handoffRequests || []).length && c.inSupportHours ? (c.handoffRequests || []).length : 0), 0);
 
   const typedBotAnswers = engaged.filter((c) => !c.botCsatNoMessage && (c.botCsat === 'yes' || c.botCsat === 'no'));
-  const oldAsked = engaged.filter((c) => c.resolveAnswers.some((a) => a.answer === 'yes' || a.answer === 'no'));
-  const oldSaid = (ans) => oldAsked.filter((c) => {
-    const answers = c.resolveAnswers.filter((a) => a.answer === 'yes' || a.answer === 'no');
-    return answers.length && answers[answers.length - 1].answer === ans;
-  }).length;
-
-  const botAsked = convs.filter((c) => c.botCsatAsked > 0 || c.botCsat !== null);
+  const botAskedTyped = engaged.filter((c) => !c.botCsatNoMessage && (c.botCsatAsked > 0 || c.botCsat !== null));
   const botAskedNoMsg = convs.filter((c) => c.botCsatNoMessage);
-  const afterAck = convs.filter((c) => c.botCsatTrigger === 'after_ack').length;
-  const byTimer = convs.filter((c) => c.botCsatTrigger === 'timer').length;
+  const afterAckAsked = engaged.filter((c) => c.botCsatTrigger === 'after_ack' && !c.botCsatNoMessage);
+  const timerAsked = engaged.filter((c) => c.botCsatTrigger === 'timer' && !c.botCsatNoMessage);
+  const answered = (list) => list.filter((c) => c.botCsat === 'yes' || c.botCsat === 'no');
+  const agentCsat = csatCounts(convs.flatMap((c) => c.agentSessions || []));
 
   const resultRows = Object.keys(HANDOFF_RESULT_LABEL).map((key) => {
     const n = reqs.filter((r) => r.result === key).length;
@@ -75,22 +72,25 @@ export function summarize(convs) {
     handoffInHoursPct: pct(inHours, reqs.length),
     handoffSupportClosed: supportClosed.length,
     handoffFailedOrDropped: failedOrDropped.length,
-    botCsatAsked: botAsked.length,
+    botCsatAsked: botAskedTyped.length,
     botCsatAskedNoMessage: botAskedNoMsg.length,
     botCsatAnswered: typedBotAnswers.length,
     botCsatYes: typedBotAnswers.filter((c) => c.botCsat === 'yes').length,
     botCsatNo: typedBotAnswers.filter((c) => c.botCsat === 'no').length,
     botCsatYesPct: pct(typedBotAnswers.filter((c) => c.botCsat === 'yes').length, typedBotAnswers.length),
-    botCsatAfterAck: afterAck,
-    botCsatTimer: byTimer,
-    resolveAsked: oldAsked.length,
-    resolveYesPct: pct(oldSaid('yes'), oldAsked.length),
+    botCsatAfterAckAsked: afterAckAsked.length,
+    botCsatAfterAckAnswered: answered(afterAckAsked).length,
+    botCsatTimerAsked: timerAsked.length,
+    botCsatTimerAnswered: answered(timerAsked).length,
+    botCsatNotSentEarlier: convs.filter((c) => c.botCsatNotSentEarlier > 0).length,
+    botCsatAfterClosed: typedBotAnswers.filter((c) => c.botCsatAfterClosed).length,
     explicitResolvedPct: pct(engaged.filter(explicitlyResolved).length, engaged.length),
     avgConversationSeconds: avg(convs.map((c) => c.durationSeconds).filter((x) => x !== null)),
     avgBotScorePct: avg(evaluated.map((c) => c.botScorePct).filter((x) => x !== null)),
     avgHelpfulness: avg(evaluated.map((c) => c.helpfulness10).filter((x) => x !== null)),
-    csatAskedChats: convs.filter((c) => c.csatAsked > 0).length,
-    agentCsatGiven: convs.filter((c) => c.agentCsat === 'yes' || c.agentCsat === 'no').length,
+    csatAskedChats: agentCsat.csatAskedSessions,
+    agentCsat,
+    agentCsatGiven: agentCsat.answered,
     flagged: convs.filter((c) => c.categories.length).length,
     handoffResultRows: resultRows,
     handoffReasonRows: reasonRows,
