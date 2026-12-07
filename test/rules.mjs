@@ -10,7 +10,7 @@ const { parseBlueMachinesExport, mergeConversations } = await import('../js/data
 const { runAudit } = await import('../js/audit.js');
 const { ANSWER_NO, TEST_USER_IDS } = await import('../js/config.js');
 const { agentSummary, csatCounts, csatDaily, csatShareLabel } = await import('../js/agents.js');
-const { summarize, dashboardKpis } = await import('../js/metrics.js');
+const { summarize, dashboardKpis, DASHBOARD_FIELDS } = await import('../js/metrics.js');
 
 const csvCell = (value) => `"${String(value ?? '').replace(/"/g, '""')}"`;
 let sequence = 0;
@@ -958,6 +958,22 @@ assert.equal(dash.csatYesOnResolved, 1);
 assert.equal(dash.csatNo, 2);
 assert.equal(dash.csatNoInactive, 1);
 assert.equal(dash.csatNoOnResolved, 1);
+assert.deepEqual(Object.fromEntries(DASHBOARD_FIELDS.map((f) => [f.key, f.short])), {
+  totalResolved: 'Total',
+  agentHandoff: 'Agent',
+  botResolved: 'Bot',
+  botResolvedHandoffNoAgent: 'Bot no agent',
+  ooo: 'OOO',
+  csatSent: 'CSAT sent',
+  csatSentInactive: 'Sent inactive',
+  csatSentOnResolved: 'Sent resolved',
+  csatYes: 'Yes',
+  csatYesInactive: 'Yes inactive',
+  csatYesOnResolved: 'Yes resolved',
+  csatNo: 'No',
+  csatNoInactive: 'No inactive',
+  csatNoOnResolved: 'No resolved',
+});
 
 const csatNoThenAgent = v124({
   parts: [

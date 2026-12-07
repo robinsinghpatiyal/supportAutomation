@@ -4,7 +4,7 @@
 import { parseExport, parseBlueMachinesExport, mergeConversations } from './data.js';
 import { runAudit, explicitlyResolved, turnForUserMessage } from './audit.js';
 import { summarize, daily, topIntents, topTags, dashboardKpis, DASHBOARD_FIELDS, DASHBOARD_GROUPS } from './metrics.js';
-import { CATEGORIES, THRESHOLDS, HANDOFF_REASONS, HANDOFF_RESULT_LABEL, HANDOFF_SOURCE_LABEL } from './config.js';
+import { CATEGORIES, THRESHOLDS, HANDOFF_REASONS, HANDOFF_RESULT_LABEL, HANDOFF_SOURCE_LABEL, RULES_LIVE_FROM } from './config.js';
 import { dailyChart } from './chart.js';
 import { agentSummary, csatCounts, csatDaily, csatShareLabel, OUTCOME_LABEL, ANSWER_LABEL, NO_AGENT } from './agents.js';
 import { esc, fmtPct, label, fmtDate, toast, download, toCSV, parseCSV } from './ui.js';
@@ -428,6 +428,12 @@ function renderOverviewBody() {
 }
 
 function dashboardTileSub(k, d) {
+  const min = THRESHOLDS.minCsatAnswers;
+  const share = (n, base, ofLabel) => (
+    base < min
+      ? `${base} answered, share shown from ${min}`
+      : `${fmtPct(base ? (100 * n) / base : null)} of ${ofLabel}`
+  );
   if (k === 'totalResolved') return 'Employer typed in this range';
   if (k === 'agentHandoff') return `${fmtPct(d.totalResolved ? (100 * d.agentHandoff) / d.totalResolved : null)} of handled`;
   if (k === 'botResolved') return `${fmtPct(d.totalResolved ? (100 * d.botResolved) / d.totalResolved : null)} of handled`;
@@ -437,16 +443,9 @@ function dashboardTileSub(k, d) {
   if (k === 'csatSentInactive' || k === 'csatSentOnResolved') {
     return `${fmtPct(d.csatSent ? (100 * d[k]) / d.csatSent : null)} of CSAT sent`;
   }
-  if (k === 'csatYes' || k === 'csatNo') {
-    const answers = d.csatYes + d.csatNo;
-    return `${fmtPct(answers ? (100 * d[k]) / answers : null)} of answered`;
-  }
-  if (k === 'csatYesInactive' || k === 'csatYesOnResolved') {
-    return `${fmtPct(d.csatYes ? (100 * d[k]) / d.csatYes : null)} of Yes`;
-  }
-  if (k === 'csatNoInactive' || k === 'csatNoOnResolved') {
-    return `${fmtPct(d.csatNo ? (100 * d[k]) / d.csatNo : null)} of No`;
-  }
+  if (k === 'csatYes' || k === 'csatNo') return share(d[k], d.csatYes + d.csatNo, 'answered');
+  if (k === 'csatYesInactive' || k === 'csatYesOnResolved') return share(d[k], d.csatYes, 'Yes');
+  if (k === 'csatNoInactive' || k === 'csatNoOnResolved') return share(d[k], d.csatNo, 'No');
   return '';
 }
 
@@ -483,10 +482,11 @@ function renderDashboardBody() {
         <button class="btn" id="dash-export">Export dashboard CSV</button>
       </div>
       <div class="table-wrap"><table class="list">
-        <thead><tr><th>Date</th>${DASHBOARD_FIELDS.map((f) => `<th class="num">${esc(f.label)}</th>`).join('')}</tr></thead>
+        <thead><tr><th>Date</th>${DASHBOARD_FIELDS.map((f) => `<th class="num" title="${esc(f.label)}">${esc(f.short)}</th>`).join('')}</tr></thead>
         <tbody>${d.days.map((row) => `<tr><td class="when">${esc(fmtDate(row.date))}</td>${DASHBOARD_FIELDS.map((f) => `<td class="num">${row[f.key]}</td>`).join('')}</tr>`).join('') || `<tr><td colspan="${DASHBOARD_FIELDS.length + 1}" class="muted">No chats with an employer message in this range.</td></tr>`}
         ${d.days.length ? `<tr><td><b>Total</b></td>${DASHBOARD_FIELDS.map((f) => `<td class="num"><b>${d[f.key]}</b></td>`).join('')}</tr>` : ''}</tbody>
       </table></div>
+      ${d.days.some((row) => row.date === String(RULES_LIVE_FROM.v124).slice(0, 10)) ? '<p class="muted small" style="padding:8px 12px 12px">Platform CSAT started with prompt v124 on 4 Dec at about 16:15 IST. CSAT counts for 4 Dec cover only the time after that.</p>' : ''}
     </div>
     <div class="section card pad">
       <h3>What each number is</h3>
