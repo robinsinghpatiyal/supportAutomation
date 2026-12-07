@@ -1,22 +1,56 @@
 // Headline numbers, daily volume, intents and failure tags for a set of conversations.
 
-import { CATEGORIES } from './config.js';
+import { CATEGORIES, HANDOFF_REASONS, HANDOFF_RESULT_LABEL } from './config.js';
 import { explicitlyResolved } from './audit.js';
 
 const avg = (xs) => (xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : null);
 const pct = (n, d) => (d ? (100 * n) / d : null);
 
+function requestsOf(convs) {
+  return convs.flatMap((c) => c.handoffRequests || []);
+}
+
 export function summarize(convs) {
   const engaged = convs.filter((c) => c.engaged);
   const evaluated = engaged.filter((c) => c.hasEval);
-  const handedOff = engaged.filter((c) => c.handoff);
-  const humanHandoffs = convs.filter((c) => c.humanHandoff || c.agentMessages > 0);
-  const asked = engaged.filter((c) => c.resolveAnswers.some((a) => a.answer === 'yes' || a.answer === 'no'));
-  const said = (ans) => asked.filter((c) => {
+  const reqs = requestsOf(convs);
+  const chatsWithRequest = new Set(convs.filter((c) => (c.handoffRequests || []).length).map((c) => c.id));
+  const agentJoined = engaged.filter((c) => (c.handoffRequests || []).some((r) => r.result === 'agent_joined')
+    || c.handoffStatus === 'agent_joined');
+  const noRequest = engaged.filter((c) => !(c.handoffRequests || []).length);
+  const happened = reqs.filter((r) => r.result === 'agent_joined');
+  const supportClosed = reqs.filter((r) => r.result === 'support_closed');
+  const failedOrDropped = reqs.filter((r) => ['freshchat_failed', 'no_agent', 'employer_left', 'not_sent'].includes(r.result));
+  const inHours = convs.reduce((n, c) => n + ((c.handoffRequests || []).length && c.inSupportHours ? (c.handoffRequests || []).length : 0), 0);
+
+  const typedBotAnswers = engaged.filter((c) => !c.botCsatNoMessage && (c.botCsat === 'yes' || c.botCsat === 'no'));
+  const oldAsked = engaged.filter((c) => c.resolveAnswers.some((a) => a.answer === 'yes' || a.answer === 'no'));
+  const oldSaid = (ans) => oldAsked.filter((c) => {
     const answers = c.resolveAnswers.filter((a) => a.answer === 'yes' || a.answer === 'no');
     return answers.length && answers[answers.length - 1].answer === ans;
   }).length;
-  const csatGiven = engaged.filter((c) => c.csat === 'yes' || c.csat === 'no');
+
+  const botAsked = convs.filter((c) => c.botCsatAsked > 0 || c.botCsat !== null);
+  const botAskedNoMsg = convs.filter((c) => c.botCsatNoMessage);
+  const afterAck = convs.filter((c) => c.botCsatTrigger === 'after_ack').length;
+  const byTimer = convs.filter((c) => c.botCsatTrigger === 'timer').length;
+
+  const resultRows = Object.keys(HANDOFF_RESULT_LABEL).map((key) => {
+    const n = reqs.filter((r) => r.result === key).length;
+    return { key, label: HANDOFF_RESULT_LABEL[key], requests: n, share: pct(n, reqs.length) };
+  }).filter((r) => r.requests);
+
+  const reasonRows = HANDOFF_REASONS.map((reason) => {
+    const list = reqs.filter((r) => r.reason === reason.key);
+    return {
+      key: reason.key,
+      label: reason.label,
+      requests: list.length,
+      agentJoined: list.filter((r) => r.result === 'agent_joined').length,
+      supportClosed: list.filter((r) => r.result === 'support_closed').length,
+      anger: list.filter((r) => r.anger).length,
+    };
+  }).filter((r) => r.requests);
 
   const categoryCounts = {};
   const categoryAlerts = {};
@@ -30,27 +64,36 @@ export function summarize(convs) {
     chats: convs.length,
     engaged: engaged.length,
     evaluated: evaluated.length,
-    containmentPct: pct(engaged.length - handedOff.length, engaged.length),
-    handoffPct: pct(handedOff.length, engaged.length),
-    handedOff: handedOff.length,
-    supportClosed: handedOff.filter((c) => c.handoffStatus === 'support_closed').length,
-    handoffNoAgent: engaged.filter((c) => c.handoffStatus === 'requested' && !c.agentMessages && c.inSupportHours).length,
-    saidOnly: engaged.filter((c) => c.handoffStatus === 'said_only').length,
-    humanHandoffs: humanHandoffs.length,
-    humanHandoffResolved: humanHandoffs.filter((c) => c.handoffPhase === 'RESOLVED').length,
-    humanHandoffActive: humanHandoffs.filter((c) => c.handoffPhase === 'HUMAN_ACTIVE').length,
-    humanHandoffClosedByUser: humanHandoffs.filter((c) => c.handoffPhase === 'CLOSED_BY_USER').length,
-    humanHandoffTimedOut: humanHandoffs.filter((c) => c.handoffPhase === 'TIMED_OUT').length,
-    resolveAsked: asked.length,
-    resolveYesPct: pct(said('yes'), asked.length),
+    deflectionPct: pct(engaged.length - agentJoined.length, engaged.length),
+    noHandoffRequestedPct: pct(noRequest.length, engaged.length),
+    agentJoinedPct: pct(agentJoined.length, engaged.length),
+    agentJoinedChats: agentJoined.length,
+    handoffRequests: reqs.length,
+    handoffChats: chatsWithRequest.size,
+    handoffHappened: happened.length,
+    handoffHappenedPct: pct(happened.length, reqs.length),
+    handoffInHoursPct: pct(inHours, reqs.length),
+    handoffSupportClosed: supportClosed.length,
+    handoffFailedOrDropped: failedOrDropped.length,
+    botCsatAsked: botAsked.length,
+    botCsatAskedNoMessage: botAskedNoMsg.length,
+    botCsatAnswered: typedBotAnswers.length,
+    botCsatYes: typedBotAnswers.filter((c) => c.botCsat === 'yes').length,
+    botCsatNo: typedBotAnswers.filter((c) => c.botCsat === 'no').length,
+    botCsatYesPct: pct(typedBotAnswers.filter((c) => c.botCsat === 'yes').length, typedBotAnswers.length),
+    botCsatAfterAck: afterAck,
+    botCsatTimer: byTimer,
+    resolveAsked: oldAsked.length,
+    resolveYesPct: pct(oldSaid('yes'), oldAsked.length),
     explicitResolvedPct: pct(engaged.filter(explicitlyResolved).length, engaged.length),
     avgConversationSeconds: avg(convs.map((c) => c.durationSeconds).filter((x) => x !== null)),
     avgBotScorePct: avg(evaluated.map((c) => c.botScorePct).filter((x) => x !== null)),
     avgHelpfulness: avg(evaluated.map((c) => c.helpfulness10).filter((x) => x !== null)),
-    csatGiven: csatGiven.length,
     csatAskedChats: convs.filter((c) => c.csatAsked > 0).length,
-    csatYesPct: pct(csatGiven.filter((c) => c.csat === 'yes').length, csatGiven.length),
+    agentCsatGiven: convs.filter((c) => c.agentCsat === 'yes' || c.agentCsat === 'no').length,
     flagged: convs.filter((c) => c.categories.length).length,
+    handoffResultRows: resultRows,
+    handoffReasonRows: reasonRows,
     categoryCounts,
     categoryAlerts,
   };

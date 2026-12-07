@@ -28,7 +28,7 @@ export const ANSWER_LABEL = {
   yes: 'Yes',
   no: 'No',
   other: 'Other reply',
-  no_answer: 'Asked, no answer',
+  no_answer: 'Not in export',
   not_asked: 'Not asked',
 };
 

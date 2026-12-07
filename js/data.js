@@ -7,9 +7,10 @@
 //  2. Flattened rows (from 14 Oct 2026): { conversation_id, chat_date_ist, agent_handoff, turns: [...],
 //     transcript_json: [...], metadata: {...}, ... }
 
-import { BOT_LINES, TEST_CONVERSATION_PATTERNS, TEST_USER_IDS, ANSWER_NO, ANSWER_YES, SUPPORT_HOURS_IST } from './config.js';
+import { BOT_LINES, TEST_CONVERSATION_PATTERNS, TEST_USER_IDS, ANSWER_NO, ANSWER_YES, SUPPORT_HOURS_IST, PLATFORM_LINES } from './config.js';
 import { parseCSV } from './csv.js';
 import { agentSessions, chatCsat } from './agents.js';
+import { handoffRequests, deriveHandoffStatus } from './handoffs.js';
 
 const ANSWER = { yes: ANSWER_YES, no: ANSWER_NO };
 
@@ -167,12 +168,14 @@ function blueMachinesTranscript(raw) {
   };
 
   for (const line of body.split(/\r?\n/)) {
-    const spoken = line.match(/^(AI agent|Assistant|Bot|User|Employer|Human agent|Support agent|Agent):\s*(.*)$/i);
+    const spoken = line.match(/^(AI agent|Assistant|Bot|User|Employer|Human agent|Support agent|Agent|Platform):\s*(.*)$/i);
     if (spoken) {
       flush();
       const who = spoken[1].toLowerCase();
-      const speaker = /user|employer/.test(who) ? 'user' : /human|support/.test(who) || who === 'agent' ? 'agent' : 'assistant';
-      current = { speaker, lines: [spoken[2]] };
+      const text = spoken[2];
+      let speaker = /user|employer/.test(who) ? 'user' : /human|support/.test(who) || who === 'agent' ? 'agent' : who === 'platform' ? 'platform' : 'assistant';
+      if (speaker !== 'agent' && (PLATFORM_LINES.employerSide.test(text) || PLATFORM_LINES.botSide.test(text))) speaker = 'platform';
+      current = { speaker, lines: [text] };
       continue;
     }
     if (/^\s*debugger\s*:/.test(line) || /^\s*\[(?:Variables|Tool:)/i.test(line)) {
@@ -393,8 +396,79 @@ function list(v) {
   return [];
 }
 
-const SPEAKERS = { assistant: 'Bot', user: 'User', freshchatassistant: 'Agent', agent: 'Agent', bot: 'Bot' };
-const LINE_RE = /^(assistant|user|freshchatAssistant|agent|bot)\s*:\s?(.*)$/i;
+const SPEAKERS = { assistant: 'Bot', user: 'User', freshchatassistant: 'Agent', agent: 'Agent', bot: 'Bot', platform: 'Platform' };
+const LINE_RE = /^(assistant|user|freshchatAssistant|agent|bot|platform)\s*:\s?(.*)$/i;
+const SPEAKER_NORM = { assistant: 'Bot', bot: 'Bot', user: 'User', employer: 'User', agent: 'Agent', platform: 'Platform' };
+
+function origSpeakerFromText(text) {
+  if (PLATFORM_LINES.employerSide.test(text) || PLATFORM_LINES.csatClick.test(text)) return 'User';
+  if (PLATFORM_LINES.botSide.test(text) || PLATFORM_LINES.closedAfterCsat.test(text)) return 'Bot';
+  return 'User';
+}
+
+function platformKindFromText(text) {
+  const csatNot = String(text || '').match(PLATFORM_LINES.csatNotSent);
+  if (csatNot) return { kind: 'csat_not_sent', reason: csatNot[1] };
+  const answered = String(text || '').match(PLATFORM_LINES.csatAnswered);
+  if (answered) return { kind: 'csat_answer', answer: answered[1].toLowerCase() === 'yes' ? 'yes' : 'no' };
+  if (PLATFORM_LINES.csatAsked.test(text)) return { kind: 'csat_asked' };
+  if (PLATFORM_LINES.inactivityTimer.test(text)) return { kind: 'inactivity_timer' };
+  if (PLATFORM_LINES.idleTimeout.test(text)) return { kind: 'idle_timeout' };
+  if (PLATFORM_LINES.inactivityMessage.test(text)) return { kind: 'inactivity_message' };
+  if (PLATFORM_LINES.csatQuestion.test(text)) return { kind: 'csat_question' };
+  if (PLATFORM_LINES.csatThanks.test(text)) return { kind: 'csat_thanks' };
+  if (PLATFORM_LINES.closedAfterCsat.test(text)) return { kind: 'closed_after_csat' };
+  if (PLATFORM_LINES.csatClick.test(text)) return { kind: 'csat_click' };
+  return { kind: 'other' };
+}
+
+function setPlatform(message, kind) {
+  message.speaker = 'Platform';
+  Object.assign(message, kind);
+}
+
+function precededByCsatNoThanks(messages, index) {
+  let j = index - 1;
+  if (j >= 0 && messages[j].kind === 'csat_thanks') j--;
+  return j >= 0 && messages[j].kind === 'csat_answer' && messages[j].answer === 'no';
+}
+
+// Reclassify BlueMachines platform events so they never count as employer or bot messages.
+// Called at the start of enrich() so it covers BM CSV, raw Mongo and flattened rows.
+export function markPlatform(messages) {
+  if (!Array.isArray(messages)) return messages;
+  for (const m of messages) {
+    const normalized = SPEAKER_NORM[String(m.speaker || '').toLowerCase()];
+    if (normalized) m.speaker = normalized;
+    if (!m.origSpeaker) {
+      m.origSpeaker = m.speaker === 'Platform' ? origSpeakerFromText(m.text) : m.speaker;
+    }
+  }
+  for (const m of messages) {
+    if ((m.speaker === 'User' || (m.speaker === 'Platform' && m.origSpeaker === 'User'))
+      && PLATFORM_LINES.employerSide.test(m.text)) {
+      setPlatform(m, platformKindFromText(m.text));
+    }
+    if ((m.speaker === 'Bot' || (m.speaker === 'Platform' && m.origSpeaker === 'Bot'))
+      && PLATFORM_LINES.botSide.test(m.text)) {
+      setPlatform(m, platformKindFromText(m.text));
+    }
+  }
+  for (let i = 0; i < messages.length; i++) {
+    const m = messages[i];
+    const next = messages[i + 1];
+    if (m.speaker !== 'User' || !PLATFORM_LINES.csatClick.test(m.text)) continue;
+    if (next && (next.kind === 'csat_answer' || PLATFORM_LINES.csatAnswered.test(next.text))) {
+      setPlatform(m, { kind: 'csat_click' });
+    }
+  }
+  for (let i = 0; i < messages.length; i++) {
+    const m = messages[i];
+    if (m.speaker !== 'Bot' || !PLATFORM_LINES.closedAfterCsat.test(m.text)) continue;
+    if (precededByCsatNoThanks(messages, i)) setPlatform(m, { kind: 'closed_after_csat' });
+  }
+  return messages;
+}
 
 // "assistant: ...\nuser: ..." -> [{ speaker, text }]; lines without a prefix continue the message above
 export function parseTranscript(text) {
@@ -510,7 +584,10 @@ function fromRaw(rec) {
     handoffReason: str(hh.reason),
     agentJoined: yesNo(hh.agent_joined),
     resolvedByEmployer: str(rf.last_response),
-    csat: csatFrom(ev && ev.csat, bm.csat),
+    evalCsat: csatFrom(ev && ev.csat, bm.csat),
+    evalHandoffRequests: Array.isArray(hh.requests) ? hh.requests : [],
+    jobCount: (() => { const n = Number(variables.jobCount); return Number.isFinite(n) ? n : null; })(),
+    preloadAccounts: preloadedJobs(variables.accounts),
     summary: str(ev && ev.summary),
     whatWentWrong: str(ev && ev.what_went_wrong),
     fixSuggestion: str(ev && ev.fix_suggestion),
@@ -594,7 +671,10 @@ function fromFlat(rec) {
     handoffReason: str(rec.handoff_reason),
     agentJoined: yesNo(rec.agent_joined),
     resolvedByEmployer: str(rec.resolved_by_employer),
-    csat: csatFrom(meta.csat, rec.csat),
+    evalCsat: csatFrom(meta.csat, rec.csat),
+    evalHandoffRequests: Array.isArray((meta.human_handoff || {}).requests) ? meta.human_handoff.requests : [],
+    jobCount: num(rec.job_count),
+    preloadAccounts: [],
     summary: str(rec.summary),
     whatWentWrong: str(rec.what_went_wrong),
     fixSuggestion: str(rec.fix_suggestion),
@@ -609,12 +689,15 @@ function fromFlat(rec) {
 
 // Derived facts used by the audit rules and the screens
 function enrich(c) {
+  markPlatform(c.messages);
   const msgs = c.messages;
   const humanMsgs = Array.isArray(c.humanMessages) ? c.humanMessages : [];
   c.toolCalls = Array.isArray(c.toolCalls) ? c.toolCalls : [];
   c.handoffEvents = Array.isArray(c.handoffEvents) ? c.handoffEvents : [];
   c.handoffLog = Array.isArray(c.handoffLog) ? c.handoffLog : [];
   c.preloadJobs = Array.isArray(c.preloadJobs) ? c.preloadJobs : [];
+  c.preloadAccounts = Array.isArray(c.preloadAccounts) ? c.preloadAccounts : [];
+  c.evalHandoffRequests = Array.isArray(c.evalHandoffRequests) ? c.evalHandoffRequests : [];
   // A credits result in the chat can show the subscription too
   c.onUnlimited = !!c.onUnlimited || c.toolCalls.some((call) => /plan_type\\?"\s*:\s*\\?"apna Unlimited/i.test(String(call.output || '')));
   const { date, time } = toIST(c.createdAt);
@@ -629,13 +712,17 @@ function enrich(c) {
   const firstUser = msgs.findIndex((m) => m.speaker === 'User');
   c.botReplies = firstUser < 0 ? 0 : msgs.slice(firstUser).filter((m) => m.speaker === 'Bot').length;
   c.engaged = c.userMessages > 0;
-  c.lastSpeaker = msgs.length ? msgs[msgs.length - 1].speaker : null;
+  const lastSpoken = [...msgs].reverse().find((m) => m.speaker !== 'Platform');
+  c.lastSpeaker = lastSpoken ? lastSpoken.speaker : null;
+  c.platformEvents = msgs.map((m, index) => (m.speaker === 'Platform'
+    ? { index, kind: m.kind, answer: m.answer || null, reason: m.reason || null, text: m.text }
+    : null)).filter(Boolean);
 
   // Answers to "Did this resolve your query?"
   c.resolveAnswers = [];
   msgs.forEach((m, i) => {
     if (m.speaker !== 'Bot' || !BOT_LINES.resolveQuestion.test(m.text)) return;
-    const reply = msgs.slice(i + 1).find((x) => x.speaker !== 'Bot');
+    const reply = msgs.slice(i + 1).find((x) => x.speaker !== 'Bot' && x.speaker !== 'Platform');
     if (!reply || reply.speaker !== 'User') { c.resolveAnswers.push({ index: i, answer: 'no_reply' }); return; }
     const idx = msgs.indexOf(reply);
     let answer = 'other';
@@ -645,14 +732,17 @@ function enrich(c) {
   });
   c.closingSent = msgs.some((m) => m.speaker === 'Bot' && BOT_LINES.closing.test(m.text));
 
-  // Tie raw BlueMachines calls to the employer message that triggered each one.
-  const userIndices = msgs.map((m, i) => m.speaker === 'User' ? i : -1).filter((i) => i >= 0);
+  // Tie raw BlueMachines calls to the User: line that triggered each one (platform
+  // lines stay in this index: userMessageNo counts every User: line in the raw dump).
+  const userIndices = msgs.map((m, i) => m.origSpeaker === 'User' ? i : -1).filter((i) => i >= 0);
   c.toolCalls = c.toolCalls.map((call) => ({
     ...call,
     messageIndex: Number.isInteger(call.messageIndex)
       ? call.messageIndex
       : (userIndices[Math.max(0, Number(call.userMessageNo || 1) - 1)] ?? -1),
   }));
+  c.csatRequests = c.toolCalls.filter((call) => call.tool === 'request_csat')
+    .map((call) => ({ messageIndex: call.messageIndex, latencyMs: call.latencyMs, output: call.output }));
 
   // Handoff: evaluator evidence, raw tool calls, lifecycle events, timestamps, or an agent message.
   const evaluatorToolHandoff = c.turns.some((t) => t.tools.some((x) => x.tool === 'agent_handoff'));
@@ -702,11 +792,29 @@ function enrich(c) {
     || /test/i.test(c.agentName || '')
     || !!(c.interactionEnvironment && c.interactionEnvironment.toUpperCase() !== 'LIVE');
   // Agent sessions and CSAT from the human-support transcript (BlueMachines CSV only).
-  // The employer's own yes or no to the feedback question wins over the evaluator's csat field.
   c.agentSessions = agentSessions(c);
   c.supportAgents = [...new Set(c.agentSessions.flatMap((s) => s.agents))];
   c.csatAsked = c.agentSessions.reduce((t, s) => t + s.csatAsked, 0);
-  c.csat = chatCsat(c.agentSessions) || c.csat;
+  c.agentCsat = chatCsat(c.agentSessions);
+  const botAnswers = c.platformEvents.filter((e) => e.kind === 'csat_answer');
+  c.botCsat = botAnswers.length ? botAnswers[botAnswers.length - 1].answer : null;
+  c.botCsatAsked = c.platformEvents.filter((e) => e.kind === 'csat_asked').length;
+  c.botCsatNoMessage = c.userMessages === 0 && (c.botCsatAsked > 0 || c.botCsat !== null);
+  if (c.csatRequests.length) c.botCsatTrigger = 'after_ack';
+  else if (c.platformEvents.some((e) => e.kind === 'inactivity_timer' && PLATFORM_LINES.timerCsat.test(e.text))) c.botCsatTrigger = 'timer';
+  else c.botCsatTrigger = null;
+  c.evalCsat = c.evalCsat ?? null;
+
+  c.handoffRequests = handoffRequests(c);
+  const derived = deriveHandoffStatus(c, {
+    agentJoined: !!(c.agentMessages > 0 || c.agentJoined || event('human_active') || c.handoffHumanActiveAt),
+    lineHandoff,
+    supportClosedOutput,
+    closedLine,
+  });
+  if (c.handoffRequests.length) c.handoff = true;
+  c.handoffStatus = derived.status;
+
   c.searchText = [c.id, c.apnaEmployerId, c.employerId, c.userName, c.phoneNumber, c.companyName, c.sessionId, c.primaryIntent,
     ...msgs.map((m) => m.text), ...humanMsgs.map((m) => m.text)].filter(Boolean).join(' ').toLowerCase();
   return c;

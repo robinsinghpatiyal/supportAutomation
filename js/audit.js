@@ -4,8 +4,9 @@
 import {
   THRESHOLDS, FRUSTRATION_TERMS, AGENT_REQUEST_TERMS, BOT_LINES, LOOP_TAGS, CATEGORIES,
   ACKNOWLEDGEMENT, NO_REPLY_AFTER_CLOSING, EMOJI_ONLY, GREETING_ONLY, EMPLOYER_HINDI_WORDS, BOT_HINDI_WORDS,
-  ATTACHMENT_ONLY, SALES_YES, TEAM_SALUTATION, RULES_LIVE_FROM,
+  ATTACHMENT_ONLY, SALES_YES, TEAM_SALUTATION, RULES_LIVE_FROM, PLATFORM_LINES, BOLD_MARKUP,
 } from './config.js';
+import { onOrAfter } from './versions.js';
 
 const escapeRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 function termRegex(terms) {
@@ -67,11 +68,20 @@ export function similarity(a, b) {
   return (2 * inter) / total;
 }
 
-// index of the bot reply (or agent message) that follows message i, before the employer writes again
+// Messages after i until the next employer (User) line. Platform events can appear in the
+// window; callers should only look for Bot or Agent unless a rule says otherwise.
 function repliesAfter(msgs, i) {
   const out = [];
   for (let j = i + 1; j < msgs.length && msgs[j].speaker !== 'User'; j++) out.push({ ...msgs[j], index: j });
   return out;
+}
+
+function hasRequestCsat(c, i) {
+  const until = (() => {
+    for (let j = i + 1; j < c.messages.length; j++) if (c.messages[j].speaker === 'User') return j;
+    return c.messages.length;
+  })();
+  return (c.csatRequests || []).some((call) => call.messageIndex >= i && call.messageIndex < until);
 }
 const isHandoffMsg = (m) => m.speaker === 'Agent' || (m.speaker === 'Bot' && BOT_LINES.handoff.test(m.text));
 
@@ -217,6 +227,29 @@ const isShortReply = (text) => ATTACHMENT_ONLY.test(text) || EMOJI_ONLY.test(tex
 const asksForLanguage = (text) => /\b(hindi|english|angrezi)\b/i.test(String(text || ''));
 // Lines that are not the bot answering in a language of its choice
 const isAutomaticLine = (text) => BOT_LINES.welcome.test(text) || BOT_LINES.handback.test(text);
+
+function documentSides(out) {
+  const sides = [];
+  for (const side of ['kyc', 'kyb']) {
+    const block = out.match(new RegExp(`"${side}"\\s*:\\s*\\{([^}]*)\\}`));
+    if (!block) continue;
+    const status = (block[1].match(/"status"\s*:\s*"([^"]+)"/) || [])[1];
+    const needs = (block[1].match(/"needs_handoff"\s*:\s*(true|false)/) || [])[1];
+    if (status === 'under_review') sides.push({ side, needsHandoff: needs === 'true' });
+  }
+  return sides;
+}
+
+function leadAnywhere(c) {
+  if ((c.toolCalls || []).some((call) => call.tool === 'apna_chat_query' && /CREATE_LEAD/.test(String(call.input || '')))) return true;
+  return (c.turns || []).some((t) => (t.tools || []).some((x) => x.intent === 'CREATE_LEAD'));
+}
+
+function employerAskedSomething(text) {
+  const t = String(text || '').trim();
+  if (!t || ACKNOWLEDGEMENT.test(t) || SALES_YES.test(t)) return false;
+  return /[?]/.test(t) || t.split(/\s+/).length >= 3;
+}
 // Lines the bot may repeat on purpose (waiting for an agent, support closed, handoff failed)
 const isAllowedRepeat = (text) => BOT_LINES.hold.test(text) || BOT_LINES.holdLong.test(text)
   || BOT_LINES.supportClosed.test(text) || BOT_LINES.handoffFailed.test(text) || BOT_LINES.handback.test(text);
@@ -300,8 +333,29 @@ const RULES = {
 
   unresolved(c) {
     const reasons = [];
-    const noAnswers = c.resolveAnswers.filter((a) => a.answer === 'no');
     let alert = null;
+    if (onOrAfter(c, 'v124')) {
+      const nos = (c.platformEvents || []).filter((e) => e.kind === 'csat_answer' && e.answer === 'no');
+      if (!nos.length) return null;
+      nos.forEach((ev) => {
+        const req = (c.handoffRequests || []).find((r) => r.source === 'csat_no' && r.messageIndex === ev.index)
+          || (c.handoffRequests || []).find((r) => r.source === 'csat_no');
+        const prefix = 'Employer answered No to the platform\'s "Was your query resolved?".';
+        if (!req) {
+          alert ||= 'Not passed to support';
+          reasons.push(`${prefix} Not passed to support.`);
+        } else if (req.result === 'support_closed') {
+          reasons.push(`${prefix} Passed to support, but support was closed.`);
+        } else {
+          reasons.push(`${prefix} Passed to support.`);
+        }
+        if (c.botCsatNoMessage) {
+          reasons.push('The No came from a chat where the employer never typed.');
+        }
+      });
+      return { reasons, alert };
+    }
+    const noAnswers = c.resolveAnswers.filter((a) => a.answer === 'no');
     if (noAnswers.length) {
       noAnswers.forEach((answer) => {
         const window = unresolvedReplyWindow(c, answer.index);
@@ -320,7 +374,7 @@ const RULES = {
       });
     } else {
       if (c.resolvedByEmployer === 'no') reasons.push('Evaluator recorded the employer\'s answer to the resolve question as no.');
-      if (c.csat === 'no') reasons.push('CSAT answer was no.');
+      if (c.agentCsat === 'no' || c.evalCsat === 'no') reasons.push('CSAT answer was no.');
       if (c.outcome === 'unresolved') reasons.push('Evaluator marked the outcome unresolved.');
       if (!reasons.length) return null;
       const h = handoffIn(c, -1, false);
@@ -347,6 +401,12 @@ const RULES = {
     const onlyResolveQuestion = last && BOT_LINES.resolveQuestion.test(last.text)
       && last.text.replace(BOT_LINES.resolveQuestion, '').replace(/[\s?.!]/g, '') === '';
     if (onlyResolveQuestion && lastUser && ACKNOWLEDGEMENT.test(lastUser.text)) return null;
+    const lastBotOrPlatform = [...c.messages].reverse().find((m) => m.speaker === 'Bot' || m.speaker === 'Platform');
+    if (lastBotOrPlatform && (BOT_LINES.closing.test(lastBotOrPlatform.text)
+      || PLATFORM_LINES.csatQuestion.test(lastBotOrPlatform.text)
+      || lastBotOrPlatform.kind === 'csat_question' || lastBotOrPlatform.kind === 'csat_asked')) {
+      return null;
+    }
     return { reasons: [`Employer left after ${c.botReplies} bot replies and ${c.userMessages} message(s) of their own, with no resolution or handoff. Last bot reply: "${snip(last && last.text)}"`] };
   },
 
@@ -374,7 +434,8 @@ const RULES = {
         && (NO_REPLY_AFTER_CLOSING.test(m.text) || EMOJI_ONLY.test(m.text));
       const replies = repliesAfter(c.messages, i);
       const handoff = handoffIn(c, i, true);
-      if (!allowedAfterClosing && !replies.some((reply) => reply.speaker === 'Bot' || reply.speaker === 'Agent') && !handoff.tool) {
+      if (!allowedAfterClosing && !replies.some((reply) => reply.speaker === 'Bot' || reply.speaker === 'Agent')
+        && !handoff.tool && !hasRequestCsat(c, i)) {
         reasons.push(`No reply: Employer got no reply after "${snip(m.text)}".`);
         alert ||= 'Employer got no reply';
       }
@@ -427,19 +488,21 @@ const RULES = {
       alert ||= 'Connect line without a real handoff';
     }
 
-    c.messages.forEach((m, i) => {
-      if (m.speaker !== 'Bot' || !BOT_LINES.closing.test(m.text)) return;
-      const employer = c.messages[i - 1];
-      if (employer?.speaker !== 'User' || !ACKNOWLEDGEMENT.test(employer.text)) return;
-      let previousBot = null;
-      for (let k = i - 2; k >= 0; k--) {
-        if (c.messages[k].speaker === 'Bot') { previousBot = c.messages[k]; break; }
-      }
-      if (previousBot && !BOT_LINES.closing.test(previousBot.text)
-        && !BOT_LINES.resolveQuestion.test(previousBot.text) && !BOT_LINES.supportEmail.test(previousBot.text)) {
-        reasons.push('Closed without asking: the closing line followed an acknowledgement without a resolve question.');
-      }
-    });
+    if (!onOrAfter(c, 'v124')) {
+      c.messages.forEach((m, i) => {
+        if (m.speaker !== 'Bot' || !BOT_LINES.closing.test(m.text)) return;
+        const employer = c.messages[i - 1];
+        if (employer?.speaker !== 'User' || !ACKNOWLEDGEMENT.test(employer.text)) return;
+        let previousBot = null;
+        for (let k = i - 2; k >= 0; k--) {
+          if (c.messages[k].speaker === 'Bot') { previousBot = c.messages[k]; break; }
+        }
+        if (previousBot && !BOT_LINES.closing.test(previousBot.text)
+          && !BOT_LINES.resolveQuestion.test(previousBot.text) && !BOT_LINES.supportEmail.test(previousBot.text)) {
+          reasons.push('Closed without asking: the closing line followed an acknowledgement without a resolve question.');
+        }
+      });
+    }
 
     // Sales leads: "which plan should I take" makes the lead in the same turn, and a yes to the
     // Sales Team question makes it unless one was made earlier in the chat.
@@ -461,10 +524,34 @@ const RULES = {
     // A review under way for 30 minutes or more goes to a human, so the 30-minute answer is wrong;
     // a fresher one gets the 30-minute answer, so a handoff for it is wrong. Measured at the lookup's
     // own timestamp (else the chat start, which makes the wait look a little shorter than it was).
+    // From v124, KYC/KYB needs_handoff on an under_review side decides instead, when those fields exist.
     const flaggedReplies = new Set();
     const flaggedFresh = new Set();
     (c.toolCalls || []).filter((call) => call.tool === 'apna_chat_query').forEach((call) => {
       const out = String(call.output || '').replace(/\\+"/g, '"');
+      const reply = repliesAfter(c.messages, call.messageIndex).find((next) => next.speaker === 'Bot');
+      if (onOrAfter(c, 'v126') && reply && BOT_LINES.review30.test(reply.text)
+        && /"status"\s*:\s*"payment_pending"/.test(out) && !flaggedReplies.has(reply.index)) {
+        flaggedReplies.add(reply.index);
+        reasons.push(`30-minute answer for a job waiting for a plan (S59 is due): "${snip(reply.text)}"`);
+      }
+      const sides = documentSides(out);
+      if (onOrAfter(c, 'v124') && sides.length) {
+        const employerText = String(c.messages[call.messageIndex]?.text || '');
+        const askedForHuman = matches(AGENT_RE, employerText.replace(TEAM_SALUTATION, '')).length > 0;
+        const handedOff = (c.toolCalls || []).some((h) => h.tool === 'agent_handoff' && h.messageIndex === call.messageIndex);
+        if (sides.some((s) => s.needsHandoff) && reply && BOT_LINES.review30.test(reply.text) && !flaggedReplies.has(reply.index)) {
+          flaggedReplies.add(reply.index);
+          reasons.push(`30-minute answer though the document review needs a handoff: "${snip(reply.text)}"`);
+          alert ||= 'Delayed review not handed off';
+        }
+        if (sides.every((s) => !s.needsHandoff) && handedOff && !askedForHuman && !flaggedFresh.has(call.messageIndex)) {
+          flaggedFresh.add(call.messageIndex);
+          reasons.push('Handoff for a review that does not need a handoff: the 30-minute answer was due.');
+          alert ||= 'Fresh review handed off';
+        }
+        return;
+      }
       if (!/"status"\s*:\s*"under_review"/.test(out)) return;
       const since = out.match(/"under_review_since"\s*:\s*"([^"]+)"/);
       const sinceMs = since ? istToMs(since[1]) : null;
@@ -483,7 +570,6 @@ const RULES = {
         alert ||= 'Fresh review handed off';
         return;
       }
-      const reply = repliesAfter(c.messages, call.messageIndex).find((next) => next.speaker === 'Bot');
       if (!reply || flaggedReplies.has(reply.index) || !BOT_LINES.review30.test(reply.text)) return;
       flaggedReplies.add(reply.index);
       const waited = minutes >= 120 ? `${Math.floor(minutes / 60)} hours` : `${minutes} minutes`;
@@ -491,9 +577,8 @@ const RULES = {
       alert ||= 'Delayed review not handed off';
     });
 
-    // Outside support hours the bot never offers to connect to support: it asks "Did this resolve
-    // your query?" instead, and a no to that gets the handoff and the support-hours message.
-    // Judged by the chat's start time in IST.
+    // Outside support hours the bot never offers to connect to support: it drops the offer
+    // and asks nothing. Judged by the chat's start time in IST.
     if (c.timeIST && !c.inSupportHours) {
       c.messages.forEach((m) => {
         if (m.speaker !== 'Bot' || !BOT_LINES.supportOffer.test(m.text)) return;
@@ -602,6 +687,46 @@ const RULES = {
       });
     }
 
+    if (onOrAfter(c, 'v124')) {
+      c.messages.forEach((m) => {
+        if (m.speaker !== 'Bot' || !BOT_LINES.resolveQuestion.test(m.text)) return;
+        reasons.push('Bot asked its own CSAT question; the platform asks it now.');
+        alert ||= 'Bot asked its own CSAT question';
+      });
+    }
+
+    c.messages.forEach((m, i) => {
+      if (m.speaker !== 'Bot' || !BOT_LINES.salesOnly.test(m.text)) return;
+      let u = i - 1;
+      while (u >= 0 && c.messages[u].speaker !== 'User') u--;
+      if (u < 0) return;
+      const previous = lastBotBefore(c.messages, u);
+      if (previous && BOT_LINES.salesOffer.test(previous.text) && SALES_YES.test(c.messages[u].text)) return;
+      if (!employerAskedSomething(c.messages[u].text)) return;
+      reasons.push('Sales line sent with no answer to the question.');
+    });
+
+    if (onOrAfter(c, 'v126')) {
+      const noJobs = c.jobCount === 0
+        || ((c.jobCount === null || c.jobCount === undefined) && Array.isArray(c.preloadAccounts) && c.preloadAccounts.length === 0);
+      if (noJobs && !leadAnywhere(c)) {
+        const posting = c.messages.find((m) => m.speaker === 'Bot' && BOT_LINES.postingSteps.test(m.text));
+        if (posting) {
+          reasons.push('Hiring need from an employer with no jobs or no plan, and no sales lead.');
+        }
+      }
+      c.messages.forEach((m) => {
+        if (m.speaker !== 'Bot' || !BOLD_MARKUP.test(m.text)) return;
+        reasons.push('Bold (**) in a reply.');
+      });
+    }
+
+    c.messages.forEach((m) => {
+      if (m.speaker !== 'Bot' || !PLATFORM_LINES.closedAfterCsat.test(m.text)) return;
+      reasons.push('Bot sent the raw support-closed text instead of its own line.');
+      alert ||= 'Raw support-closed text';
+    });
+
     // Language, read the way the bot prompt reads it:
     // - a message with Devanagari or a clear Hindi word gets Hinglish, any other full message gets English;
     // - a short reply ("ok", "ye", "?", an attachment) keeps the language the chat was in;
@@ -657,7 +782,8 @@ const RULES = {
 };
 
 export function explicitlyResolved(c) {
-  return c.resolveAnswers.some((a) => a.answer === 'yes') || c.closingSent || c.csat === 'yes' || c.resolvedByEmployer === 'yes';
+  return c.resolveAnswers.some((a) => a.answer === 'yes') || c.closingSent
+    || c.botCsat === 'yes' || c.agentCsat === 'yes' || c.evalCsat === 'yes' || c.resolvedByEmployer === 'yes';
 }
 
 // Adds c.audit = { [categoryKey]: { reasons, alert } } to every conversation

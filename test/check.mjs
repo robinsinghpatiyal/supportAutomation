@@ -26,3 +26,62 @@ const show = (key, n = 3) => {
   live.filter((c) => c.audit[key]).slice(0, n).forEach((c) => console.log(c.id, c.dateIST, c.timeIST, '|', c.audit[key].reasons.join(' / '), c.audit[key].alert ? `[ALERT ${c.audit[key].alert}]` : ''));
 };
 for (const cat of CATEGORIES) show(cat.key);
+
+const reqs = live.flatMap((c) => c.handoffRequests || []);
+const countBy = (key) => {
+  const m = {};
+  for (const r of reqs) m[r[key]] = (m[r[key]] || 0) + 1;
+  return m;
+};
+const engaged = live.filter((c) => c.engaged);
+const noReplyReasons = live.flatMap((c) => (c.audit.flow_checks?.reasons || []).filter((r) => /^No reply:/.test(r)));
+const botAsked = live.filter((c) => c.botCsatAsked > 0 || c.botCsat !== null);
+const typedAnswers = live.filter((c) => !c.botCsatNoMessage && (c.botCsat === 'yes' || c.botCsat === 'no'));
+console.log('\n--- handoff and CSAT ---');
+console.log('engaged', engaged.length);
+console.log('handoff requests', reqs.length, 'in', new Set(reqs.map((r) => r.conversationId)).size, 'chats');
+console.log('source', countBy('source'));
+console.log('result', countBy('result'));
+console.log('reason', countBy('reason'));
+const clip = (text, n = 180) => String(text || '').replace(/\s+/g, ' ').trim().slice(0, n);
+const lastBotBefore = (messages, index) => {
+  const start = Math.min(Number(index) || 0, messages.length) - 1;
+  for (let i = start; i >= 0; i--) {
+    if (messages[i] && messages[i].speaker === 'Bot') return messages[i].text || '';
+  }
+  return '';
+};
+console.log('\n--- not_clear requests ---');
+let notClear = 0;
+for (const c of live) {
+  for (const r of c.handoffRequests || []) {
+    if (r.reason !== 'not_clear') continue;
+    notClear++;
+    console.log(`${c.id} | employer: ${clip(r.employerText)} | prevBot: ${clip(lastBotBefore(c.messages, r.messageIndex))}`);
+  }
+}
+console.log(`not_clear remaining ${notClear}`);
+const fromCtx = [];
+for (const c of live) {
+  for (const r of c.handoffRequests || []) {
+    if (!r.fromContext) continue;
+    fromCtx.push({
+      id: c.id,
+      employer: clip(r.employerText),
+      prevBot: clip(lastBotBefore(c.messages, r.messageIndex)),
+      reason: r.reason,
+    });
+  }
+}
+for (let i = fromCtx.length - 1; i > 0; i--) {
+  const j = Math.floor(Math.random() * (i + 1));
+  [fromCtx[i], fromCtx[j]] = [fromCtx[j], fromCtx[i]];
+}
+console.log(`\n--- fromContext sample (${Math.min(10, fromCtx.length)} of ${fromCtx.length}) ---`);
+fromCtx.slice(0, 10).forEach((r) => {
+  console.log(`${r.id} | ${r.reason} | employer: ${r.employer} | prevBot: ${r.prevBot}`);
+});
+console.log('bot CSAT asked', botAsked.length, 'no employer message', live.filter((c) => c.botCsatNoMessage).length,
+  'Yes', typedAnswers.filter((c) => c.botCsat === 'yes').length, 'No', typedAnswers.filter((c) => c.botCsat === 'no').length);
+console.log('No reply reasons', noReplyReasons.length);
+console.log('High-Volume Abandonment', s.categoryCounts.high_volume);

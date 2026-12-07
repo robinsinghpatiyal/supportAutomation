@@ -44,6 +44,9 @@ export const FRUSTRATION_TERMS = [
   'bakwas', 'bekar', 'bekaar', 'faltu', 'ghatiya', 'chutiya', 'pagal', 'bewakoof', 'dhokha',
   'dhokebaaz', 'chor', 'loot', 'loot liya', 'gandha', 'fraudiye', 'samajh nahi aa raha',
   'kuch nahi ho raha', 'time waste', 'paisa waste', 'case karunga', 'police mein complaint',
+  'fool', 'weak', 'other job portal', 'disappointed', 'disappointment', 'not satisfied',
+  'very bad', 'poor service', 'irresponsible',
+  /\buse (ni|nahi|nhi) (kr|kar)(e|en)ge\b/i,
 ];
 
 // Human Agent Requests: words or phrases in the EMPLOYER's messages asking for a person.
@@ -89,8 +92,12 @@ export const BOT_LINES = {
   salesOffer: /connect you with our sales team|sales team se (connect|baat)/i,
   // "Which plan should I take" answer: the lead is created in the same turn
   whichPlan: /the right plan depends on your hiring needs/i,
-  // An offer to connect to support (not to Sales). Outside support hours the bot asks "Did this resolve your query?" instead.
+  // An offer to connect to support (not to Sales). Outside support hours the bot drops the offer and asks nothing.
   supportOffer: /would you like (me )?to connect (you )?with (them|our support team)|i can connect you with our support team|support team se [^.?\n]*(connect|baat)[^.?\n]*\?/i,
+  // Exact Sales confirmation with no other text (wrong when the employer had asked something)
+  salesOnly: /^Our sales team will reach out to you within 24 hours\.\s*$/i,
+  // Steps to post a job (wrong for an employer with no jobs or no plan and no sales lead)
+  postingSteps: /click post a job|post a job par click/i,
   // The file line (L-FILE) and S32: wrong when a job is under review, which goes to a human instead
   fileLine: /unable to read files shared in this chat|can't open or read files shared in this chat/i,
   // The support-hours message (L-GATE and its Hinglish version): once a chat, later closed results get the offline message
@@ -110,9 +117,107 @@ export const BOT_LINES = {
   creditsUsage: /credits & usage/i,
 };
 
-// Rules that started on a given day: chats before it are not checked against them
+// Rules that started on a given day: chats before it are not checked against them.
+// Prompt versions: the evaluator is published with each prompt, so eval_version tells
+// which prompt a chat ran on. Dates are IST. A TODO value means that prompt is not live yet.
 export const RULES_LIVE_FROM = {
   tipsThenHandoff: '2026-11-04', // bot v141 and later: job tips in support hours are followed by a handoff
+  v124: '2026-12-04T16:15', // bot CSAT removed; platform CSAT took over
+  v125: '2026-12-07T14:10',
+  v126: 'TODO', // TODO: fill in the IST datetime (YYYY-MM-DDTHH:MM) when prompt v126 is published
+};
+
+// BlueMachines platform events written into the bot transcript as User: or AI agent: lines.
+export const PLATFORM_LINES = {
+  employerSide: /^(Inactivity timer:|CSAT question asked:|CSAT answered:|Chat idle timeout|Idle timeout\b|Session (ended|timed out))/i,
+  botSide: /^(Are you still there\?|Was your query resolved\?\s*$|Thanks for your feedback!\s*$)/i,
+  closedAfterCsat: /^Human support is closed right now and reopens at/i,
+  csatClick: /^\s*(yes|no)\s*$/i,
+  inactivityTimer: /^Inactivity timer:/i,
+  timerCsat: /CSAT_QUESTION after\s*\d+s/i,
+  csatAsked: /^CSAT question asked:/i,
+  csatAnswered: /^CSAT answered:\s*(yes|no)/i,
+  csatNotSent: /CSAT_QUESTION not sent \(([^)]+)\)/i,
+  idleTimeout: /^(Chat idle timeout|Idle timeout\b|Session (ended|timed out))/i,
+  inactivityMessage: /^Are you still there\?/i,
+  csatQuestion: /^Was your query resolved\?\s*$/i,
+  csatThanks: /^Thanks for your feedback!\s*$/i,
+};
+
+// Bold markdown in a bot reply (flagged from v126)
+export const BOLD_MARKUP = /\*\*[^*\n]+\*\*/;
+
+// Handoff request reasons, first match wins. Regexes used by js/handoffs.js.
+export const HANDOFF_REASONS = [
+  { key: 'csat_no', label: 'CSAT No' },
+  { key: 'anger', label: 'Anger or threat' },
+  { key: 'refund_payment', label: 'Refund or payment' },
+  { key: 'asked_for_person', label: 'Asked for a person or a call' },
+  { key: 'job_review', label: 'Job stuck in review or not live' },
+  { key: 'bot_no_answer', label: 'Bot had no answer' },
+  { key: 'answer_not_help', label: 'Answer did not help' },
+  { key: 'account', label: 'Account change or hold' },
+  { key: 'verification', label: 'Verification or documents' },
+  { key: 'candidates', label: 'Candidates or applications' },
+  { key: 'file', label: 'File or screenshot' },
+  { key: 'not_working', label: 'Something not working' },
+  { key: 'plans', label: 'Plans or credits' },
+  { key: 'not_clear', label: 'Not clear' },
+];
+
+export const HANDOFF_REASON_RES = {
+  angerPunctuation: /!{2,}|\?{3,}/,
+  refundPayment: /refund|money|paisa|paise|payment|\bpaid\b|\bpay\b|pay kiya|bought|purchas|kharid|deduct|debit|charged|transaction|\btxn\b|\butr\b|invoice|amount|\brs\.?\s?\d|₹/i,
+  txnConnect: /thank you for sharing the details\. please wait a moment while i connect/i,
+  askedForPerson: /\b(call|calls? me|phone|connect|talk|speak|baat|human|person|executive|agent|customer care|support team|manager|representative|contact me|arrange|callback|insaan)\b/i,
+  candidateWords: /\b(candidates?|applicants?|applications?|respons\w*|profiles?|resumes?|cvs?|female|male|staff|workers?)\b/i,
+  reviewDelayed: /review is taking longer than usual/i,
+  connectSupport: /i can connect you with our support team/i,
+  fallbackIn: /to help you with this, i am connecting you to our support team/i,
+  answerNotHelp: /^(no|nope|nahi|nahin|nhi|nai|not really|not resolved|still not|abhi bhi nahi|nahi hua|nhi hua|not working|same issue|still (the )?same|still (facing|not)|not solved|didn'?t help|did not help|not clear)\b/i,
+  stillSameAgain: /\b(still|same (issue|problem)|again)\b/i,
+  account: /deactivat|delete (my )?account|on hold|handover|hand over|\blogin\b|log in|\botp\b|number change|change (my )?number/i,
+  verification: /verif|kyc|document|\bgst\b|\bpan\b|aadha|certificate/i,
+  jobReviewText: /under review|review|approv|aprov|pending|panding|not live|live nahi|not going live|live kro|live kar|activat|active nahi|not active|go live|posting/i,
+  jobReviewBot: /review|not live yet|successfully posted/i,
+  jobReviewFollowup: /\b(status|kab tak|when|fast|quick|jaldi|immediately|still|update|abhi tak|how long|before)\b/i,
+  attachedFile: /\[attached (image|file)/i,
+  notWorking: /error|not working|not opening|can'?t|cannot|couldn'?t|unable|nahi mil|nhi mil|not able|issue with|problem with|loading|not showing|not visible|nahi dikh|nhi dikh/i,
+  activateDatabase: /activat\w*.{0,40}apna\s*database|apna\s*database.{0,40}activat|enable.{0,40}apna\s*database/i,
+  plans: /\b(plan|credits?|package|subscription|unlimited|price|cost|offer|discount|renew|expir\w*|validity|classic|premium|super premium)\b/i,
+  lookupError: /"error"\s*:\s*(?!null\b)(?=\S)/i,
+  // When no other reason matched: topic of the last bot reply or last apna_chat_query lookup.
+  followUpJobReview: /under review|reviewing|not live yet|successfully posted|fully active|plan has not been selected|Finish Posting|taking longer than usual/i,
+  followUpCandidates: /leads|applications|All Candidates/i,
+  followUpVerification: /verification|KYC|Verify Yourself|document/i,
+  followUpRefund: /payment|paid|Transaction ID|Payment Reference/i,
+  followUpPlans: /credits|View Plans|plan/i,
+  whichJobQuestion: /I can see \d[\d,]*.{0,400}?\bjobs?\b|Which city\?|Which date was it posted\?|Which job would you like me to check\?|Aap kis job ke baare mein jaanna chahte hain|Please job ka title batayein/i,
+  followUpAccount: /delete your account|account deletion|your account/i,
+  followUpNotWorking: /Sign out, sign in again|exact error/i,
+  followUpLookupIntent: {
+    GET_JOB_STATUS: 'job_review',
+    JOB_LEVEL_INSIGHTS: 'candidates',
+    GET_VERIFICATION: 'verification',
+    GET_CREDITS: 'plans',
+  },
+};
+
+export const HANDOFF_RESULT_LABEL = {
+  agent_joined: 'Agent joined',
+  support_closed: 'Support closed',
+  freshchat_failed: 'Freshchat failed',
+  no_agent: 'No agent',
+  employer_left: 'Employer left',
+  not_sent: 'Not sent',
+  waiting: 'Waiting',
+  other: 'Other',
+};
+
+export const HANDOFF_SOURCE_LABEL = {
+  bot: 'Bot',
+  csat_no: 'CSAT No',
+  session_only: 'Session only',
 };
 
 // An employer's agreement to the Sales Team question
@@ -133,7 +238,7 @@ export const CSAT_NO = /^\s*(?:no|n|nope|nahi|nahin|nhi|na|not resolved|nahi hua
 export const AGENT_YES_REQUEST = /(?:click(?:ing)?|select(?:ing)?|press(?:ing)?|choos(?:e|ing)|tap(?:ping)?)\s+(?:on\s+)?["“'‘]?\s*yes\b|positive feedback|good rating|5 star rating|rate us/i;
 
 export const ACKNOWLEDGEMENT =/^\s*(ok|okay|okk|k|sure|thanks|thank you|thankyou|thx|got it|nothing|nothing else)\b/i;
-export const NO_REPLY_AFTER_CLOSING = /^\s*(ok|okay|okk|k|ko|thanks|thank you|thankyou|thx|bye|bye bye|yes|no|no thanks|done|nothing|nothing else|no help required|no more help|can you close|theek hai|thik hai|shukriya|dhanyavaad|ji)[.!]*\s*$/i;
+export const NO_REPLY_AFTER_CLOSING = /^\s*(ok|okay|okk|k|ko|sure|thanks|thank you|thankyou|thx|bye|bye bye|yes|no|no thanks|done|nothing|nothing else|no help required|no more help|can you close|theek hai|thik hai|shukriya|dhanyavaad|ji)[.!]*\s*$/i;
 export const EMOJI_ONLY = /^\s*(?:\p{Extended_Pictographic}|\p{Emoji_Presentation}|\uFE0F|\u200D)+\s*$/u;
 export const GREETING_ONLY = /^\s*(hi|hai|hii)\s*[!.]*\s*$/i;
 
@@ -189,7 +294,7 @@ export const CATEGORIES = [
   {
     key: 'unresolved',
     name: 'Unresolved Queries (Resolve = No)',
-    rule: 'The employer answered no to "Did this resolve your query?", gave a negative CSAT, or the evaluator marked the chat unresolved. Checked: was it passed to support?',
+    rule: 'From prompt v124, the employer answered No to the platform\'s "Was your query resolved?". Older chats: the employer answered no to "Did this resolve your query?", gave a negative CSAT, or the evaluator marked the chat unresolved. Checked: was it passed to support?',
     objective: 'Check handoff integrity: was the unresolved query passed to a support agent?',
   },
   {
@@ -213,7 +318,7 @@ export const CATEGORIES = [
   {
     key: 'flow_checks',
     name: 'Chat Flow & Handoff Checks',
-    rule: 'Checks missing replies, incomplete or fake handoffs, premature closing, English/Hinglish reply mismatches, short replies ("ok", "ye", "?", an attachment) that switched the chat\'s language, support offers outside 9 AM to 7 PM IST (the bot should ask "Did this resolve your query?" instead), 30-minute answers for delayed reviews and handoffs for fresh ones, upload steps for documents already submitted, files shared while a job is under review that were not handed off, no reply after a failed handoff, the support-hours message sent twice, and Sales lead mistakes (missing after "which plan should I take" or a yes to the Sales Team question, a second lead call, or "already with our Sales team" in the lead turn). Also: "Credits & Usage" sent to an apna Unlimited subscriber (it is "Plans & Usage" for them), a suspended account told it is not blocked or not given the suspension message, a handoff after "no" or "ok" to the closing line, the BlueMachines hand-back line after a handoff that timed out or failed with no agent, and job tips in support hours with no handoff after them.',
+    rule: 'Checks missing replies, incomplete or fake handoffs, premature closing, English/Hinglish reply mismatches, short replies ("ok", "ye", "?", an attachment) that switched the chat\'s language, support offers outside 9 AM to 7 PM IST (outside hours the bot drops the offer and asks nothing), 30-minute answers for delayed reviews and handoffs for fresh ones, upload steps for documents already submitted, files shared while a job is under review that were not handed off, no reply after a failed handoff, the support-hours message sent twice, and Sales lead mistakes (missing after "which plan should I take" or a yes to the Sales Team question, a second lead call, or "already with our Sales team" in the lead turn). Also: "Credits & Usage" sent to an apna Unlimited subscriber (it is "Plans & Usage" for them), a suspended account told it is not blocked or not given the suspension message, a handoff after "no" or "ok" to the closing line, the BlueMachines hand-back line after a handoff that timed out or failed with no agent, job tips in support hours with no handoff after them, the bot asking its own CSAT question, a Sales line with no answer to the question, a 30-minute answer for a job waiting for a plan, posting steps with no sales lead for an employer with no jobs, bold (**) in a reply, and the raw support-closed text sent as a bot line.',
     objective: 'Catch broken conversation flow and handoff behaviour that other outcome-based queues miss.',
   },
 ];

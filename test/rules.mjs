@@ -28,10 +28,16 @@ function transcript(parts, variables = {}) {
   ].join('\n');
 }
 
+function csatBlock() {
+  const details = { 'Tool name': 'request_csat', 'Tool input': '{}', Output: '' };
+  return `[Tool: request_csat]\n${JSON.stringify({ details, metrics: ['Latency: 50ms'] })}`;
+}
+
 function exportRecords({
   parts, humanTranscript = '', variables = {}, externalUserId = '9000000000',
   agentName = 'Apna Expert', interactionEnvironment = 'LIVE', evaluationTurns = null,
   interactionDate = '2026-10-15T06:00:00.000Z', handoffAgentName = '', id = null,
+  evalVersion = null,
 }) {
   sequence++;
   const headers = [
@@ -41,8 +47,8 @@ function exportRecords({
   ];
   const row = [
     id || `synthetic-${sequence}`, interactionDate, 'Synthetic employer', externalUserId,
-    agentName, interactionEnvironment, evaluationTurns ? 'OK' : 'PENDING', humanTranscript, transcript(parts, variables),
-    evaluationTurns ? 'synthetic-v1' : '', evaluationTurns ? JSON.stringify(evaluationTurns) : '', handoffAgentName,
+    agentName, interactionEnvironment, (evaluationTurns || evalVersion) ? 'OK' : 'PENDING', humanTranscript, transcript(parts, variables),
+    evalVersion || (evaluationTurns ? 'synthetic-v1' : ''), evaluationTurns ? JSON.stringify(evaluationTurns) : '', handoffAgentName,
   ];
   const csv = `${headers.map(csvCell).join(',')}\n${row.map(csvCell).join(',')}\n`;
   return parseBlueMachinesExport(csv);
@@ -536,7 +542,7 @@ assert.equal(sYes.longestWaitSeconds, 120);
 assert.equal(sYes.customerMessages, 1);
 assert.equal(sYes.timeIST, '11:30');
 assert.equal(sYes.inSupportHours, true);
-assert.equal(csatYes.csat, 'yes');
+assert.equal(csatYes.agentCsat, 'yes');
 assert.deepEqual(csatYes.supportAgents, ['Rahul Kumar Sinha', 'Falguni Bera']);
 // The agent chat log keeps events and messages in order, with HTML removed
 assert.deepEqual(sYes.log.slice(0, 2).map((e) => [e.kind, e.text]), [['event', 'Handoff requested'], ['event', 'Waiting for an agent']]);
@@ -572,7 +578,7 @@ assert.equal(second.creditedAgent, 'Umair Mushtaq');
 assert.equal(second.outcome, 'open');
 assert.equal(second.csatAnswer, 'not_asked');
 assert.equal(second.customerMessages, 1);
-assert.equal(csatTwice.csat, null);
+assert.equal(csatTwice.agentCsat, null);
 assert.equal(csatTwice.csatAsked, 1);
 
 // Only a plain yes or no is an answer; "No" and "Not resolved" both count as No
@@ -696,5 +702,265 @@ const tipsThenHandoff = makeChat({ parts: ['User: not getting applications', tip
 assert.doesNotMatch(flowReasons(tipsThenHandoff), /Job tips in support hours/);
 const tipsBeforeRule = makeChat({ parts: ['User: not getting applications', tipsPart], interactionDate: '2026-11-02T06:00:00.000Z' });
 assert.doesNotMatch(flowReasons(tipsBeforeRule), /Job tips in support hours/);
+
+// ---------- Platform CSAT (v124) and handoff requests ----------
+const AFTER_V124 = '2026-12-05T06:00:00.000Z';
+const v124 = (options) => makeChat({ interactionDate: AFTER_V124, evalVersion: 'v124', ...options });
+
+const timerCsatYes = v124({
+  parts: [
+    'User: How many credits do I have?',
+    'AI agent: You have 10 job posting credits.',
+    'User: Inactivity timer: INACTIVITY_MESSAGE after 180s of silence',
+    'AI agent: Are you still there?',
+    'User: Inactivity timer: CSAT_QUESTION after 300s of silence',
+    'AI agent: Was your query resolved?',
+    'User: CSAT question asked: Was your query resolved?',
+    'User: Yes',
+    'User: CSAT answered: YES (POSITIVE)',
+    'AI agent: Thanks for your feedback!',
+  ],
+});
+assert.equal(timerCsatYes.engaged, true);
+assert.equal(timerCsatYes.userMessages, 1);
+assert.doesNotMatch(timerCsatYes.audit.flow_checks?.reasons.join(' ') || '', /No reply/);
+assert.equal(timerCsatYes.botCsat, 'yes');
+
+const csatNoNeverTyped = v124({
+  parts: [
+    'AI agent: Welcome to Apna Support! I am Apna Expert. Let\'s get your hiring sorted.',
+    'User: Inactivity timer: INACTIVITY_MESSAGE after 180s of silence',
+    'AI agent: Are you still there?',
+    'User: Inactivity timer: CSAT_QUESTION after 300s of silence',
+    'AI agent: Was your query resolved?',
+    'User: CSAT question asked: Was your query resolved?',
+    'User: No',
+    'User: CSAT answered: NO (NEGATIVE)',
+    'AI agent: Thanks for your feedback!',
+    'AI agent: Human support is closed right now and reopens at 9:00 AM on Monday (Asia/Kolkata).',
+  ],
+});
+assert.equal(csatNoNeverTyped.engaged, false);
+assert.equal(csatNoNeverTyped.handoffRequests.length, 1);
+assert.equal(csatNoNeverTyped.handoffRequests[0].source, 'csat_no');
+assert.equal(csatNoNeverTyped.handoffRequests[0].result, 'support_closed');
+assert.equal(csatNoNeverTyped.botCsatNoMessage, true);
+
+const afterAckCsat = v124({
+  parts: [
+    'User: How do I post a job?',
+    'AI agent: Open the Jobs tab and select Post a Job.',
+    'User: Okay',
+    csatBlock(),
+    'AI agent: Was your query resolved?',
+    'User: CSAT question asked: Was your query resolved?',
+  ],
+});
+assert.doesNotMatch(afterAckCsat.audit.flow_checks?.reasons.join(' ') || '', /No reply/);
+assert.equal(afterAckCsat.botCsatTrigger, 'after_ack');
+
+const callMeJoined = v124({
+  parts: ['User: Plz call me', toolBlock(undefined, 2000)],
+  humanTranscript: [
+    '[2026-12-05T06:01:00.000Z] agent_handoff.requested',
+    '[2026-12-05T06:01:02.000Z] agent_handoff.assigned',
+    '[2026-12-05T06:01:03.000Z] agent_handoff.human_active',
+    '[2026-12-05T06:01:04.000Z] Priya (Agent): Hello, how can I help?',
+  ].join('\n'),
+});
+assert.equal(callMeJoined.handoffRequests.length, 1);
+assert.equal(callMeJoined.handoffRequests[0].reason, 'asked_for_person');
+assert.equal(callMeJoined.handoffRequests[0].result, 'agent_joined');
+
+const twoRequests = v124({
+  parts: [
+    'User: connect me to support',
+    toolBlock('Human support is closed right now and reopens at 9:00 AM', 500),
+    'User: still need a person',
+    toolBlock(undefined, 2000),
+  ],
+  humanTranscript: [
+    '[2026-12-05T06:10:00.000Z] agent_handoff.requested',
+    '[2026-12-05T06:10:02.000Z] agent_handoff.human_active',
+    '[2026-12-05T06:10:03.000Z] Priya (Agent): Hello',
+  ].join('\n'),
+});
+assert.equal(twoRequests.handoffRequests.length, 2);
+assert.deepEqual(twoRequests.handoffRequests.map((r) => r.result), ['support_closed', 'agent_joined']);
+
+const followUpJobReview = v124({
+  parts: [
+    'User: where is my job',
+    'AI agent: Your job is under review and is not live yet.',
+    'User: why?',
+    toolBlock(undefined, 2000),
+  ],
+});
+assert.equal(followUpJobReview.handoffRequests[0].reason, 'job_review');
+assert.equal(followUpJobReview.handoffRequests[0].fromContext, true);
+
+const followUpFromLookup = v124({
+  parts: [
+    'User: job status',
+    queryBlock('GET_JOB_STATUS', 'job status', '{"ok":true}'),
+    'AI agent: Here is what I found.',
+    'User: hmm',
+    toolBlock(undefined, 2000),
+  ],
+});
+assert.equal(followUpFromLookup.handoffRequests[0].reason, 'job_review');
+assert.equal(followUpFromLookup.handoffRequests[0].fromContext, true);
+
+const followUpCandidates = v124({
+  parts: [
+    'User: show people',
+    'AI agent: Open All Candidates to see leads and applications.',
+    'User: why?',
+    toolBlock(undefined, 2000),
+  ],
+});
+assert.equal(followUpCandidates.handoffRequests[0].reason, 'candidates');
+assert.equal(followUpCandidates.handoffRequests[0].fromContext, true);
+
+const followUpPlans = v124({
+  parts: [
+    'User: my balance',
+    queryBlock('GET_CREDITS', 'my balance', '{"ok":true}'),
+    'AI agent: I checked that for you.',
+    'User: then what',
+    toolBlock(undefined, 2000),
+  ],
+});
+assert.equal(followUpPlans.handoffRequests[0].reason, 'plans');
+assert.equal(followUpPlans.handoffRequests[0].fromContext, true);
+
+const stillNotClear = v124({
+  parts: [
+    'User: hello',
+    'AI agent: How can I help you today?',
+    'User: hmm',
+    toolBlock(undefined, 2000),
+  ],
+});
+assert.equal(stillNotClear.handoffRequests[0].reason, 'not_clear');
+assert.equal(stillNotClear.handoffRequests[0].fromContext, false);
+
+const followUpAccount = v124({
+  parts: [
+    'User: delete',
+    'AI agent: To delete your account permanently, email employersupport@apna.co along with the reason for account deletion.',
+    'User: any other way',
+    toolBlock(undefined, 2000),
+  ],
+});
+assert.equal(followUpAccount.handoffRequests[0].reason, 'account');
+assert.equal(followUpAccount.handoffRequests[0].fromContext, true);
+
+const followUpNotWorking = v124({
+  parts: [
+    'User: broken',
+    'AI agent: Sorry about that. Please try:\n- Sign out, sign in again and close other browser tabs.\nIf it still doesn\'t work, tell me the exact error you see.',
+    'User: hmm',
+    toolBlock(undefined, 2000),
+  ],
+});
+assert.equal(followUpNotWorking.handoffRequests[0].reason, 'not_working');
+assert.equal(followUpNotWorking.handoffRequests[0].fromContext, true);
+
+const followUpConnectCopiesPrior = v124({
+  parts: [
+    'User: my job is under review',
+    toolBlock('Request sent', 500),
+    'AI agent: Let me connect you with our human agent.',
+    'User: Please',
+    toolBlock(undefined, 2000),
+  ],
+});
+assert.equal(followUpConnectCopiesPrior.handoffRequests.length, 2);
+assert.equal(followUpConnectCopiesPrior.handoffRequests[0].reason, 'job_review');
+assert.equal(followUpConnectCopiesPrior.handoffRequests[1].reason, 'job_review');
+assert.equal(followUpConnectCopiesPrior.handoffRequests[1].fromContext, true);
+
+const stepBackWhichJob = v124({
+  parts: [
+    'User: my job is under review',
+    'AI agent: I can see 2 Telecaller jobs. Which date was it posted?',
+    'User: 2 Dec 2026',
+    toolBlock(undefined, 2000),
+  ],
+});
+assert.equal(stepBackWhichJob.handoffRequests[0].reason, 'job_review');
+assert.equal(stepBackWhichJob.handoffRequests[0].fromContext, true);
+
+const stepBackConnectNoPrior = v124({
+  parts: [
+    'User: my job is under review',
+    'AI agent: Let me connect you with our human agent.',
+    'User: Please',
+    toolBlock(undefined, 2000),
+  ],
+});
+assert.equal(stepBackConnectNoPrior.handoffRequests.length, 1);
+assert.equal(stepBackConnectNoPrior.handoffRequests[0].reason, 'job_review');
+assert.equal(stepBackConnectNoPrior.handoffRequests[0].fromContext, true);
+
+const premiumToClassic = v124({
+  parts: [
+    'User: Can I change the premium to classic in Posted jobs',
+    toolBlock(undefined, 2000),
+  ],
+});
+assert.equal(premiumToClassic.handoffRequests[0].reason, 'plans');
+assert.equal(premiumToClassic.handoffRequests[0].fromContext, false);
+
+const followUpRefund = v124({
+  parts: [
+    'User: what happened',
+    'AI agent: Your payment is received. Payment Reference 123. Transaction ID ABC.',
+    'User: then what',
+    toolBlock(undefined, 2000),
+  ],
+});
+assert.equal(followUpRefund.handoffRequests[0].reason, 'refund_payment');
+assert.equal(followUpRefund.handoffRequests[0].fromContext, true);
+
+const useNahiKarenge = v124({
+  parts: [
+    'User: isko use ni krenge',
+    toolBlock(undefined, 2000),
+  ],
+});
+assert.equal(useNahiKarenge.handoffRequests[0].reason, 'anger');
+assert.match(useNahiKarenge.audit.frustration.reasons.join(' '), /use ni krenge/i);
+
+const afterClosingSure = makeChat({
+  parts: ['User: thanks', 'AI agent: Thank you for choosing Apna! Have a great day. Let me know if you need anything else.', 'User: Sure', toolBlock('Request sent', 2000)],
+});
+assert.match(flowReasons(afterClosingSure), /Handoff after the closing line for "Sure"/);
+
+const idleOnly = v124({
+  parts: ['User: Idle timeout (2000s) closed the conversation'],
+});
+assert.equal(idleOnly.engaged, false);
+assert.equal(idleOnly.userMessages, 0);
+
+const oldUnresolved = makeChat({
+  interactionDate: '2026-12-03T06:00:00.000Z',
+  parts: [
+    'AI agent: Did this resolve your query?',
+    'User: no',
+  ],
+});
+assert.equal(oldUnresolved.audit.unresolved.alert, 'No reply to the no');
+const oldClosedWithoutAsking = makeChat({
+  interactionDate: '2026-12-03T06:00:00.000Z',
+  parts: [
+    'User: How do I post a job?',
+    'AI agent: Open the Jobs tab and select Post a Job.',
+    'User: ok',
+    'AI agent: Thank you for choosing Apna! Have a great day.',
+  ],
+});
+assert.match(oldClosedWithoutAsking.audit.flow_checks.reasons.join(' '), /Closed without asking/);
 
 console.log('All synthetic handoff, flow-rule and agent CSAT tests passed.');

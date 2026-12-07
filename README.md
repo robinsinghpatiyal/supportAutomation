@@ -64,15 +64,15 @@ It understands both record shapes in the collection:
 | Frustration & Negative Sentiment | Employer used a frustration, abuse, legal or social-media word (English or Hinglish), typed `!!`/`???` or all caps, or the evaluator rated end sentiment negative | Pain points, tone, broken experience |
 | Repetitive Answers & Loops | Two consecutive bot replies ≥ 85% similar, the closing line is sent twice in succession, or the evaluator reports a loop. Lines the bot may repeat on purpose (waiting for an agent, support closed, handoff failed, the platform's handback message) are not counted | Dead ends where the bot does not progress |
 | Human Agent Requests | Employer asked for a human, agent, call or support team. **⚠** when the next reply did not hand off, or only *said* it would connect with no handoff call. A call about plans answered with the Sales lead line is correct (it goes to Sales, not support) | Escalation recognised immediately |
-| Unresolved Queries (Resolve = No) | Employer said no to "Did this resolve your query?", CSAT no, or evaluator outcome `unresolved`. A no must hand off in the very next reply | Handoff integrity |
+| Unresolved Queries (Resolve = No) | From prompt v124, the employer answered No to the platform's "Was your query resolved?". Older chats: no to "Did this resolve your query?", CSAT no, or evaluator outcome `unresolved`. Checked: was it passed to support? | Handoff integrity |
 | Early Drop-off | Employer left after ≥ 3 bot replies (welcome not counted) and ≤ 5 messages of their own, last message from the bot, no resolution, no handoff | Answers too long, irrelevant or unhelpful |
 | High-Volume Abandonment | Employer sent > 5 messages, no resolution, no handoff | Complex queries the bot could not solve |
 | Support Team Escalations | Marked in the app (detail page) or imported from a CSV with a `conversation_id` column (optional `note`, `by`) | Issues reported by the support team |
 | Chat Flow & Handoff Checks | Missing replies, handoff calls with no reply, requested handoffs with no agent during support hours, fake connect lines, premature closing, and language: a message with Devanagari or a clear Hindi word should get Hinglish and any other full message English (short words such as "ji" or "h" do not count), a short reply ("ok", "ye", "?", an attachment) keeps the chat's language, "speak in Hindi" or "English please" holds for the rest of the chat, and one reply never mixes both; Sales leads: "which plan should I take" makes the lead in the same turn, and a yes to the Sales Team question makes one unless it was made earlier | Broken flow and operational handoff failures |
 
-"Resolution" means the employer answered the resolve question with yes or an accepted equivalent (including "nothing", "nothing else", "no help required" or "no more help"), the closing line was sent, or CSAT was yes. A no must be followed by a handoff in the next reply.
+"Resolution" means the employer answered the resolve question with yes (older chats), answered Yes to the platform CSAT, the closing line was sent, or agent/eval CSAT was yes.
 
-Handoff status is **Agent joined** when a support agent wrote or the lifecycle reached `human_active`; **Support closed** for support-hours/offline replies or a closed-hours tool result; **Requested** when `agent_handoff` ran but no agent joined; **Said only** when the bot promised a connection without a real call; otherwise it is **None**. Requested handoffs show the tool result and wait time when available.
+Handoff **requests** are built from `agent_handoff` tool calls, a platform CSAT No with no tool call, and leftover agent sessions. Each request has one reason (first match in the list below) and a result: agent joined, support closed, Freshchat failed, no agent, employer left, not sent, waiting, or other. Handoff status on filters is still **Agent joined** if any request joined; **Support closed** if every request was closed; **Requested** when there were requests; **Said only** when the bot promised a connection without a real call; otherwise **None**.
 
 All thresholds, keyword lists and fixed bot lines are in **`js/config.js`**.
 
@@ -80,14 +80,15 @@ All thresholds, keyword lists and fixed bot lines are in **`js/config.js`**.
 
 | Number | Definition |
 |---|---|
-| Engaged chats | Chats where the employer sent at least one message |
+| Engaged chats | Chats where the employer typed at least one message. Platform lines (timers, CSAT clicks, idle timeout) do not count |
+| Deflection | Engaged chats where no agent joined. Sub-line: share with no handoff requested, and share with an agent |
+| Handoffs | Requests in chats (bot tool call, CSAT No, or an unmatched agent session), how many happened (an agent joined), share in support hours, support closed, failed or dropped |
+| Bot CSAT | Yes share of platform "Was your query resolved?" answers from employers who typed. Sub-line: asked, asked with no employer message, answered, after "ok", by timer. Older chats that answered "Did this resolve your query?" are shown only when the range has them |
+| Agent CSAT | Feedback questions sent after an agent resolved a chat. The button answer is not in the export yet |
 | Avg conversation time | Average BlueMachines interaction duration where `durationSeconds` is available |
-| Contained by the bot | Engaged chats with no handoff (no `agent_handoff`, connect line, support-hours line or agent message) |
-| Human support chats | Chats with a populated human handoff or support-agent message, split into resolved, active, closed-by-user and timed-out |
-| Employer said resolved | Of chats where the employer answered the resolve question yes or no, the share whose last answer was yes |
 | Avg bot score | 100 × sum of turn scores ÷ (5 × turns), averaged over evaluated chats |
-| Avg helpfulness | Evaluator's 0–10 rating, averaged |
-| CSAT yes | Share of yes answers to the post-chat feedback question |
+
+Handoff reasons, first match: CSAT No; anger or threat; refund or payment; asked for a person or a call; job stuck in review or not live (bot delay line); bot had no answer; answer did not help (skipped when the message has a job-review or candidate word); account change or hold; verification or documents; job stuck in review or not live (employer text); candidates or applications (or a pushback after the job tips); file or screenshot; something not working; plans or credits. If nothing matched and the last bot line was a which-job question or a connect, the employer message before it is classified with the same rules (shown as follow-up); if that is still not clear, the previous request's reason is used. Then the topic of the last bot reply or last apna_chat_query lookup (also follow-up); not clear.
 
 ## Where things are (for editing in Cursor)
 
@@ -96,7 +97,9 @@ All thresholds, keyword lists and fixed bot lines are in **`js/config.js`**.
 | `index.html` | Page shell and top bar |
 | `styles.css` | All styling; light and dark mode follow the system setting |
 | `js/config.js` | Thresholds, keyword lists, bot line patterns, queue names and rule text |
+| `js/versions.js` | Prompt version helper (`onOrAfter`) |
 | `js/data.js` | Reads exports and turns both record shapes into one conversation object |
+| `js/handoffs.js` | Handoff requests, results and reasons |
 | `js/audit.js` | The 9 queue rules and the reasons shown for each chat |
 | `js/metrics.js` | Headline numbers, daily volume, top intents and failure tags |
 | `js/main.js` | Screens (upload, overview, conversations, transcript generator, chat detail, how it works), routing, exports, escalations |

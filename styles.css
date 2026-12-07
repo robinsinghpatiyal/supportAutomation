@@ -214,6 +214,10 @@ table.list .first-msg { color: var(--ink-2); max-width: 360px; }
 .msg.Bot { background: var(--surface-2); align-self: flex-start; border-top-left-radius: 4px; }
 .msg.User { background: var(--user-bubble); align-self: flex-end; border-top-right-radius: 4px; }
 .msg.Agent { background: var(--agent-bubble); align-self: flex-start; border-top-left-radius: 4px; }
+.msg.Platform {
+  background: transparent; color: var(--muted); align-self: center; max-width: 90%;
+  border: 1px dashed var(--border); font-size: 13px;
+}
 .transcript-divider {
   align-self: stretch; margin: 10px 0 2px; padding: 9px 10px; text-align: center;
   border-top: 1px solid var(--border); border-bottom: 1px solid var(--border);
