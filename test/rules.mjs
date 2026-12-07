@@ -8,7 +8,7 @@ if (syntax.status !== 0) process.exit(syntax.status ?? 1);
 const { default: assert } = await import('node:assert/strict');
 const { parseBlueMachinesExport, mergeConversations } = await import('../js/data.js');
 const { runAudit } = await import('../js/audit.js');
-const { ANSWER_NO, TEST_USER_IDS } = await import('../js/config.js');
+const { ANSWER_NO, TEST_USER_IDS, BOT_LINES } = await import('../js/config.js');
 const { agentSummary, csatCounts, csatDaily, csatShareLabel } = await import('../js/agents.js');
 const { summarize, dashboardKpis, DASHBOARD_FIELDS } = await import('../js/metrics.js');
 
@@ -1223,5 +1223,45 @@ const oldClosedWithoutAsking = makeChat({
   ],
 });
 assert.match(oldClosedWithoutAsking.audit.flow_checks.reasons.join(' '), /Closed without asking/);
+
+const v127 = (options) => makeChat({ interactionDate: '2026-12-07T08:00:00.000Z', evalVersion: 'v127', ...options });
+const S199 = "A requirement such as age, education or gender puts matching candidates first, but it doesn't stop others from applying.";
+const S45 = `To post a job:
+1. Under Jobs, click Post a Job and choose Start with New Post (you fill in every detail) or Use a Job Template (details come pre-filled and you can change them).
+2. On the Job Details page, select the job role, department, category and job type, and add the job location and salary range.
+3. On the Candidate Requirements page, select the minimum education, total experience, candidates' job titles and English level. Under Additional Requirements, you can add age, gender, distance, skills, regional languages, assets, industry and the job description.
+4. On the Interview Information page, add the interviewer details, interview method and address, and choose how candidates can contact you.
+5. Preview the job: this is what applicants will see.
+6. Select a plan (Classic, Premium, Super Premium or Premium + AI Calling Agent), agree to the employer code of conduct and click Post Job. If your balance is not enough, you will be asked to buy credits.
+
+Once your job is activated, candidates start applying.`;
+const S149 = `To check applications, go to Jobs on your dashboard, open the job, and select the All Candidates tab.`;
+const S52 = `Job Credits post a job. Database Credits unlock a candidate on apnaDatabase.
+
+If you have active credits and still face issues, let me connect you with our human agent.`;
+
+const s199Handoff = v127({
+  parts: ['User: why are 10th pass applying', `AI agent: ${S199}`, toolBlock('Request sent', 2000)],
+});
+assert.match(flowReasons(s199Handoff), /Handoff in the same turn as the tips/);
+
+const hinglishTipsHandoff = v127({
+  parts: [
+    'User: applications nahi aa rahe',
+    'AI agent: Aap yeh changes apne dashboard par Edit Job se kar sakte hain.',
+    toolBlock('Request sent', 2000),
+  ],
+});
+assert.match(flowReasons(hinglishTipsHandoff), /Handoff in the same turn as the tips/);
+
+const s52Alone = v127({
+  parts: ['User: credits nahi chal rahe', `AI agent: ${S52}`],
+});
+assert.equal(s52Alone.handoffRequests.length, 0);
+assert.equal(BOT_LINES.handoff.test(S52), false);
+assert.doesNotMatch(flowReasons(s52Alone), /Handoff requested/);
+
+assert.equal(BOT_LINES.jobTips.test(S45), false);
+assert.equal(BOT_LINES.jobTips.test(S149), false);
 
 console.log('All synthetic handoff, flow-rule and agent CSAT tests passed.');

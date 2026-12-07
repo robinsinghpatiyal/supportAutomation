@@ -74,7 +74,8 @@ export const BOT_LINES = {
   supportEmail: /employersupport@apna\.co/i,
   hold: /support team will join this chat shortly|support team jald hi is chat/i,
   // A connection is happening now. Offers ("I can connect", "Would you like") are not connect lines.
-  handoff: new RegExp(`^(?![\\s\\S]*\\?\\s*$)[\\s\\S]*(?:${[
+  // S52 tells the employer to come back if credits still fail; that is not a connect line.
+  handoff: new RegExp(`^(?![\\s\\S]*\\?\\s*$)(?![\\s\\S]*if you have active credits and still face issues)[\\s\\S]*(?:${[
     'let me connect you (with|to) our (human agent|support team|support agent)',
     "i(?:'ll| will) connect you (with|to) our (human agent|support team|support agent)",
     'connecting you to our support team',
@@ -113,9 +114,18 @@ export const BOT_LINES = {
   // S5, the suspension message; and a reply telling a suspended employer the account is fine
   suspended: /temporarily suspended due to a policy flag|temporarily suspend kar diya gaya/i,
   notBlocked: /account is not (?:blocked|suspended)|not been (?:blocked|suspended)|account block nahi/i,
-  // Job tips (the JOB PERFORMANCE template's Edit Job line), S160 and S75: before v123 a handoff followed them in
-  // support hours; from v123 they never bring a handoff in the same turn
-  jobTips: /you can make these changes from edit job on your dashboard|you can filter the candidates who applied by|you can control how far candidates can be from your job location/i,
+  // Job tips (the JOB PERFORMANCE template's Edit Job line), S160, S75 and S199: before v123 a handoff
+  // followed them in support hours; from v123 they never bring a handoff in the same turn.
+  // Hinglish: Edit Job se; All Candidates tab with filter (S160); distance with Edit Job (S75).
+  jobTips: new RegExp([
+    'you can make these changes from edit job on your dashboard',
+    'you can filter the candidates who applied by',
+    'you can control how far candidates can be from your job location',
+    "puts matching candidates first, but it doesn't stop others from applying",
+    'edit job se',
+    '(?=[\\s\\S]*all candidates tab)[\\s\\S]*filter',
+    '(?=[\\s\\S]*distance)[\\s\\S]*edit job',
+  ].join('|'), 'i'),
   // "Credits & Usage" is "Plans & Usage" for an apna Unlimited subscriber
   creditsUsage: /credits & usage/i,
 };

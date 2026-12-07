@@ -676,7 +676,7 @@ const RULES = {
       reasons.push('BlueMachines sent "Hope the support team has resolved your queries" though no agent joined (the handoff timed out or failed).');
     }
 
-    // Job tips (or S160, S75) and a handoff in the same turn. From v123 the tips never bring a handoff:
+    // Job tips (or S160, S75, S199) and a handoff in the same turn. From v123 the tips never bring a handoff:
     // it comes only after a refusal or the same complaint again. Before v123, in support hours, the same
     // turn handed off so the team followed up.
     const tipsV123 = onOrAfter(c, 'v123');
