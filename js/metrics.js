@@ -1,8 +1,8 @@
 // Headline numbers, daily volume, intents and failure tags for a set of conversations.
 
-import { CATEGORIES, HANDOFF_REASONS, HANDOFF_RESULT_LABEL } from './config.js';
+import { CATEGORIES, HANDOFF_REASONS, HANDOFF_RESULT_LABEL, THRESHOLDS } from './config.js';
 import { explicitlyResolved } from './audit.js';
-import { csatCounts } from './agents.js';
+import { csatCounts, csatShareLabel } from './agents.js';
 
 const avg = (xs) => (xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : null);
 const pct = (n, d) => (d ? (100 * n) / d : null);
@@ -77,7 +77,12 @@ export function summarize(convs) {
     botCsatAnswered: typedBotAnswers.length,
     botCsatYes: typedBotAnswers.filter((c) => c.botCsat === 'yes').length,
     botCsatNo: typedBotAnswers.filter((c) => c.botCsat === 'no').length,
-    botCsatYesPct: pct(typedBotAnswers.filter((c) => c.botCsat === 'yes').length, typedBotAnswers.length),
+    botCsatYesPct: typedBotAnswers.length >= THRESHOLDS.minCsatAnswers
+      ? pct(typedBotAnswers.filter((c) => c.botCsat === 'yes').length, typedBotAnswers.length) : null,
+    botCsatYesShareLabel: csatShareLabel(
+      typedBotAnswers.filter((c) => c.botCsat === 'yes').length,
+      typedBotAnswers.filter((c) => c.botCsat === 'no').length,
+    ),
     botCsatAfterAckAsked: afterAckAsked.length,
     botCsatAfterAckAnswered: answered(afterAckAsked).length,
     botCsatTimerAsked: timerAsked.length,

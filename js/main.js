@@ -381,7 +381,7 @@ function renderOverviewBody() {
     ['Deflection', fmtPct(s.deflectionPct), `${fmtPct(s.noHandoffRequestedPct)} with no handoff requested · ${fmtPct(s.agentJoinedPct)} with an agent`],
     ['Handoffs', s.handoffRequests ? `${s.handoffRequests} in ${s.handoffChats} chats` : '0',
       `${s.handoffHappened} happened (${fmtPct(s.handoffHappenedPct)}) · ${fmtPct(s.handoffInHoursPct)} in support hours · ${s.handoffSupportClosed} support closed · ${s.handoffFailedOrDropped} failed or dropped`],
-    ['Bot CSAT', s.botCsatAnswered ? fmtPct(s.botCsatYesPct) : '–', botCsatSub],
+    ['Bot CSAT', s.botCsatAnswered ? s.botCsatYesShareLabel : '–', botCsatSub],
     ['Agent CSAT', ag.sessions ? ag.yesShareLabel : '–', agentCsatSub],
     ['Avg conversation time', fmtDuration(s.avgConversationSeconds), 'Average duration in the loaded export'],
     ['Avg bot score', s.avgBotScorePct === null ? '–' : `${Math.round(s.avgBotScorePct)}%`, `evaluator turn scores, ${s.evaluated} evaluated chats`],
@@ -1029,7 +1029,7 @@ function renderRules() {
         <dt>Engaged chats</dt><dd>Chats where the employer sent at least one typed message. Platform lines (timers, CSAT clicks, idle timeout) do not count.</dd>
         <dt>Deflection</dt><dd>Engaged chats where no agent joined. The sub-line is the share with no handoff requested, and the share with an agent.</dd>
         <dt>Handoffs</dt><dd>The tile is requests in chats (bot tool call, CSAT No, or an agent session with no matching request). Happened means an agent joined. The sub-line is how many happened, the share in support hours, support closed, and failed or dropped (Freshchat failed, no agent, employer left, not sent).</dd>
-        <dt>Bot CSAT</dt><dd>Yes share of platform "Was your query resolved?" answers from employers who typed. Asked with no employer message is counted separately and not scored. Answer rate is split by trigger (after "ok" via request_csat, or the timer). Not sent: earlier CSAT unanswered is a BlueMachines skip. Answers after a closed-hours handoff are tagged "after support was closed". The bot's own "Did this resolve your query?" never counts as bot CSAT.</dd>
+        <dt>Bot CSAT</dt><dd>Yes share of platform "Was your query resolved?" answers from employers who typed, only with at least 20 answers; below that the tile shows the counts. Asked with no employer message is counted separately and not scored. Answer rate is split by trigger (after "ok" via request_csat, or the timer). Not sent: earlier CSAT unanswered is a BlueMachines skip. Answers after a closed-hours handoff are tagged "after support was closed". The bot's own "Did this resolve your query?" never counts as bot CSAT.</dd>
         <dt>Agent CSAT</dt><dd>Yes share of exact Yes/No button clicks after agent_handoff.feedback_prompt. A share is shown only with at least 20 answers; below that the tile shows the counts. Coverage is asked in N of M agent chats, then why the rest were not asked, the answer rate, Yes split by whether the agent asked for a Yes, and median quiet time from the employer's last message to the question.</dd>
         <dt>Avg conversation time</dt><dd>Average BlueMachines interaction duration for chats where a duration is available.</dd>
         <dt>Avg bot score</dt><dd>100 × sum of the evaluator's turn scores ÷ (5 × number of turns), averaged over evaluated chats.</dd>

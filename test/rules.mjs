@@ -10,6 +10,7 @@ const { parseBlueMachinesExport, mergeConversations } = await import('../js/data
 const { runAudit } = await import('../js/audit.js');
 const { ANSWER_NO, TEST_USER_IDS } = await import('../js/config.js');
 const { agentSummary, csatCounts, csatDaily, csatShareLabel } = await import('../js/agents.js');
+const { summarize } = await import('../js/metrics.js');
 
 const csvCell = (value) => `"${String(value ?? '').replace(/"/g, '""')}"`;
 let sequence = 0;
@@ -850,6 +851,25 @@ assert.equal(csatAfterClosedHours.botCsat, 'yes');
 assert.equal(csatAfterClosedHours.botCsatAfterClosed, true);
 assert.equal(csatAfterClosedHours.handoffRequests[0].result, 'support_closed');
 assert.equal(csatAfterClosedHours.handoffRequests[0].afterOwnCsat, false);
+
+const botTooFew = summarize([timerCsatYes, csatAfterClosedHours, csatNoNeverTyped]);
+assert.equal(botTooFew.botCsatYes, 2);
+assert.equal(botTooFew.botCsatNo, 0);
+assert.equal(botTooFew.botCsatYesPct, null);
+assert.equal(botTooFew.botCsatYesShareLabel, '2 yes, 0 no (too few answers to score)');
+const botEnough = summarize(Array.from({ length: 20 }, () => v124({
+  parts: [
+    'User: How many credits do I have?',
+    'AI agent: You have 10 job posting credits.',
+    'User: Inactivity timer: CSAT_QUESTION after 300s of silence',
+    'AI agent: Was your query resolved?',
+    'User: CSAT question asked: Was your query resolved?',
+    'User: Yes',
+    'User: CSAT answered: YES (POSITIVE)',
+  ],
+})));
+assert.equal(botEnough.botCsatYesPct, 100);
+assert.equal(botEnough.botCsatYesShareLabel, '100% (20 yes, 0 no)');
 
 const callMeJoined = v124({
   parts: ['User: Plz call me', toolBlock(undefined, 2000)],

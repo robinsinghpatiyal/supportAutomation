@@ -83,7 +83,7 @@ All thresholds, keyword lists and fixed bot lines are in **`js/config.js`**.
 | Engaged chats | Chats where the employer typed at least one message. Platform lines (timers, CSAT clicks, idle timeout) do not count |
 | Deflection | Engaged chats where no agent joined. Sub-line: share with no handoff requested, and share with an agent |
 | Handoffs | Requests in chats (bot tool call, CSAT No, or an unmatched agent session), how many happened (an agent joined), share in support hours, support closed, failed or dropped |
-| Bot CSAT | Yes share of platform "Was your query resolved?" answers from employers who typed. Asked with no employer message is counted separately. Answer rate by trigger (after "ok" or timer), not sent because an earlier CSAT was unanswered, and answers after support was closed. The bot's own resolve question never counts |
+| Bot CSAT | Yes share of platform "Was your query resolved?" answers from employers who typed, only when the view has at least 20 answers. Asked with no employer message is counted separately. Answer rate by trigger (after "ok" or timer), not sent because an earlier CSAT was unanswered, and answers after support was closed. The bot's own resolve question never counts |
 | Agent CSAT | Yes share of exact Yes/No button clicks after the feedback question, only when the view has at least 20 answers. Coverage, not-asked reasons, Yes split by whether the agent asked for a Yes, and median quiet time before the question |
 | Avg conversation time | Average BlueMachines interaction duration where `durationSeconds` is available |
 | Avg bot score | 100 × sum of turn scores ÷ (5 × turns), averaged over evaluated chats |

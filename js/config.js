@@ -13,7 +13,7 @@ export const THRESHOLDS = {
   // Language check: long enough employer messages and distinct Hindi words in a bot reply
   languageMinEmployerWords: 3,
   languageMinBotHindiWords: 2,
-  // Agent CSAT yes share: only shown when the view has at least this many Yes/No button answers
+  // Bot and agent CSAT yes share: only shown when the view has at least this many answers
   minCsatAnswers: 20,
 };
 
