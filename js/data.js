@@ -433,6 +433,37 @@ function precededByCsatNoThanks(messages, index) {
   return j >= 0 && messages[j].kind === 'csat_answer' && messages[j].answer === 'no';
 }
 
+// Trigger of the first platform CSAT question: the nearest preceding timer line or
+// request_csat call in transcript order. A later request_csat (skipped because CSAT
+// was already asked) does not flip an inactivity send to after_ack.
+function botCsatTriggerFromTranscript(c) {
+  const events = c.platformEvents || [];
+  const fallback = () => {
+    if ((c.csatRequests || []).length) return 'after_ack';
+    if (events.some((e) => e.kind === 'inactivity_timer' && PLATFORM_LINES.timerCsat.test(e.text || ''))) return 'timer';
+    return null;
+  };
+  const asked = events.find((e) => e.kind === 'csat_asked');
+  if (!asked) return fallback();
+  const at = asked.index;
+  let timerAt = -Infinity;
+  for (const e of events) {
+    if (e.index >= at) continue;
+    if (e.kind === 'inactivity_timer' && PLATFORM_LINES.timerCsat.test(e.text || '') && e.index > timerAt) {
+      timerAt = e.index;
+    }
+  }
+  let ackAt = -Infinity;
+  for (const call of c.csatRequests || []) {
+    const i = Number.isInteger(call.messageIndex) ? call.messageIndex : -1;
+    if (i >= 0 && i < at && i > ackAt) ackAt = i;
+  }
+  if (timerAt === -Infinity && ackAt === -Infinity) return fallback();
+  if (timerAt === -Infinity) return 'after_ack';
+  if (ackAt === -Infinity) return 'timer';
+  return timerAt >= ackAt ? 'timer' : 'after_ack';
+}
+
 // Reclassify BlueMachines platform events so they never count as employer or bot messages.
 // Called at the start of enrich() so it covers BM CSV, raw Mongo and flattened rows.
 export function markPlatform(messages) {
@@ -800,9 +831,7 @@ function enrich(c) {
   c.botCsat = botAnswers.length ? botAnswers[botAnswers.length - 1].answer : null;
   c.botCsatAsked = c.platformEvents.filter((e) => e.kind === 'csat_asked').length;
   c.botCsatNoMessage = c.userMessages === 0 && (c.botCsatAsked > 0 || c.botCsat !== null);
-  if (c.csatRequests.length) c.botCsatTrigger = 'after_ack';
-  else if (c.platformEvents.some((e) => e.kind === 'inactivity_timer' && PLATFORM_LINES.timerCsat.test(e.text))) c.botCsatTrigger = 'timer';
-  else c.botCsatTrigger = null;
+  c.botCsatTrigger = botCsatTriggerFromTranscript(c);
   c.evalCsat = c.evalCsat ?? null;
 
   c.handoffRequests = handoffRequests(c);

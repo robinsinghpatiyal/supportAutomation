@@ -959,6 +959,64 @@ assert.equal(dash.csatNo, 2);
 assert.equal(dash.csatNoInactive, 1);
 assert.equal(dash.csatNoOnResolved, 1);
 
+const csatNoThenAgent = v124({
+  parts: [
+    'User: How do I post a job?',
+    'AI agent: Open the Jobs tab and select Post a Job.',
+    'User: ok',
+    csatBlock(),
+    'AI agent: Was your query resolved?',
+    'User: CSAT question asked: Was your query resolved?',
+    'User: No',
+    'User: CSAT answered: NO (NEGATIVE)',
+  ],
+  humanTranscript: [
+    '[2026-12-05T06:02:00.000Z] agent_handoff.requested',
+    '[2026-12-05T06:02:03.000Z] agent_handoff.human_active',
+    '[2026-12-05T06:02:04.000Z] Priya (Agent): Hello, how can I help?',
+  ].join('\n'),
+});
+const csatNoThenAgentKpis = dashboardKpis([csatNoThenAgent]);
+assert.equal(csatNoThenAgent.handoffRequests.some((r) => r.source === 'csat_no' && r.result === 'agent_joined'), true);
+assert.equal(csatNoThenAgentKpis.agentHandoff, 1);
+assert.equal(csatNoThenAgentKpis.botResolved, 0);
+assert.equal(csatNoThenAgentKpis.csatSent, 1);
+assert.equal(csatNoThenAgentKpis.csatSentOnResolved, 1);
+assert.equal(csatNoThenAgentKpis.csatNo, 1);
+assert.equal(csatNoThenAgentKpis.csatNoOnResolved, 1);
+
+const timerThenLateCsatCall = v124({
+  parts: [
+    'User: How many credits do I have?',
+    'AI agent: You have 10 job posting credits.',
+    'User: Inactivity timer: CSAT_QUESTION after 99s of silence',
+    'AI agent: Was your query resolved?',
+    'User: CSAT question asked: Was your query resolved?',
+    'User: Yes',
+    'User: CSAT answered: YES (POSITIVE)',
+    'AI agent: Thanks for your feedback!',
+    'User: ok thanks',
+    csatBlock(),
+  ],
+});
+assert.equal(timerThenLateCsatCall.botCsatTrigger, 'timer');
+const timerThenLateKpis = dashboardKpis([timerThenLateCsatCall]);
+assert.equal(timerThenLateKpis.csatYesInactive, 1);
+assert.equal(timerThenLateKpis.csatYesOnResolved, 0);
+
+const oooHandoffNoAgent = v124({
+  interactionDate: '2026-12-05T16:00:00.000Z',
+  parts: [
+    'User: connect me to support',
+    toolBlock('Human support is closed right now and reopens at 9:00 AM on Sunday (Asia/Kolkata).'),
+    'AI agent: Human support is closed right now and reopens at 9:00 AM on Sunday (Asia/Kolkata).',
+  ],
+});
+const oooHandoffKpis = dashboardKpis([oooHandoffNoAgent]);
+assert.equal(oooHandoffKpis.botResolved, 1);
+assert.equal(oooHandoffKpis.botResolvedHandoffNoAgent, 1);
+assert.equal(oooHandoffKpis.ooo, 1);
+
 const twoRequests = v124({
   parts: [
     'User: connect me to support',

@@ -431,8 +431,9 @@ function dashboardTileSub(k, d) {
   if (k === 'totalResolved') return 'Employer typed in this range';
   if (k === 'agentHandoff') return `${fmtPct(d.totalResolved ? (100 * d.agentHandoff) / d.totalResolved : null)} of handled`;
   if (k === 'botResolved') return `${fmtPct(d.totalResolved ? (100 * d.botResolved) / d.totalResolved : null)} of handled`;
+  if (k === 'botResolvedHandoffNoAgent') return `${fmtPct(d.botResolved ? (100 * d.botResolvedHandoffNoAgent) / d.botResolved : null)} of BOT resolved`;
   if (k === 'ooo') return `${fmtPct(d.totalResolved ? (100 * d.ooo) / d.totalResolved : null)} of handled · outside 9:00-19:00 IST`;
-  if (k === 'csatSent') return `${fmtPct(d.botResolved ? (100 * d.csatSent) / d.botResolved : null)} of bot resolved`;
+  if (k === 'csatSent') return `${d.csatYes + d.csatNo} answered · includes CSAT No that brought an agent`;
   if (k === 'csatSentInactive' || k === 'csatSentOnResolved') {
     return `${fmtPct(d.csatSent ? (100 * d[k]) / d.csatSent : null)} of CSAT sent`;
   }
@@ -483,14 +484,14 @@ function renderDashboardBody() {
       </div>
       <div class="table-wrap"><table class="list">
         <thead><tr><th>Date</th>${DASHBOARD_FIELDS.map((f) => `<th class="num">${esc(f.label)}</th>`).join('')}</tr></thead>
-        <tbody>${d.days.map((row) => `<tr><td class="when">${esc(fmtDate(row.date))}</td>${DASHBOARD_FIELDS.map((f) => `<td class="num">${row[f.key]}</td>`).join('')}</tr>`).join('') || '<tr><td colspan="14" class="muted">No chats with an employer message in this range.</td></tr>'}
+        <tbody>${d.days.map((row) => `<tr><td class="when">${esc(fmtDate(row.date))}</td>${DASHBOARD_FIELDS.map((f) => `<td class="num">${row[f.key]}</td>`).join('')}</tr>`).join('') || `<tr><td colspan="${DASHBOARD_FIELDS.length + 1}" class="muted">No chats with an employer message in this range.</td></tr>`}
         ${d.days.length ? `<tr><td><b>Total</b></td>${DASHBOARD_FIELDS.map((f) => `<td class="num"><b>${d[f.key]}</b></td>`).join('')}</tr>` : ''}</tbody>
       </table></div>
     </div>
     <div class="section card pad">
       <h3>What each number is</h3>
       <dl class="dash-defs">${DASHBOARD_FIELDS.map((f) => `<dt>${esc(f.label)}</dt><dd>${esc(f.help)}</dd>`).join('')}</dl>
-      <p class="muted small" style="margin-top:12px">Total Resolved is chats where the employer typed. Agent handoff and BOT resolved split those by whether a human agent joined. CSAT counts are only bot-resolved chats, and only the platform "Was your query resolved?" question (not the bot's own resolve question, and not agent CSAT).</p>
+      <p class="muted small" style="margin-top:12px">Total Resolved is chats where the employer typed. Agent handoff and BOT resolved split those by whether a human agent joined. CSAT tiles count bot-handled chats including those where the employer's CSAT No brought an agent, so CSAT sent can include chats that are in Agent handoff, not only BOT resolved. Only the platform "Was your query resolved?" question counts (not the bot's own resolve question, and not agent CSAT).</p>
     </div>`;
   body.querySelector('#dash-export').addEventListener('click', () => exportDashboardCSV(d));
 }
@@ -1116,7 +1117,7 @@ function renderRules() {
         <dt>Handoff reasons</dt><dd>First match, in this order: CSAT No; anger or threat; refund or payment; asked for a person or a call; job stuck in review or not live (bot delay line); bot had no answer; answer did not help (skipped when the message has a job-review or candidate word); account change or hold; verification or documents; job stuck in review or not live (employer text); candidates or applications (or a pushback after the job tips); file or screenshot; something not working; plans or credits. If nothing matched and the last bot line was a which-job question or a connect, the employer message before it is classified with the same rules (shown as follow-up); if that is still not clear, the previous request's reason is used. Then the topic of the last bot reply or last apna_chat_query lookup (also follow-up); not clear.</dd>
       </dl>
       <h2 style="margin-top:24px">Dashboard</h2>
-      <p class="muted">The Dashboard tab is volume and bot CSAT for reporting. Total Resolved is chats where the employer typed. Agent handoff and BOT resolved split those by whether a human agent joined. OOO is chats that started outside 9:00-19:00 IST. CSAT sent / Yes / No are only bot-resolved chats, and only the platform question, split by inactivity timer vs after the query was addressed (request_csat).</p>
+      <p class="muted">The Dashboard tab is volume and bot CSAT for reporting. Total Resolved is chats where the employer typed. Agent handoff and BOT resolved split those by whether a human agent joined. OOO is chats that started outside 9:00-19:00 IST. CSAT sent / Yes / No count bot-handled chats including those where the employer's CSAT No brought an agent, so they can include chats that are in Agent handoff, not only BOT resolved. The trigger (inactivity timer vs after the query was addressed) is the nearest line before the first CSAT question in the transcript.</p>
       <h2 style="margin-top:24px">Agent CSAT</h2>
       <dl>
         <dt>Agent chat</dt><dd>One per handoff request (agent_handoff.requested) in the BlueMachines human-support transcript. A chat with two requests has two agent chats.</dd>
