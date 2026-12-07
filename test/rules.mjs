@@ -1,8 +1,15 @@
-import assert from 'node:assert/strict';
-import { parseBlueMachinesExport, mergeConversations } from '../js/data.js';
-import { runAudit } from '../js/audit.js';
-import { ANSWER_NO, TEST_USER_IDS } from '../js/config.js';
-import { agentSummary, csatCounts, csatDaily } from '../js/agents.js';
+import { spawnSync } from 'node:child_process';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const syntax = spawnSync(process.execPath, [join(dirname(fileURLToPath(import.meta.url)), 'syntax.mjs')], { stdio: 'inherit' });
+if (syntax.status !== 0) process.exit(syntax.status ?? 1);
+
+const { default: assert } = await import('node:assert/strict');
+const { parseBlueMachinesExport, mergeConversations } = await import('../js/data.js');
+const { runAudit } = await import('../js/audit.js');
+const { ANSWER_NO, TEST_USER_IDS } = await import('../js/config.js');
+const { agentSummary, csatCounts, csatDaily } = await import('../js/agents.js');
 
 const csvCell = (value) => `"${String(value ?? '').replace(/"/g, '""')}"`;
 let sequence = 0;
