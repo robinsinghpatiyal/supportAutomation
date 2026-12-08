@@ -283,10 +283,49 @@ textarea { width: 100%; min-height: 70px; border: 1px solid var(--border); borde
 .dash-defs dt { margin-top: 10px; }
 .dash-defs dd { margin: 2px 0 0; color: var(--ink-2); }
 
+.field.grow { flex: 1; min-width: 240px; }
+.views { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 10px; }
+.view-tab {
+  border: 1px solid var(--border); background: var(--surface); border-radius: 999px;
+  padding: 4px 10px; cursor: pointer; color: var(--ink-2); font-weight: 550;
+}
+.view-tab.on { background: var(--surface-2); color: var(--ink); border-color: var(--ink); }
+.view-count { font-variant-numeric: tabular-nums; color: var(--muted); margin-left: 4px; }
+.filter-chips { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; margin-top: 8px; }
+.chip-x { border: 0; background: none; cursor: pointer; padding: 0 0 0 4px; color: inherit; font-size: 14px; line-height: 1; }
+.more-filters { margin-top: 8px; }
+.more-filters summary { cursor: pointer; font-weight: 550; color: var(--ink-2); }
+.verdict { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; margin: 8px 0 12px; }
+.chat-nav { display: flex; gap: 12px; align-items: center; margin-bottom: 8px; flex-wrap: wrap; }
+.review-panel { position: sticky; top: 108px; }
+.result-btns { display: flex; gap: 6px; flex-wrap: wrap; }
+.result-btn.on { background: var(--surface-2); font-weight: 650; }
+.transcript-head { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; justify-content: space-between; }
+.details-disc { margin-top: 10px; }
+.facts h3 { margin-bottom: 4px; }
+.compact-wrap { overflow: visible; }
+table.list.compact td { padding: 8px 10px; }
+table.list.compact .first-msg {
+  max-width: 240px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.employer { position: relative; }
+.employer-name { display: block; font-weight: 550; }
+.employer-phone { display: block; }
+.hover-card {
+  display: none; position: absolute; left: 0; top: calc(100% - 2px); z-index: 8;
+  min-width: 220px; padding: 8px 10px; border-radius: 8px;
+  background: var(--surface); border: 1px solid var(--border); box-shadow: var(--shadow);
+  white-space: nowrap;
+}
+.employer:hover .hover-card { display: block; }
+.when-one { white-space: nowrap; }
+.score-mute { font-size: 11px; color: var(--muted); margin-left: 6px; }
+
 @media (max-width: 900px) {
   .detail-grid, .two-col { grid-template-columns: 1fr; }
   main { padding: 16px; }
   .topbar { padding: 10px 16px; }
   .shared-filters { padding: 8px 16px 10px; }
   .field input[type="search"] { min-width: 0; width: 100%; }
+  .review-panel { position: static; }
 }

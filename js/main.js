@@ -16,8 +16,13 @@ import {
 import { dailyChart } from './chart.js';
 import { agentSummary, csatCounts, csatDaily, OUTCOME_LABEL, ANSWER_LABEL, NO_AGENT } from './agents.js';
 import { csatDisplay, CSAT_FILTERS, matchesCsatFilter } from './csat.js';
-import { auditRows, fullRows, csvText, cleanTranscript, displayPlatformLine } from './exports.js';
+import { auditRows, fullRows, csvText, cleanTranscript, displayPlatformLine, agentCsatReason } from './exports.js';
 import { esc, fmtPct, fmtDate, toast, download, toCSV, parseCSV } from './ui.js';
+import {
+  REVIEW_RESULTS, REVIEW_OWNERS, REVIEW_RESULT_KEYS, REVIEW_VIEWS,
+  getReview, allReviews, setReview, getReviewerName, setReviewerName,
+  loadSavedView, saveView, matchesView, importReviews, exportReviewRows,
+} from './reviews.js';
 
 const ESC_KEY = 'apnaExpertAudit.escalations.v2';
 const LEGACY_ESC_KEY = 'apnaExpertAudit.escalations.v1';
@@ -49,18 +54,15 @@ const state = {
     needed: '', requested: '', neededWhileClosed: '', outcome: '',
     botCsat: '', agentCsat: '', evalVersion: '', hideTests: true, engagedOnly: true,
   },
-  transcriptFilters: {
-    userId: '', phoneNumber: '', conversationId: '', handoff: '', handoffResult: '', handoffReason: '',
-    handoffHappened: '', notHappened: '', oooHandling: '', handoffTopic: '', trigger: '',
-    botCsat: '', agentCsat: '', csat: '', sort: 'newest', hideTests: true,
-  },
   agentFilters: { agent: '', answer: '', outcome: '', q: '', sort: 'chats' },
   agentPageFilters: { name: '', role: 'all', answer: '', outcome: '', q: '' },
   detailBack: null,
   page: 1,
-  transcriptPage: 1,
   agentPage: 1,
   agentChatPage: 1,
+  reviewView: loadSavedView(),
+  moreFiltersOpen: false,
+  hideEvalNotes: false,
 };
 
 const app = document.getElementById('app');
@@ -255,8 +257,10 @@ function listHref(params) {
 function listFiltered() {
   const f = state.filters;
   const q = f.q.trim().toLowerCase();
+  const view = state.reviewView || 'alerts';
   return state.convs.filter((c) => {
     if (!inRange(c)) return false;
+    if (!matchesView(c, view, getReview(c.id))) return false;
     if (f.engagedOnly && !c.engaged) return false;
     if (f.handoff === 'yes' && !c.handoff) return false;
     if (f.handoff === 'no' && c.handoff) return false;
@@ -269,6 +273,18 @@ function listFiltered() {
     if (q && !c.searchText.includes(q)) return false;
     return true;
   });
+}
+
+function viewCounts() {
+  const counts = Object.fromEntries(REVIEW_VIEWS.map((v) => [v.id, 0]));
+  for (const c of state.convs) {
+    if (!inRange(c)) continue;
+    const review = getReview(c.id);
+    for (const v of REVIEW_VIEWS) {
+      if (matchesView(c, v.id, review)) counts[v.id]++;
+    }
+  }
+  return counts;
 }
 
 function transcriptUserId(c) {
@@ -284,46 +300,6 @@ function fmtDuration(seconds) {
   if (hours) return `${hours}h ${minutes}m ${secs}s`;
   if (minutes) return `${minutes}m ${secs}s`;
   return `${secs}s`;
-}
-
-function transcriptFiltered() {
-  const f = state.transcriptFilters;
-  const userId = f.userId.trim().toLowerCase();
-  const phoneNumber = f.phoneNumber.trim().toLowerCase();
-  const conversationId = f.conversationId.trim().toLowerCase();
-  const rows = state.convs.filter((c) => {
-    if (f.hideTests && c.isTest) return false;
-    if (userId && !String(transcriptUserId(c)).toLowerCase().includes(userId)) return false;
-    if (phoneNumber && !String(c.phoneNumber || '').toLowerCase().includes(phoneNumber)) return false;
-    if (conversationId && !String(c.id || '').toLowerCase().includes(conversationId)) return false;
-    if (f.handoff === 'yes' && !c.handoff) return false;
-    if (f.handoff === 'no' && c.handoff) return false;
-    if (!matchesDispositionFilters(c, f)) return false;
-    if (f.botCsat && !matchesCsatFilter(c.botCsatState, c.botCsatSource, f.botCsat)) return false;
-    if (f.agentCsat && !matchesCsatFilter(c.agentCsatState, c.agentCsatSource, f.agentCsat)) return false;
-    if (f.csat === 'none' && c.botCsat !== null && c.agentCsat !== null) return false;
-    if (f.csat === 'yes' && c.botCsat !== 'yes' && c.agentCsat !== 'yes') return false;
-    if (f.csat === 'no' && c.botCsat !== 'no' && c.agentCsat !== 'no') return false;
-    return true;
-  });
-
-  const text = (v) => String(v || '').toLowerCase();
-  const score = (c) => c.botScorePct === null ? null : c.botScorePct;
-  rows.sort((a, b) => {
-    if (f.sort === 'oldest') return (a.createdAt?.getTime() || 0) - (b.createdAt?.getTime() || 0);
-    if (f.sort === 'user_asc') return text(transcriptUserId(a)).localeCompare(text(transcriptUserId(b))) || text(a.id).localeCompare(text(b.id));
-    if (f.sort === 'conversation_asc') return text(a.id).localeCompare(text(b.id));
-    if (f.sort === 'score_desc' || f.sort === 'score_asc') {
-      const as = score(a);
-      const bs = score(b);
-      if (as === null && bs === null) return 0;
-      if (as === null) return 1;
-      if (bs === null) return -1;
-      return f.sort === 'score_desc' ? bs - as : as - bs;
-    }
-    return (b.createdAt?.getTime() || 0) - (a.createdAt?.getTime() || 0);
-  });
-  return rows;
 }
 
 function istToday() {
@@ -751,6 +727,13 @@ function rankTable(rows, valueText, nameFn) {
 
 function applyListParams(params) {
   const f = state.filters;
+  const funnel = ['cat', 'handoffHappened', 'notHappened', 'oooHandling', 'handoffTopic', 'trigger', 'needed', 'requested', 'neededWhileClosed', 'outcome'].some((k) => params.has(k));
+  if (params.has('view') && REVIEW_VIEWS.some((v) => v.id === params.get('view'))) {
+    state.reviewView = params.get('view');
+    saveView(state.reviewView);
+  } else if (funnel) {
+    state.reviewView = 'all';
+  }
   if (params.has('cat')) f.cat = params.get('cat');
   if (params.has('handoffHappened')) f.handoffHappened = params.get('handoffHappened');
   if (params.has('notHappened')) f.notHappened = params.get('notHappened');
@@ -796,50 +779,158 @@ function dispositionFilterFields(f, prefix) {
         </select></div>`;
 }
 
+function filterChipItems() {
+  const f = state.filters;
+  const items = [];
+  const add = (key, label) => items.push({ key, label });
+  if (f.q.trim()) add('q', `Search: ${f.q.trim()}`);
+  if (f.cat === 'any') add('cat', 'In any audit queue');
+  else if (f.cat === 'alerts') add('cat', '⚠ Needs a check');
+  else if (f.cat) add('cat', CATEGORIES.find((c) => c.key === f.cat)?.name || f.cat);
+  if (f.handoffHappened === 'yes') add('handoffHappened', 'Handoff happened');
+  else if (f.handoffHappened === 'no') add('handoffHappened', "Handoff didn't happen");
+  else if (f.handoffHappened === 'not_needed') add('handoffHappened', 'Handoff not needed');
+  if (f.notHappened) add('notHappened', NOT_HAPPENED_LABEL[f.notHappened] || f.notHappened);
+  if (f.oooHandling === 'any_issue') add('oooHandling', 'Any out-of-hours issue');
+  else if (f.oooHandling) add('oooHandling', OOO_HANDLING_LABEL[f.oooHandling] || f.oooHandling);
+  if (f.handoffTopic) add('handoffTopic', `Topic: ${f.handoffTopic}`);
+  if (f.trigger) add('trigger', TRIGGER_LABEL[f.trigger] || f.trigger);
+  if (f.needed === 'yes') add('needed', 'Handoff needed');
+  if (f.requested === 'yes') add('requested', 'Handoff requested');
+  if (f.neededWhileClosed === 'yes') add('neededWhileClosed', 'Needed while closed');
+  if (f.outcome) add('outcome', f.outcome);
+  if (f.botCsat) add('botCsat', `Bot CSAT: ${CSAT_FILTERS.find((o) => o.value === f.botCsat)?.label || f.botCsat}`);
+  if (f.agentCsat) add('agentCsat', `Agent CSAT: ${CSAT_FILTERS.find((o) => o.value === f.agentCsat)?.label || f.agentCsat}`);
+  if (!f.engagedOnly) add('engagedOnly', 'Including chats with no employer message');
+  return items;
+}
+
+function clearFilter(key) {
+  const f = state.filters;
+  if (key === 'q') f.q = '';
+  else if (key === 'engagedOnly') f.engagedOnly = true;
+  else if (key in f) f[key] = '';
+}
+
+function clearAllExtraFilters() {
+  const f = state.filters;
+  f.q = '';
+  f.cat = '';
+  f.handoff = '';
+  f.handoffHappened = '';
+  f.notHappened = '';
+  f.oooHandling = '';
+  f.handoffTopic = '';
+  f.trigger = '';
+  f.needed = '';
+  f.requested = '';
+  f.neededWhileClosed = '';
+  f.outcome = '';
+  f.botCsat = '';
+  f.agentCsat = '';
+  f.engagedOnly = true;
+}
+
+function renderFilterChips() {
+  const el = app.querySelector('#filter-chips');
+  if (!el) return;
+  const items = filterChipItems();
+  el.innerHTML = items.length
+    ? `${items.map((x) => `<span class="chip">${esc(x.label)} <button type="button" class="chip-x" data-clear="${esc(x.key)}" aria-label="Remove">×</button></span>`).join('')}
+       <button type="button" class="btn small" id="clear-filters">Clear all</button>`
+    : '';
+  el.querySelectorAll('[data-clear]').forEach((b) => b.addEventListener('click', (e) => {
+    e.stopPropagation();
+    clearFilter(b.dataset.clear);
+    state.page = 1;
+    const q = app.querySelector('#f-q');
+    if (q && b.dataset.clear === 'q') q.value = '';
+    renderListBody();
+    renderFilterChips();
+  }));
+  el.querySelector('#clear-filters')?.addEventListener('click', () => {
+    clearAllExtraFilters();
+    state.page = 1;
+    const q = app.querySelector('#f-q');
+    if (q) q.value = '';
+    const cat = app.querySelector('#f-cat');
+    if (cat) cat.value = '';
+    renderList(new URLSearchParams());
+  });
+}
+
 function renderList(params) {
   applyListParams(params);
   const f = state.filters;
+  const counts = viewCounts();
   app.innerHTML = `
-    <div class="section-head"><h2>Conversations</h2></div>
-    <div class="filters card pad" id="list-filters">
-      <div class="field"><label for="f-q">Search</label><input type="search" id="f-q" placeholder="Name, phone, employer id, conversation id or any text" value="${esc(f.q)}"></div>
-      <div class="field"><label for="f-cat">Audit queue</label>
-        <select id="f-cat">
-          <option value="">All chats</option>
-          <option value="any" ${f.cat === 'any' ? 'selected' : ''}>In any audit queue</option>
-          <option value="alerts" ${f.cat === 'alerts' ? 'selected' : ''}>⚠ Needs a check (handoff, review, Sales lead or file)</option>
-          ${CATEGORIES.map((c) => `<option value="${c.key}" ${f.cat === c.key ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}
-        </select></div>
-      ${dispositionFilterFields(f, 'f')}
-      <div class="field"><label for="f-outcome">Outcome</label>
-        <select id="f-outcome">
-          <option value="">Any</option>
-          ${OUTCOME_DISPLAY.map((v) => `<option value="${esc(v)}" ${f.outcome === v ? 'selected' : ''}>${esc(v)}</option>`).join('')}
-        </select></div>
-      <div class="field"><label for="f-bot-csat">Bot CSAT</label>
-        <select id="f-bot-csat">${csatFilterOptions(f.botCsat)}</select></div>
-      <div class="field"><label for="f-agent-csat">Agent CSAT</label>
-        <select id="f-agent-csat">${csatFilterOptions(f.agentCsat)}</select></div>
-      <label class="check"><input type="checkbox" id="f-engaged" ${f.engagedOnly ? 'checked' : ''}> Only chats with an employer message</label>
+    <div class="section-head"><h2>Review</h2></div>
+    <div class="views" id="review-views">
+      ${REVIEW_VIEWS.map((v) => `<button type="button" class="view-tab ${state.reviewView === v.id ? 'on' : ''}" data-view="${v.id}">${esc(v.label)} <span class="view-count">${counts[v.id]}</span></button>`).join('')}
+    </div>
+    <div class="card pad" id="list-filters">
+      <div class="filters">
+        <div class="field grow"><label for="f-q">Search</label><input type="search" id="f-q" placeholder="Name, phone, user id, conversation id or any text" value="${esc(f.q)}"></div>
+      </div>
+      <div id="filter-chips" class="filter-chips"></div>
+      <details class="more-filters" id="more-filters" ${state.moreFiltersOpen ? 'open' : ''}>
+        <summary>More filters</summary>
+        <div class="filters" style="margin-top:10px">
+          <div class="field"><label for="f-cat">Audit queue</label>
+            <select id="f-cat">
+              <option value="">All chats</option>
+              <option value="any" ${f.cat === 'any' ? 'selected' : ''}>In any audit queue</option>
+              <option value="alerts" ${f.cat === 'alerts' ? 'selected' : ''}>⚠ Needs a check (handoff, review, Sales lead or file)</option>
+              ${CATEGORIES.map((c) => `<option value="${c.key}" ${f.cat === c.key ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}
+            </select></div>
+          ${dispositionFilterFields(f, 'f')}
+          <div class="field"><label for="f-outcome">Outcome</label>
+            <select id="f-outcome">
+              <option value="">Any</option>
+              ${OUTCOME_DISPLAY.map((v) => `<option value="${esc(v)}" ${f.outcome === v ? 'selected' : ''}>${esc(v)}</option>`).join('')}
+            </select></div>
+          <div class="field"><label for="f-bot-csat">Bot CSAT</label>
+            <select id="f-bot-csat">${csatFilterOptions(f.botCsat)}</select></div>
+          <div class="field"><label for="f-agent-csat">Agent CSAT</label>
+            <select id="f-agent-csat">${csatFilterOptions(f.agentCsat)}</select></div>
+          <label class="check"><input type="checkbox" id="f-engaged" ${f.engagedOnly ? 'checked' : ''}> Only chats with an employer message</label>
+        </div>
+      </details>
     </div>
     <div id="cat-note"></div>
     <div class="section card" id="list-body"></div>`;
   const root = app.querySelector('#list-filters');
-  root.querySelector('#f-q').addEventListener('input', (e) => { f.q = e.target.value; state.page = 1; renderListBody(); });
-  root.querySelector('#f-cat').addEventListener('change', (e) => {
-    f.cat = e.target.value; state.page = 1;
-    history.replaceState(null, '', f.cat ? `#/list?cat=${f.cat}` : '#/list');
-    renderListBody();
-  });
-  root.querySelector('#f-handoff-happened').addEventListener('change', (e) => { f.handoffHappened = e.target.value; state.page = 1; renderListBody(); });
-  root.querySelector('#f-not-happened').addEventListener('change', (e) => { f.notHappened = e.target.value; state.page = 1; renderListBody(); });
-  root.querySelector('#f-ooo-handling').addEventListener('change', (e) => { f.oooHandling = e.target.value; state.page = 1; renderListBody(); });
-  root.querySelector('#f-handoff-topic').addEventListener('change', (e) => { f.handoffTopic = e.target.value; state.page = 1; renderListBody(); });
-  root.querySelector('#f-trigger').addEventListener('change', (e) => { f.trigger = e.target.value; state.page = 1; renderListBody(); });
-  root.querySelector('#f-outcome').addEventListener('change', (e) => { f.outcome = e.target.value; state.page = 1; renderListBody(); });
-  root.querySelector('#f-bot-csat').addEventListener('change', (e) => { f.botCsat = e.target.value; state.page = 1; renderListBody(); });
-  root.querySelector('#f-agent-csat').addEventListener('change', (e) => { f.agentCsat = e.target.value; state.page = 1; renderListBody(); });
-  root.querySelector('#f-engaged').addEventListener('change', (e) => { f.engagedOnly = e.target.checked; state.page = 1; renderListBody(); });
+  app.querySelectorAll('#review-views [data-view]').forEach((b) => b.addEventListener('click', () => {
+    state.reviewView = b.dataset.view;
+    saveView(state.reviewView);
+    state.page = 1;
+    renderList(new URLSearchParams());
+  }));
+  root.querySelector('#f-q').addEventListener('input', (e) => { f.q = e.target.value; state.page = 1; renderListBody(); renderFilterChips(); });
+  root.querySelector('#more-filters').addEventListener('toggle', (e) => { state.moreFiltersOpen = e.target.open; });
+  const bindSel = (id, key) => {
+    const el = root.querySelector(id);
+    if (!el) return;
+    el.addEventListener('change', (e) => {
+      const value = e.target.type === 'checkbox' ? e.target.checked : e.target.value;
+      f[key] = value;
+      state.page = 1;
+      if (key === 'cat') history.replaceState(null, '', f.cat ? `#/list?cat=${f.cat}` : '#/list');
+      renderListBody();
+      renderFilterChips();
+    });
+  };
+  bindSel('#f-cat', 'cat');
+  bindSel('#f-handoff-happened', 'handoffHappened');
+  bindSel('#f-not-happened', 'notHappened');
+  bindSel('#f-ooo-handling', 'oooHandling');
+  bindSel('#f-handoff-topic', 'handoffTopic');
+  bindSel('#f-trigger', 'trigger');
+  bindSel('#f-outcome', 'outcome');
+  bindSel('#f-bot-csat', 'botCsat');
+  bindSel('#f-agent-csat', 'agentCsat');
+  bindSel('#f-engaged', 'engagedOnly');
+  renderFilterChips();
   renderListBody();
 }
 
@@ -865,25 +956,49 @@ function botCsatNotes(c) {
 
 function handoffChip(c) {
   const d = c.disposition || {};
-  const chips = [];
-  if (d.happened) {
-    chips.push('<span class="chip good">Agent joined</span>');
-  } else if (!(d.needed === 'not_needed' && d.requested === 'not_needed') && d.notHappenedReason) {
+  if (d.happened) return '<span class="chip good">Agent joined</span>';
+  if (!(d.needed === 'not_needed' && d.requested === 'not_needed') && d.notHappenedReason) {
     const alert = d.notHappenedReason === 'needed_not_requested' || d.notHappenedReason === 'said_connecting_only';
     const text = NOT_HAPPENED_CHIP[d.notHappenedReason] || NOT_HAPPENED_LABEL[d.notHappenedReason] || d.notHappenedReason;
-    chips.push(`<span class="chip ${alert ? 'alert' : 'warn'}" title="${esc(NOT_HAPPENED_LABEL[d.notHappenedReason] || '')}">${alert ? '⚠ ' : ''}${esc(text)}</span>`);
+    return `<span class="chip ${alert ? 'alert' : 'warn'}" title="${esc(NOT_HAPPENED_LABEL[d.notHappenedReason] || '')}">${alert ? '⚠ ' : ''}${esc(text)}</span>`;
   }
-  if (d.oooHandling && d.oooHandling !== 'correct') {
-    chips.push(`<span class="chip warn" title="${esc(OOO_HANDLING_LABEL[d.oooHandling] || '')}">⚠ Out of hours</span>`);
-  }
-  return chips.length ? `<div class="chips">${chips.join('')}</div>` : '<span class="muted">–</span>';
+  return '<span class="muted">–</span>';
 }
 
-function queueChips(c) {
-  return `<div class="chips">${c.categories.map((k) => {
-    const alert = c.audit[k].alert;
-    return `<span class="chip ${alert ? 'alert' : ''}" title="${esc(alert || CATEGORIES.find((x) => x.key === k).name)}">${alert ? '⚠ ' : ''}${esc(SHORT[k])}</span>`;
-  }).join('')}</div>`;
+function oooChip(c) {
+  const d = c.disposition || {};
+  if (!d.oooHandling) return '';
+  const issue = d.oooHandling !== 'correct';
+  return `<span class="chip ${issue ? 'warn' : ''}" title="${esc(OOO_HANDLING_LABEL[d.oooHandling] || '')}">${issue ? '⚠ ' : ''}Out of hours</span>`;
+}
+
+function csatListChip(stateVal, source) {
+  if (stateVal === 'yes' || stateVal === 'no') {
+    return `<span class="chip ${stateVal === 'yes' ? 'good' : 'alert'}">${esc(csatDisplay(stateVal, source))}</span>`;
+  }
+  if (stateVal === 'other' || stateVal === 'no_answer') return '<span class="chip">Asked</span>';
+  return '<span class="chip">—</span>';
+}
+
+function reviewPill(review) {
+  if (!review || !review.result) return '<span class="chip">Not reviewed</span>';
+  const cls = { pass: 'good', minor: 'warn', major: 'alert', critical: 'alert' }[review.result] || '';
+  return `<span class="chip ${cls}">${esc(REVIEW_RESULTS[review.result] || review.result)}</span>`;
+}
+
+function queueChips(c, { max = 0 } = {}) {
+  const cats = c.categories || [];
+  const shown = max > 0 ? cats.slice(0, max) : cats;
+  const extra = cats.length - shown.length;
+  const chips = shown.map((k) => {
+    const alert = c.audit[k]?.alert;
+    return `<span class="chip ${alert ? 'alert' : ''}" title="${esc(alert || CATEGORIES.find((x) => x.key === k)?.name || k)}">${alert ? '⚠ ' : ''}${esc(SHORT[k])}</span>`;
+  });
+  if (extra > 0) {
+    const rest = cats.slice(max).map((k) => CATEGORIES.find((x) => x.key === k)?.name || k).join(', ');
+    chips.push(`<span class="chip" title="${esc(rest)}">+${extra}</span>`);
+  }
+  return chips.length ? `<div class="chips">${chips.join('')}</div>` : '';
 }
 
 function renderListBody() {
@@ -905,35 +1020,50 @@ function renderListBody() {
         ${escalationExport
           ? `<button class="btn" id="export-esc" ${rows.length ? '' : 'disabled'}>Download escalations CSV</button>`
           : `<button class="btn primary" id="export-audit" ${rows.length ? '' : 'disabled'}>Export for audit</button>
-             <button class="btn" id="export-full" ${rows.length ? '' : 'disabled'}>Full data export</button>`}
+             <button class="btn" id="export-full" ${rows.length ? '' : 'disabled'}>Full data export</button>
+             <button class="btn" id="download-transcripts" ${rows.length ? '' : 'disabled'}>Download transcripts (.txt)</button>`}
       </div>
     </div>
-    <div class="table-wrap"><table class="list">
-      <thead><tr><th>When (IST)</th><th>Conversation time</th><th>Employer</th><th>Employer number</th><th>First message</th><th>Intent</th><th class="num">Msgs</th><th>Handoff</th><th>Outcome</th><th class="num">Bot score</th><th>Audit queues</th></tr></thead>
+    <div class="table-wrap compact-wrap"><table class="list compact">
+      <thead><tr><th>When</th><th>Employer</th><th>First message</th><th>Topic</th><th>Handoff</th><th>Bot CSAT</th><th>Agent CSAT</th><th>Outcome</th><th>Queues</th><th>Review</th></tr></thead>
       <tbody>${slice.map((c) => {
         const first = c.messages.find((m) => m.speaker === 'User');
+        const firstText = first ? String(first.text || '').replace(/\s+/g, ' ').trim() : '';
+        const review = getReview(c.id);
+        const score = c.botScorePct === null ? '' : `<span class="score-mute">${Math.round(c.botScorePct)}%</span>`;
         return `<tr class="row" data-id="${esc(c.id)}">
-          <td class="when num">${esc(fmtDate(c.dateIST))}<br><span class="muted">${esc(c.timeIST)}</span></td>
-          <td class="num">${esc(fmtDuration(c.durationSeconds))}</td>
-          <td>${esc(c.userName || c.apnaEmployerId || '–')}
-            <br><span class="muted small">${esc(c.apnaEmployerId || '')}</span>
-            ${c.companyName ? `<br><span class="muted small">${esc(c.companyName)}</span>` : ''}</td>
-          <td class="num">${esc(c.phoneNumber || '–')}</td>
-          <td class="first-msg">${esc(first ? truncate(first.text, 90) : '(no message)')}</td>
+          <td class="when-one num">${esc(fmtDate(c.dateIST))} · ${esc(c.timeIST)}</td>
+          <td class="employer">
+            <span class="employer-name">${esc(c.userName || '–')}</span>
+            <span class="employer-phone muted small">${esc(c.phoneNumber || '')}</span>
+            <div class="hover-card">
+              <div><b>${esc(c.userName || '–')}</b></div>
+              <div>${esc(c.phoneNumber || '–')}</div>
+              ${c.companyName ? `<div>${esc(c.companyName)}</div>` : ''}
+              <div class="muted small">Apna employer ${esc(c.apnaEmployerId || '–')}</div>
+              <div class="muted small">Conversation ${esc(c.id)}</div>
+            </div>
+          </td>
+          <td class="first-msg" title="${esc(firstText || '(no message)')}">${esc(firstText || '(no message)')}</td>
           <td>${esc(plainLabel(c.primaryIntent, INTENT_LABEL))}</td>
-          <td class="num">${c.userMessages}</td>
           <td>${handoffChip(c)}</td>
-          <td>${esc(outcomeLabel(c))}</td>
-          <td class="num">${c.botScorePct === null ? '<span class="muted">–</span>' : `${Math.round(c.botScorePct)}%`}${c.helpfulness10 !== null ? `<br><span class="muted small">${c.helpfulness10}/10 helpful</span>` : ''}</td>
-          <td>${queueChips(c)}</td>
+          <td>${csatListChip(c.botCsatState, c.botCsatSource)}</td>
+          <td>${csatListChip(c.agentCsatState, c.agentCsatSource)}</td>
+          <td>${esc(outcomeLabel(c))}${score}</td>
+          <td>${queueChips(c, { max: 2 })}</td>
+          <td>${reviewPill(review)}</td>
         </tr>`;
-      }).join('') || '<tr><td colspan="11" class="muted" style="padding:24px">No chats match these filters.</td></tr>'}</tbody>
+      }).join('') || '<tr><td colspan="10" class="muted" style="padding:24px">No chats match these filters.</td></tr>'}</tbody>
     </table></div>
     ${pages > 1 ? `<div class="pager"><button class="btn" id="prev" ${state.page === 1 ? 'disabled' : ''}>Previous</button><span class="muted">Page ${state.page} of ${pages}</span><button class="btn" id="next" ${state.page === pages ? 'disabled' : ''}>Next</button></div>` : ''}`;
-  body.querySelectorAll('tr.row').forEach((tr) => tr.addEventListener('click', () => { state.detailBack = null; location.hash = `#/c/${encodeURIComponent(tr.dataset.id)}`; }));
+  body.querySelectorAll('tr.row').forEach((tr) => tr.addEventListener('click', () => {
+    state.detailBack = { href: '#/list', label: 'Back to Review' };
+    location.hash = `#/c/${encodeURIComponent(tr.dataset.id)}`;
+  }));
   body.querySelector('#export-esc')?.addEventListener('click', () => exportEscalations(rows));
   body.querySelector('#export-audit')?.addEventListener('click', () => exportFiltered(rows, 'audit'));
   body.querySelector('#export-full')?.addEventListener('click', () => exportFiltered(rows, 'full'));
+  body.querySelector('#download-transcripts')?.addEventListener('click', () => downloadTranscripts(rows));
   body.querySelector('#prev')?.addEventListener('click', () => { state.page--; renderListBody(); window.scrollTo(0, 0); });
   body.querySelector('#next')?.addEventListener('click', () => { state.page++; renderListBody(); window.scrollTo(0, 0); });
 }
@@ -1010,148 +1140,6 @@ function downloadTranscripts(rows) {
   download(`apna-expert-transcripts-${istToday()}.txt`, rows.map(transcriptText).join(separator), 'text/plain');
 }
 
-function renderTranscriptList() {
-  const f = state.transcriptFilters;
-  app.innerHTML = `
-    <div class="section-head">
-      <div><h2>Transcript generator</h2><span class="muted small">Browse and download clean, formatted chat transcripts.</span></div>
-      <button class="btn primary" id="download-all-transcripts">Download all transcripts (.txt)</button>
-    </div>
-    <div class="filters card pad" id="transcript-filters">
-      <div class="field"><label for="tf-user">User ID</label><input type="search" id="tf-user" placeholder="Search user ID" value="${esc(f.userId)}"></div>
-      <div class="field"><label for="tf-phone">Employer number</label><input type="search" id="tf-phone" placeholder="Search phone number" value="${esc(f.phoneNumber)}"></div>
-      <div class="field"><label for="tf-conversation">Conversation ID</label><input type="search" id="tf-conversation" placeholder="Search conversation ID" value="${esc(f.conversationId)}"></div>
-      <div class="field"><label for="tf-handoff">Human handoff</label>
-        <select id="tf-handoff">
-          <option value="">Any</option>
-          <option value="yes" ${f.handoff === 'yes' ? 'selected' : ''}>Yes</option>
-          <option value="no" ${f.handoff === 'no' ? 'selected' : ''}>No</option>
-        </select></div>
-      ${dispositionFilterFields(f, 'tf')}
-      <div class="field"><label for="tf-bot-csat">Bot CSAT</label>
-        <select id="tf-bot-csat">${csatFilterOptions(f.botCsat)}</select></div>
-      <div class="field"><label for="tf-agent-csat">Agent CSAT</label>
-        <select id="tf-agent-csat">${csatFilterOptions(f.agentCsat)}</select></div>
-      <div class="field"><label for="tf-sort">Sort</label>
-        <select id="tf-sort">
-          <option value="newest" ${f.sort === 'newest' ? 'selected' : ''}>Newest first</option>
-          <option value="oldest" ${f.sort === 'oldest' ? 'selected' : ''}>Oldest first</option>
-          <option value="user_asc" ${f.sort === 'user_asc' ? 'selected' : ''}>User ID A–Z</option>
-          <option value="conversation_asc" ${f.sort === 'conversation_asc' ? 'selected' : ''}>Conversation ID A–Z</option>
-          <option value="score_desc" ${f.sort === 'score_desc' ? 'selected' : ''}>Bot score high–low</option>
-          <option value="score_asc" ${f.sort === 'score_asc' ? 'selected' : ''}>Bot score low–high</option>
-        </select></div>
-      <label class="check"><input type="checkbox" id="tf-tests" ${f.hideTests ? 'checked' : ''}> Hide test users</label>
-    </div>
-    <div class="section card" id="transcript-list-body"></div>`;
-
-  const filters = app.querySelector('#transcript-filters');
-  const update = (key, value) => {
-    f[key] = value;
-    state.transcriptPage = 1;
-    renderTranscriptListBody();
-  };
-  filters.querySelector('#tf-user').addEventListener('input', (e) => update('userId', e.target.value));
-  filters.querySelector('#tf-phone').addEventListener('input', (e) => update('phoneNumber', e.target.value));
-  filters.querySelector('#tf-conversation').addEventListener('input', (e) => update('conversationId', e.target.value));
-  filters.querySelector('#tf-handoff').addEventListener('change', (e) => update('handoff', e.target.value));
-  filters.querySelector('#tf-handoff-happened').addEventListener('change', (e) => update('handoffHappened', e.target.value));
-  filters.querySelector('#tf-not-happened').addEventListener('change', (e) => update('notHappened', e.target.value));
-  filters.querySelector('#tf-ooo-handling').addEventListener('change', (e) => update('oooHandling', e.target.value));
-  filters.querySelector('#tf-handoff-topic').addEventListener('change', (e) => update('handoffTopic', e.target.value));
-  filters.querySelector('#tf-trigger').addEventListener('change', (e) => update('trigger', e.target.value));
-  filters.querySelector('#tf-bot-csat').addEventListener('change', (e) => update('botCsat', e.target.value));
-  filters.querySelector('#tf-agent-csat').addEventListener('change', (e) => update('agentCsat', e.target.value));
-  filters.querySelector('#tf-sort').addEventListener('change', (e) => update('sort', e.target.value));
-  filters.querySelector('#tf-tests').addEventListener('change', (e) => update('hideTests', e.target.checked));
-  app.querySelector('#download-all-transcripts').addEventListener('click', () => downloadTranscripts(state.convs));
-  renderTranscriptListBody();
-}
-
-function renderTranscriptListBody() {
-  const rows = transcriptFiltered();
-  const pages = Math.max(1, Math.ceil(rows.length / PAGE_SIZE));
-  state.transcriptPage = Math.min(state.transcriptPage, pages);
-  const start = (state.transcriptPage - 1) * PAGE_SIZE;
-  const slice = rows.slice(start, start + PAGE_SIZE);
-  const body = app.querySelector('#transcript-list-body');
-  body.innerHTML = `
-    <div class="pager" style="justify-content:space-between">
-      <span class="muted">${rows.length} of ${state.convs.length} transcripts</span>
-      <button class="btn" id="download-filtered-transcripts" ${rows.length ? '' : 'disabled'}>Download filtered transcripts</button>
-    </div>
-    <div class="table-wrap"><table class="list">
-      <thead><tr><th>Name</th><th>Employer number</th><th>User ID</th><th>Conversation ID</th><th>Time (IST)</th><th>Conversation time</th><th class="num">Bot score</th><th>CSAT</th><th>Human handoff</th></tr></thead>
-      <tbody>${slice.map((c) => `<tr class="row" data-id="${esc(c.id)}">
-        <td>${esc(c.userName || '–')}${c.isTest ? '<br><span class="chip warn">Test user</span>' : ''}</td>
-        <td class="num">${esc(c.phoneNumber || '–')}</td>
-        <td class="num">${esc(transcriptUserId(c) || '–')}</td>
-        <td class="num">${esc(c.id)}</td>
-        <td class="when num">${esc(fmtDate(c.dateIST))}${c.dateIST ? ` ${esc(c.dateIST.slice(0, 4))}` : ''}<br><span class="muted">${esc(c.timeIST)}</span></td>
-        <td class="num">${esc(fmtDuration(c.durationSeconds))}</td>
-        <td class="num">${c.botScorePct === null ? '<span class="muted">–</span>' : `${Math.round(c.botScorePct)}%`}</td>
-        <td><span class="chip ${c.botCsat === 'yes' ? 'good' : c.botCsat === 'no' ? 'alert' : ''}">${esc(csatDisplay(c.botCsatState, c.botCsatSource))}</span>${(c.agentSessions || []).length ? `<br><span class="chip ${c.agentCsat === 'yes' ? 'good' : c.agentCsat === 'no' ? 'alert' : ''}">agent ${esc(csatDisplay(c.agentCsatState, c.agentCsatSource))}</span>` : ''}</td>
-        <td>${handoffChip(c)}</td>
-      </tr>`).join('') || '<tr><td colspan="9" class="muted" style="padding:24px">No transcripts match these filters.</td></tr>'}</tbody>
-    </table></div>
-    ${pages > 1 ? `<div class="pager"><button class="btn" id="transcript-prev" ${state.transcriptPage === 1 ? 'disabled' : ''}>Previous</button><span class="muted">Page ${state.transcriptPage} of ${pages}</span><button class="btn" id="transcript-next" ${state.transcriptPage === pages ? 'disabled' : ''}>Next</button></div>` : ''}`;
-  body.querySelectorAll('tr.row').forEach((tr) => tr.addEventListener('click', () => {
-    location.hash = `#/transcripts/c/${encodeURIComponent(tr.dataset.id)}`;
-  }));
-  body.querySelector('#download-filtered-transcripts')?.addEventListener('click', () => downloadTranscripts(rows));
-  body.querySelector('#transcript-prev')?.addEventListener('click', () => {
-    state.transcriptPage--;
-    renderTranscriptListBody();
-    window.scrollTo(0, 0);
-  });
-  body.querySelector('#transcript-next')?.addEventListener('click', () => {
-    state.transcriptPage++;
-    renderTranscriptListBody();
-    window.scrollTo(0, 0);
-  });
-}
-
-function renderTranscriptDetail(id) {
-  const c = state.convs.find((conversation) => conversation.id === id);
-  if (!c) {
-    app.innerHTML = `<div class="card pad">This transcript is not in the loaded data. <a href="#/transcripts">Back to transcripts</a></div>`;
-    return;
-  }
-  app.innerHTML = `
-    <div class="section-head">
-      <p><a href="#/transcripts">← Back to transcript generator</a></p>
-      <button class="btn primary" id="download-transcript">Download transcript (.txt)</button>
-    </div>
-    <div class="card pad">
-      <div class="detail-head">
-        <div>
-          <h1>Transcript · ${esc(c.id)}</h1>
-          <div class="meta">
-            <span>Name <b>${esc(c.userName || '–')}</b></span>
-            <span>Employer number <b class="num">${esc(c.phoneNumber || '–')}</b></span>
-            <span>User ID <b class="num">${esc(transcriptUserId(c) || '–')}</b></span>
-            <span>Time <b>${esc(fmtDate(c.dateIST))} ${c.dateIST ? esc(c.dateIST.slice(0, 4)) : ''}, ${esc(c.timeIST)} IST</b></span>
-            <span>Conversation time <b>${esc(fmtDuration(c.durationSeconds))}</b></span>
-            <span>Bot score <b>${c.botScorePct === null ? '–' : `${Math.round(c.botScorePct)}%`}</b></span>
-            <span>Bot CSAT <b>${esc(csatDisplay(c.botCsatState, c.botCsatSource))}</b>${botCsatNotes(c)}${csatTypedNote(c.botCsatState, c.botCsatSource, c.botCsatTypedText)}</span>
-            <span>Agent CSAT <b>${esc(csatDisplay(c.agentCsatState, c.agentCsatSource))}</b>${csatTypedNote(c.agentCsatState, c.agentCsatSource, c.agentCsatTypedText)}</span>
-            <span>Human handoff ${handoffChip(c)}</span>
-            ${c.handoffAgentName ? `<span>Support agent <b>${esc(c.handoffAgentName)}</b></span>` : ''}
-            ${c.handoffPhase ? `<span>Support status <b>${esc(plainLabel(c.handoffPhase, HANDOFF_PHASE_LABEL))}</b></span>` : ''}
-          </div>
-        </div>
-      </div>
-    </div>
-    <div class="card section">
-      <div class="pad" style="padding-bottom:0"><h2>Full transcript</h2></div>
-      <div class="transcript">${transcriptHTML(c)}</div>
-    </div>`;
-  app.querySelector('#download-transcript').addEventListener('click', () => {
-    download(transcriptFilename(c), transcriptText(c), 'text/plain');
-  });
-  window.scrollTo(0, 0);
-}
-
 const truncate = (t, n) => { const s = String(t || '').replace(/\s+/g, ' ').trim(); return s.length > n ? s.slice(0, n - 1) + '…' : s; };
 
 function exportEscalations(conversations = null) {
@@ -1170,73 +1158,160 @@ function exportEscalations(conversations = null) {
 
 function exportFiltered(rows, kind) {
   const table = kind === 'audit'
-    ? auditRows(rows, { escalations: state.escalations })
+    ? auditRows(rows, { escalations: state.escalations, reviews: allReviews() })
     : fullRows(rows, { escalations: state.escalations });
   const cat = state.filters.cat ? `${state.filters.cat}-` : '';
   download(`apna-expert-audit-${cat}${istToday()}-${kind}.csv`, csvText(table));
 }
 
-function renderDetail(id) {
+function chatNav(id) {
+  const rows = listFiltered();
+  const i = rows.findIndex((x) => x.id === id);
+  return {
+    rows,
+    i,
+    prev: i > 0 ? rows[i - 1] : null,
+    next: i >= 0 && i < rows.length - 1 ? rows[i + 1] : null,
+  };
+}
+
+function saveChatReview(c, result) {
+  const nameEl = app.querySelector('#reviewer-name');
+  if (nameEl && nameEl.value.trim()) setReviewerName(nameEl.value.trim());
+  const by = getReviewerName();
+  const owner = app.querySelector('#review-owner')?.value || '';
+  const note = app.querySelector('#review-note')?.value.trim() || '';
+  const chosen = result || app.querySelector('.result-btns .on')?.dataset.result || getReview(c.id)?.result || '';
+  if (!chosen) {
+    toast('Pick Pass, Minor, Major or Critical');
+    return false;
+  }
+  setReview(c.id, { result: chosen, owner, note, by, at: new Date().toISOString() });
+  return true;
+}
+
+function whyFlaggedHTML(c) {
+  const items = (c.categories || []).map((k) => ({
+    k,
+    cat: CATEGORIES.find((x) => x.key === k),
+    r: c.audit[k] || { reasons: [], alert: '' },
+  })).sort((a, b) => (b.r.alert ? 1 : 0) - (a.r.alert ? 1 : 0));
+  if (!items.length) return '<div class="card pad why muted">This chat was not flagged.</div>';
+  return `<div class="card why">
+    <div class="pad" style="padding-bottom:8px"><h2>Why this chat was flagged</h2></div>
+    ${items.map(({ cat, r }) => `<div class="cat"><b>${esc(cat?.name || '')}</b> ${r.alert ? `<span class="chip alert">⚠ ${esc(r.alert)}</span>` : ''}
+      <ul>${(r.reasons || []).map((x) => `<li>${esc(x)}</li>`).join('')}</ul></div>`).join('')}
+  </div>`;
+}
+
+function reviewPanelHTML(c) {
+  const review = getReview(c.id);
+  const by = getReviewerName();
+  const atLabel = review?.at ? String(review.at).replace('T', ' ').slice(0, 16) : '';
+  return `<div class="card pad review-panel esc-form">
+    <h3>Review</h3>
+    ${by
+      ? `<p class="muted small">Reviewing as ${esc(by)}</p>`
+      : `<input id="reviewer-name" placeholder="Your name (asked once, saved here)" value="">`}
+    <div class="result-btns">
+      ${REVIEW_RESULT_KEYS.map((k) => `<button type="button" class="btn result-btn ${review?.result === k ? 'on' : ''}" data-result="${k}">${esc(REVIEW_RESULTS[k])}</button>`).join('')}
+    </div>
+    <div class="field" style="margin-top:8px"><label for="review-owner">Issue owner</label>
+      <select id="review-owner">
+        <option value="">Not set</option>
+        ${Object.entries(REVIEW_OWNERS).map(([k, v]) => `<option value="${k}" ${review?.owner === k ? 'selected' : ''}>${esc(v)}</option>`).join('')}
+      </select></div>
+    <textarea id="review-note" placeholder="Notes for this chat">${esc(review?.note || '')}</textarea>
+    <div class="row-actions">
+      <button class="btn primary" id="review-save">Save</button>
+    </div>
+    ${review ? `<p class="muted small">${esc(REVIEW_RESULTS[review.result] || review.result)}${review.by ? ` · ${esc(review.by)}` : ''}${atLabel ? ` · ${esc(atLabel)}` : ''}</p>` : ''}
+  </div>`;
+}
+
+function renderDetail(id, { keepScroll } = {}) {
   const c = state.convs.find((x) => x.id === id);
   if (!c) {
-    app.innerHTML = `<div class="card pad">This chat is not in the loaded data. <a href="#/list">Back to conversations</a></div>`;
+    app.innerHTML = `<div class="card pad">This chat is not in the loaded data. <a href="#/list">Back to Review</a></div>`;
     return;
   }
-  const backCat = state.filters.cat ? `?cat=${state.filters.cat}` : '';
-  const back = state.detailBack || { href: `#/list${backCat}`, label: 'Back to conversations' };
+  const back = state.detailBack || { href: '#/list', label: 'Back to Review' };
+  const nav = chatNav(c.id);
   const esc0 = state.escalations[c.id];
+  const year = c.dateIST ? c.dateIST.slice(0, 4) : '';
+  const title = `Chat on ${fmtDate(c.dateIST)}${year ? ` ${year}` : ''}, ${c.timeIST || ''} IST`.replace(/ ,/, ',');
   app.innerHTML = `
-    <p><a href="${esc(back.href)}">← ${esc(back.label)}</a></p>
-    <div class="card pad">
-      <div class="detail-head">
-        <div>
-          <h1>Chat on ${esc(fmtDate(c.dateIST))} ${esc(c.dateIST.slice(0, 4))}, ${esc(c.timeIST)} IST</h1>
-          <div class="meta">
-            <span>Conversation <b class="num">${esc(c.id)}</b> <button class="btn small" id="copy-id" style="padding:1px 8px">Copy</button></span>
-            ${c.userName ? `<span>Name <b>${esc(c.userName)}</b></span>` : ''}
-            ${c.phoneNumber ? `<span>Employer number <b class="num">${esc(c.phoneNumber)}</b></span>` : ''}
-            <span>Apna employer <b>${esc(c.apnaEmployerId || '–')}</b></span>
-            <span>Conversation time <b>${esc(fmtDuration(c.durationSeconds))}</b></span>
-            ${c.companyName ? `<span>Company <b>${esc(c.companyName)}</b></span>` : ''}
-            ${c.entryPage ? `<span>Opened from <b>${esc(plainLabel(c.entryPage))}</b></span>` : ''}
-            ${c.sessionId ? `<span>Session <b class="num">${esc(c.sessionId)}</b></span>` : ''}
+    <div class="chat-nav">
+      <a href="${esc(back.href)}">← ${esc(back.label)}</a>
+      <span class="muted small">${nav.i >= 0 ? `${nav.i + 1} of ${nav.rows.length}` : ''}</span>
+      <button class="btn small" id="chat-prev" ${nav.prev ? '' : 'disabled'}>‹ Previous</button>
+      <button class="btn small" id="chat-next" ${nav.next ? '' : 'disabled'}>Next ›</button>
+    </div>
+    <div class="section-head">
+      <h1>${esc(title)}</h1>
+      <button class="btn small" id="copy-id">Copy conversation id</button>
+    </div>
+    <div class="verdict">
+      <span class="chip">${esc(outcomeLabel(c))}</span>
+      ${handoffChip(c)}
+      ${csatListChip(c.botCsatState, c.botCsatSource)}
+      ${csatListChip(c.agentCsatState, c.agentCsatSource)}
+      ${oooChip(c)}
+      ${queueChips(c)}
+    </div>
+    <div class="detail-grid">
+      <div class="chat-main">
+        <div class="card pad facts">
+          <div class="two-col">
+            <div>
+              <h3>Employer</h3>
+              <div class="meta">
+                <span>Name <b>${esc(c.userName || '–')}</b></span>
+                <span>Number <b class="num">${esc(c.phoneNumber || '–')}</b></span>
+                <span>Apna employer <b>${esc(c.apnaEmployerId || '–')}</b></span>
+                <span>Company <b>${esc(c.companyName || '–')}</b></span>
+              </div>
+            </div>
+            <div>
+              <h3>Chat</h3>
+              <div class="meta">
+                ${c.entryPage ? `<span>Opened from <b>${esc(plainLabel(c.entryPage))}</b></span>` : ''}
+                <span>Topic <b>${esc(plainLabel(c.primaryIntent, INTENT_LABEL))}</b></span>
+                ${c.languages.length ? `<span>Language <b>${esc(c.languages.map((l) => plainLabel(l, LANGUAGE_LABEL)).join(', '))}</b></span>` : ''}
+                <span>Chat length <b>${esc(fmtDuration(c.durationSeconds))}</b></span>
+                <span>Bot score <b>${c.botScorePct === null ? '–' : Math.round(c.botScorePct) + '%'}</b></span>
+                <span>Helpfulness <b>${c.helpfulness10 === null ? '–' : c.helpfulness10 + '/10'}</b></span>
+                <span class="muted">${c.hasEval ? `Prompt ${esc(c.evalVersion || '')}` : 'Not evaluated'}</span>
+              </div>
+            </div>
           </div>
-          <div class="meta">
-            <span>Intent <b>${esc(plainLabel(c.primaryIntent, INTENT_LABEL))}</b></span>
-            <span>Outcome <b>${esc(outcomeLabel(c))}</b></span>
-            <span>Bot score <b>${c.botScorePct === null ? '–' : Math.round(c.botScorePct) + '%'}</b></span>
-            <span>Helpfulness <b>${c.helpfulness10 === null ? '–' : c.helpfulness10 + '/10'}</b></span>
-            <span>Handoff ${handoffChip(c)}</span>
-            <span>Bot CSAT <b>${esc(csatDisplay(c.botCsatState, c.botCsatSource))}</b>${botCsatNotes(c)}${csatTypedNote(c.botCsatState, c.botCsatSource, c.botCsatTypedText)}</span>
-            <span>Agent CSAT <b>${esc(csatDisplay(c.agentCsatState, c.agentCsatSource))}</b>${csatTypedNote(c.agentCsatState, c.agentCsatSource, c.agentCsatTypedText)}</span>
-            ${c.handoffAgentName ? `<span>Support agent <b>${esc(c.handoffAgentName)}</b></span>` : ''}
-            ${c.handoffPhase ? `<span>Support status <b>${esc(plainLabel(c.handoffPhase, HANDOFF_PHASE_LABEL))}</b></span>` : ''}
-            ${c.languages.length ? `<span>Language <b>${esc(c.languages.map((l) => plainLabel(l, LANGUAGE_LABEL)).join(', '))}</b></span>` : ''}
-            <span class="muted">${c.hasEval ? `Evaluator ${esc(c.evalVersion || '')}` : 'Not evaluated'}</span>
+          <details class="details-disc"><summary class="muted">Details</summary>
+            <div class="meta">
+              <span>Conversation <b class="num">${esc(c.id)}</b></span>
+              ${c.sessionId ? `<span>Session <b class="num">${esc(c.sessionId)}</b></span>` : ''}
+              ${c.handoffPhase ? `<span>Support status <b>${esc(plainLabel(c.handoffPhase, HANDOFF_PHASE_LABEL))}</b></span>` : ''}
+            </div>
+          </details>
+        </div>
+        ${whyFlaggedHTML(c)}
+        ${handoffRequestsHTML(c)}
+        <div class="card">
+          <div class="pad transcript-head">
+            <h2>Transcript</h2>
+            <label class="check"><input type="checkbox" id="hide-eval-notes" ${state.hideEvalNotes ? 'checked' : ''}> Hide evaluator notes</label>
+            <button class="btn small" id="download-transcript">Download transcript (.txt)</button>
           </div>
+          <div class="transcript">${transcriptHTML(c, { hideNotes: state.hideEvalNotes })}</div>
         </div>
       </div>
-    </div>
-    ${c.categories.length ? `<div class="card why">
-      <div class="pad" style="padding-bottom:8px"><h2>Why this chat is in the audit queues</h2></div>
-      ${c.categories.map((k) => {
-        const cat = CATEGORIES.find((x) => x.key === k);
-        const r = c.audit[k];
-        return `<div class="cat"><b>${esc(cat.name)}</b> ${r.alert ? `<span class="chip alert">⚠ ${esc(r.alert)}</span>` : ''}
-          <ul>${r.reasons.map((x) => `<li>${esc(x)}</li>`).join('')}</ul></div>`;
-      }).join('')}
-    </div>` : '<div class="card pad why muted">This chat is not in any audit queue.</div>'}
-    <div class="detail-grid">
-      <div class="card"><div class="pad" style="padding-bottom:0"><h2>Transcript</h2><p class="muted small">Evaluator notes appear under the bot's reply to each employer message.</p></div>
-        <div class="transcript">${transcriptHTML(c)}</div></div>
       <div class="side">
+        ${reviewPanelHTML(c)}
         ${c.summary || c.whatWentWrong || c.fixSuggestion ? `<div class="card pad">
           ${c.summary ? `<h3>Summary</h3><p>${esc(c.summary)}</p>` : ''}
           ${c.whatWentWrong ? `<h3 style="margin-top:10px">What went wrong</h3><p>${esc(c.whatWentWrong)}</p>` : ''}
           ${c.fixSuggestion ? `<h3 style="margin-top:10px">Fix suggestion</h3><p>${esc(c.fixSuggestion)}</p>` : ''}
           ${c.failureTags.length ? `<div class="chips" style="margin-top:8px">${c.failureTags.map((t) => `<span class="chip">${esc(plainLabel(t, FAILURE_TAG_LABEL))}</span>`).join('')}</div>` : ''}
         </div>` : ''}
-        ${handoffRequestsHTML(c)}
         ${checksHTML(c)}
         ${agentSessionsHTML(c)}
         ${c.systemIssues.length ? `<div class="card pad"><h3>System issues</h3><ul style="margin:4px 0;padding-left:18px;color:var(--ink-2)">${c.systemIssues.map((s) => `<li>${esc([lookupLabel(s.lookup), s.error, s.times ? `×${s.times}` : ''].filter(Boolean).join(' · '))}</li>`).join('')}</ul></div>` : ''}
@@ -1256,6 +1331,27 @@ function renderDetail(id) {
   app.querySelector('#copy-id').addEventListener('click', () => {
     navigator.clipboard?.writeText(c.id).then(() => toast('Conversation id copied'), () => toast(c.id));
   });
+  app.querySelector('#chat-prev')?.addEventListener('click', () => {
+    if (nav.prev) location.hash = `#/c/${encodeURIComponent(nav.prev.id)}`;
+  });
+  app.querySelector('#chat-next')?.addEventListener('click', () => {
+    if (nav.next) location.hash = `#/c/${encodeURIComponent(nav.next.id)}`;
+  });
+  app.querySelector('#hide-eval-notes')?.addEventListener('change', (e) => {
+    state.hideEvalNotes = e.target.checked;
+    renderDetail(id, { keepScroll: true });
+  });
+  app.querySelector('#download-transcript')?.addEventListener('click', () => {
+    download(transcriptFilename(c), transcriptText(c), 'text/plain');
+  });
+  app.querySelectorAll('.result-btn').forEach((b) => b.addEventListener('click', () => {
+    app.querySelectorAll('.result-btn').forEach((x) => x.classList.toggle('on', x === b));
+  }));
+  app.querySelector('#review-save')?.addEventListener('click', () => {
+    if (!saveChatReview(c)) return;
+    toast('Review saved');
+    renderDetail(id, { keepScroll: true });
+  });
   app.querySelector('#esc-save').addEventListener('click', () => {
     state.escalations[c.id] = {
       source: 'app',
@@ -1266,16 +1362,16 @@ function renderDetail(id) {
     saveEscalations();
     runAudit(state.convs, state.escalations);
     toast('Saved as a support escalation');
-    renderDetail(id);
+    renderDetail(id, { keepScroll: true });
   });
   app.querySelector('#esc-remove')?.addEventListener('click', () => {
     delete state.escalations[c.id];
     saveEscalations();
     runAudit(state.convs, state.escalations);
     toast('Escalation removed');
-    renderDetail(id);
+    renderDetail(id, { keepScroll: true });
   });
-  window.scrollTo(0, 0);
+  if (!keepScroll) window.scrollTo(0, 0);
 }
 
 function evaluatorToolLine(x) {
@@ -1292,27 +1388,36 @@ function evaluatorToolLine(x) {
   return bits.join(' · ');
 }
 
+function turnWarn(t, c, userIndex) {
+  if (!t) return '';
+  const evalSuccess = (t.tools || []).some((x) => (x.tool === 'agent_handoff' || /handoff/i.test(String(x.tool || '')))
+    && String(x.result || '').toLowerCase() === 'success');
+  const req = c && (c.handoffRequests || []).find((r) => r.messageIndex === userIndex);
+  if (!(evalSuccess && req && !req.happened)) return '';
+  return `<div class="turn-warn">Evaluator thought the handoff worked; platform: ${esc(NOT_HAPPENED_LABEL[req.notHappenedReason] || req.notHappenedReason || 'No agent joined')}</div>`;
+}
+
 function turnNote(t, c, userIndex) {
   if (!t) return '';
   const tools = (t.tools || []).filter((x) => x.tool).map(evaluatorToolLine);
   const cls = t.score === null ? '' : t.score <= THRESHOLDS.lowScore ? 'bad' : t.score >= 4 ? 'ok' : '';
-  const evalSuccess = (t.tools || []).some((x) => (x.tool === 'agent_handoff' || /handoff/i.test(String(x.tool || '')))
-    && String(x.result || '').toLowerCase() === 'success');
-  const req = c && (c.handoffRequests || []).find((r) => r.messageIndex === userIndex);
-  const warn = evalSuccess && req && !req.happened
-    ? `<div class="turn-warn">Evaluator thought the handoff worked; platform: ${esc(NOT_HAPPENED_LABEL[req.notHappenedReason] || req.notHappenedReason || 'No agent joined')}</div>`
-    : '';
-  return `<div class="turn-note ${cls}"><b>Turn ${esc(t.no)}${t.score !== null ? ` · ${t.score}/5` : ''}</b>${t.replyType ? ` · ${esc(plainLabel(t.replyType, REPLY_TYPE_LABEL))}` : ''}${tools.length ? ` · ${esc(tools.join(', '))}` : ''}${t.tags.length ? ` · ${esc(t.tags.map((tag) => plainLabel(tag, FAILURE_TAG_LABEL)).join(', '))}` : ''}${t.whatWentWrong ? `<br>${esc(t.whatWentWrong)}` : ''}${warn}</div>`;
+  return `<div class="turn-note ${cls}"><b>Turn ${esc(t.no)}${t.score !== null ? ` · ${t.score}/5` : ''}</b>${t.replyType ? ` · ${esc(plainLabel(t.replyType, REPLY_TYPE_LABEL))}` : ''}${tools.length ? ` · ${esc(tools.join(', '))}` : ''}${t.tags.length ? ` · ${esc(t.tags.map((tag) => plainLabel(tag, FAILURE_TAG_LABEL)).join(', '))}` : ''}${t.whatWentWrong ? `<br>${esc(t.whatWentWrong)}` : ''}${turnWarn(t, c, userIndex)}</div>`;
 }
 
-function transcriptHTML(c) {
+function transcriptHTML(c, { hideNotes } = {}) {
   if (!c.messages.length && !c.humanMessages?.length) return '<p class="muted">No transcript.</p>';
   let html = '';
   let pending = null;
   const used = new Set();
+  const flush = () => {
+    if (!pending) return;
+    if (!hideNotes) html += turnNote(pending.turn, c, pending.userIndex);
+    else html += turnWarn(pending.turn, c, pending.userIndex);
+    pending = null;
+  };
   c.messages.forEach((m, i) => {
     if (m.speaker === 'User') {
-      if (pending) html += turnNote(pending.turn, c, pending.userIndex);
+      flush();
       const t = turnForUserMessage(c, i);
       pending = t && !used.has(t) ? { turn: t, userIndex: i } : null;
       if (pending) used.add(t);
@@ -1328,7 +1433,7 @@ function transcriptHTML(c) {
         .forEach((call) => { html += `<div class="turn-note muted">${esc(handoffCallText(c, call))}</div>`; });
     }
   });
-  if (pending) html += turnNote(pending.turn, c, pending.userIndex);
+  flush();
   if (c.humanMessages?.length) {
     html += `<div class="transcript-divider"><b>Human support conversation</b>${c.handoffAgentName ? ` · ${esc(c.handoffAgentName)}` : ''}${c.handoffPhase ? ` · ${esc(plainLabel(c.handoffPhase, HANDOFF_PHASE_LABEL))}` : ''}</div>`;
     c.humanMessages.forEach((m) => {
@@ -1385,15 +1490,18 @@ function renderRules() {
         <dt>Came back</dt><dd>After the agent chat the employer asked for support again in the same chat or wrote to the bot.</dd>
         <dt>Timings</dt><dd>First reply: handoff request to the agent's first message. Handle time: agent joined to resolved (resolved chats). Active time: the agent's first to last message. Longest wait: the longest gap between an employer message and the next agent message, including a wait still open when the chat ended.</dd>
       </dl>
+      <h2 style="margin-top:24px">Review</h2>
+      <p class="muted">The Review tab is the daily audit list. Saved views sit above the list, with counts for the current date range: ⚠ Needs a check, Not reviewed, Handoff didn't happen, CSAT No, Out of hours, and All. The last view is remembered in this browser. Search is always visible; other filters sit under More filters and show as removable chips.</p>
+      <p class="muted">Each chat can have a review status: Pass, Minor issue, Major issue, or Critical, with an issue owner (Bot prompt, Handoff &amp; routing, Agent, Platform or system, Policy or process) and a note. Your name is asked once in the review panel and stored here. Keyboard shortcuts on the chat page (not while typing): J next, K previous, 1 Pass, 2 Minor, 3 Major, 4 Critical. ⋯ → Import reviews / Export reviews shares work as a CSV of conversation id plus the five auditor columns; a newer audit date wins on import. Export for audit fills those columns from saved reviews, and leaves them empty when a chat has not been reviewed.</p>
       <h2 style="margin-top:24px">Exports</h2>
-      <p class="muted">Conversations has two downloads for the currently filtered chats: <b>Export for audit</b> (the sheet auditors fill in) and <b>Full data export</b>. Both start with a UTF-8 BOM so Excel keeps the columns. Every value is a plain label; missing fields are —, except the five auditor columns which stay empty for you to fill.</p>
+      <p class="muted">Review has three downloads for the currently filtered chats: <b>Export for audit</b> (the sheet auditors fill in), <b>Full data export</b>, and <b>Download transcripts (.txt)</b>. CSV files start with a UTF-8 BOM so Excel keeps the columns. Every value is a plain label; missing fields are —. The five auditor columns come from saved reviews, or stay empty when the chat has not been reviewed.</p>
       <dl>
         <dt>conversation_seconds</dt><dd>BlueMachines duration, including time waiting for an agent and idle time. — when the export had no duration.</dd>
         <dt>explicitly_resolved (audit and full export)</dt><dd>The platform "Was your query resolved?" answer: CSAT (Yes, clicked or typed), DSAT (No, clicked or typed), or Not captured (asked with no answer, the employer wrote something else, or never asked). If that platform question was never asked, the employer's answer to the bot's older "Did this resolve your query?" is used the same way. The Overview still uses the older combined "resolution" meaning (resolve yes, closing line, or CSAT yes).</dd>
         <dt>agent_csat_reason</dt><dd>From the last agent session where the feedback question was sent: Clicked Yes/No (and after N min from the question to the click), Typed "…", Employer wrote something else, Asked, no answer, or Not asked (with why, in plain words). — when the chat had no agent session. Appends " · agent asked for a Yes" when the agent asked the employer to click Yes.</dd>
         <dt>audit_result</dt><dd>Pass · Minor issue · Major issue · Critical</dd>
         <dt>issue_owner</dt><dd>Bot prompt · Handoff &amp; routing · Agent · Platform or system · Policy or process</dd>
-        <dt>auditor_notes, audited_by, audit_date</dt><dd>Free text for the auditor.</dd>
+        <dt>auditor_notes, audited_by, audit_date</dt><dd>From the saved review when present; otherwise empty.</dd>
       </dl>
       <h2 style="margin-top:24px">Your escalations</h2>
       <p class="muted">${Object.keys(state.escalations).length} chats marked or imported in this browser.</p>
@@ -1778,6 +1886,7 @@ function agentSessionsHTML(c) {
       ${s.agents.length > 1 ? `<div class="muted small">Agents: ${esc(s.agents.join(' → '))} (${s.reassignments} reassignment${s.reassignments === 1 ? '' : 's'})</div>` : ''}
       <div class="muted small">Requested ${esc(istClock(s.requestedAt) || '–')} · first reply ${esc(istClock(s.firstAgentReplyAt) || '–')} (${esc(fmtDuration(s.firstReplySeconds))}) · ended ${esc(istClock(s.endAt) || '–')}${s.handleSeconds !== null ? ` · handle ${esc(fmtDuration(s.handleSeconds))}` : ''}</div>
       <div style="margin-top:4px">CSAT ${answerChip(s)}${s.csatAsked ? ` <span class="muted small">asked ${esc(istClock(s.feedbackAt[0]))}${s.csatAnswerText !== null ? `, answered "${esc(truncate(s.csatAnswerText, 40))}" at ${esc(istClock(s.csatAnswerAt))}` : ''}${s.csatTypedText ? `, typed "${esc(truncate(s.csatTypedText, 40))}"` : ''}</span>` : ''}${s.yesRequests ? ` <span class="chip warn" title="${esc(s.yesRequestText || '')}">Agent asked for a Yes ×${s.yesRequests}</span>` : ''}</div>
+      <div class="muted small">${esc(agentCsatReason({ agentSessions: [s] }))}</div>
       ${s.wroteToBotAfter ? `<div class="muted small">After the handback the employer wrote: "${esc(truncate(s.wroteToBotAfter, 80))}"</div>` : ''}
     </div>`).join('')}
     <p class="small" style="margin-top:6px"><a href="${agentHref(list[list.length - 1].creditedAgent)}">All chats of ${esc(list[list.length - 1].creditedAgent)}</a></p></div>`;
@@ -1791,13 +1900,20 @@ function route() {
   const params = new URLSearchParams(query || '');
   document.querySelectorAll('.nav a').forEach((a) => {
     const target = a.getAttribute('href').slice(1);
-    a.classList.toggle('active', target === '/' ? path === '/' || path === '' : path.startsWith(target));
+    const onReview = path.startsWith('/list') || path.startsWith('/c/') || path.startsWith('/transcripts');
+    a.classList.toggle('active', target === '/' ? path === '/' || path === '' : target === '/list' ? onReview : path.startsWith(target));
   });
   syncSharedFilters(path);
   if (path.startsWith('/rules')) return renderRules();
   if (!state.convs.length) return renderUpload();
-  if (path.startsWith('/transcripts/c/')) return renderTranscriptDetail(decodeURIComponent(path.slice('/transcripts/c/'.length)));
-  if (path.startsWith('/transcripts')) return renderTranscriptList();
+  if (path.startsWith('/transcripts/c/')) {
+    location.replace(`#/c/${path.slice('/transcripts/c/'.length)}`);
+    return;
+  }
+  if (path.startsWith('/transcripts')) {
+    location.replace('#/list');
+    return;
+  }
   if (path.startsWith('/c/')) return renderDetail(decodeURIComponent(path.slice(3)));
   if (path.startsWith('/list')) return renderList(params);
   if (path.startsWith('/dashboard')) return renderDashboard();
@@ -1843,6 +1959,57 @@ document.getElementById('btn-clear').addEventListener('click', () => {
   updateStatus();
   location.hash = '#/';
   route();
+});
+document.getElementById('btn-import-reviews').addEventListener('click', () => {
+  moreMenu.classList.add('hidden');
+  document.getElementById('review-input').click();
+});
+document.getElementById('btn-export-reviews').addEventListener('click', () => {
+  moreMenu.classList.add('hidden');
+  download(`apna-expert-reviews-${istToday()}.csv`, csvText(exportReviewRows()));
+});
+document.getElementById('review-input').addEventListener('change', async (e) => {
+  const f = e.target.files[0];
+  if (!f) return;
+  try {
+    const n = importReviews(parseCSV(await f.text()));
+    toast(`${n} reviews imported`);
+  } catch (error) {
+    toast(`Could not import ${f.name}: ${error.message}`);
+  }
+  e.target.value = '';
+  route();
+});
+
+function isTypingTarget(el) {
+  const tag = String(el && el.tagName || '').toLowerCase();
+  return tag === 'input' || tag === 'textarea' || tag === 'select' || !!(el && el.isContentEditable);
+}
+
+window.addEventListener('keydown', (e) => {
+  if (e.metaKey || e.ctrlKey || e.altKey) return;
+  if (isTypingTarget(e.target) || isTypingTarget(document.activeElement)) return;
+  const hash = location.hash || '';
+  const [path] = hash.slice(1).split('?');
+  if (!path.startsWith('/c/')) return;
+  const id = decodeURIComponent(path.slice(3));
+  const c = state.convs.find((x) => x.id === id);
+  if (!c) return;
+  const key = e.key.toLowerCase();
+  if (key === 'j' || key === 'k') {
+    const nav = chatNav(c.id);
+    const go = key === 'j' ? nav.next : nav.prev;
+    if (go) location.hash = `#/c/${encodeURIComponent(go.id)}`;
+    e.preventDefault();
+    return;
+  }
+  const map = { 1: 'pass', 2: 'minor', 3: 'major', 4: 'critical' };
+  if (map[e.key]) {
+    saveChatReview(c, map[e.key]);
+    toast(REVIEW_RESULTS[map[e.key]]);
+    renderDetail(id, { keepScroll: true });
+    e.preventDefault();
+  }
 });
 
 let dragDepth = 0;

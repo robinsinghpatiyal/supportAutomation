@@ -15,9 +15,8 @@
       <nav class="nav">
         <a href="#/">Overview</a>
         <a href="#/dashboard">Dashboard</a>
-        <a href="#/list">Conversations</a>
+        <a href="#/list">Review</a>
         <a href="#/agents">Agent CSAT</a>
-        <a href="#/transcripts">Transcript generator</a>
         <a href="#/rules">How it works</a>
       </nav>
       <div class="spacer"></div>
@@ -26,6 +25,8 @@
       <div class="more">
         <button class="btn" id="btn-more" aria-haspopup="true" aria-expanded="false" title="More">⋯</button>
         <div class="more-menu hidden" id="more-menu">
+          <button class="btn" id="btn-import-reviews" data-needs-data disabled>Import reviews</button>
+          <button class="btn" id="btn-export-reviews" data-needs-data disabled>Export reviews</button>
           <button class="btn danger" id="btn-clear" data-needs-data disabled>Clear loaded chats</button>
         </div>
       </div>
@@ -37,6 +38,7 @@
   <div class="drop-overlay">Drop one or more conversation exports (.json/.csv) or an escalations CSV</div>
   <input type="file" id="file-input" accept=".json,.ndjson,.txt,.csv,application/json" multiple hidden>
   <input type="file" id="esc-input" accept=".csv,text/csv" hidden>
+  <input type="file" id="review-input" accept=".csv,text/csv" hidden>
   <script type="module" src="js/main.js"></script>
 </body>
 </html>

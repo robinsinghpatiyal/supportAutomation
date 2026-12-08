@@ -17,7 +17,11 @@ const { agentSummary, csatCounts, csatDaily, csatShareLabel } = await import('..
 const { classifyTypedCsat, csatDisplay } = await import('../js/csat.js');
 const { summarize, dashboardKpis, DASHBOARD_FIELDS, DASHBOARD_GROUPS, METRICS } = await import('../js/metrics.js');
 const { handoffRequests, outcomeLabel } = await import('../js/handoffs.js');
-const { agentCsatReason, cleanTranscript, displayPlatformLine } = await import('../js/exports.js');
+const { agentCsatReason, cleanTranscript, displayPlatformLine, auditRows, AUDIT_HEADERS } = await import('../js/exports.js');
+const {
+  setReview, getReview, importReviews, auditorFields, matchesView, allReviews,
+  REVIEW_RESULTS, REVIEW_OWNERS,
+} = await import('../js/reviews.js');
 
 const csvCell = (value) => `"${String(value ?? '').replace(/"/g, '""')}"`;
 let sequence = 0;
@@ -1875,6 +1879,57 @@ assert.equal(summarize([
   { engaged: true, durationSeconds: 20, categories: [], audit: {}, handoffRequests: [], disposition: {}, turns: [], resolveAnswers: [] },
   { engaged: true, durationSeconds: 100, categories: [], audit: {}, handoffRequests: [], disposition: {}, turns: [], resolveAnswers: [] },
 ]).medianConversationSeconds, 20);
+
+const reviewId = 'ui2-review-chat';
+setReview(reviewId, {
+  result: 'pass', owner: 'agent', note: 'looks fine', by: 'Robin', at: '2026-12-08T10:00:00.000Z',
+});
+assert.equal(auditorFields(getReview(reviewId)).audit_result, 'Pass');
+assert.equal(auditorFields(getReview(reviewId)).issue_owner, 'Agent');
+assert.equal(auditorFields(null).audit_result, '');
+assert.equal(importReviews([
+  ['conversation_id', 'audit_result', 'issue_owner', 'auditor_notes', 'audited_by', 'audit_date'],
+  [reviewId, 'Critical', 'Bot prompt', 'old', 'Sam', '2026-12-01'],
+]), 0);
+assert.equal(getReview(reviewId).result, 'pass');
+assert.equal(importReviews([
+  ['conversation_id', 'audit_result', 'issue_owner', 'auditor_notes', 'audited_by', 'audit_date'],
+  [reviewId, 'Critical', 'Bot prompt', 'worse', 'Sam', '2026-12-09'],
+]), 1);
+assert.equal(getReview(reviewId).result, 'critical');
+assert.equal(auditorFields(getReview(reviewId)).audit_result, 'Critical');
+assert.equal(REVIEW_RESULTS.minor, 'Minor issue');
+assert.equal(REVIEW_OWNERS.handoff_routing, 'Handoff & routing');
+assert.equal(REVIEW_OWNERS.platform, 'Platform or system');
+assert.equal(REVIEW_OWNERS.policy, 'Policy or process');
+
+const flagged = makeChat({ parts: ['User: I need a human now', 'AI agent: Let me connect you.'] });
+flagged.alerts = ['not handed off'];
+flagged.botCsat = 'no';
+flagged.agentCsat = null;
+flagged.disposition = { needed: 'employer_asked', requested: 'bot', happened: false, oooHandling: 'missing_message' };
+assert.equal(matchesView(flagged, 'alerts', null), true);
+assert.equal(matchesView(flagged, 'unreviewed', null), true);
+assert.equal(matchesView(flagged, 'unreviewed', getReview(reviewId)), false);
+assert.equal(matchesView(flagged, 'no_handoff', null), true);
+assert.equal(matchesView(flagged, 'csat_no', null), true);
+assert.equal(matchesView(flagged, 'ooo', null), true);
+assert.equal(matchesView({ alerts: [], botCsat: 'yes', agentCsat: 'yes', disposition: { needed: 'not_needed', requested: 'not_needed', happened: false } }, 'no_handoff', null), false);
+assert.equal(matchesView({ alerts: [], disposition: { oooHandling: 'correct' } }, 'ooo', null), false);
+
+const reviewedChat = makeChat({ parts: ['User: hello', 'AI agent: Hi.'] });
+setReview(reviewedChat.id, {
+  result: 'major', owner: 'bot_prompt', note: 'wrong answer', by: 'Robin', at: '2026-12-08T12:00:00.000Z',
+});
+const filled = auditRows([reviewedChat], { reviews: allReviews() });
+const resultCol = AUDIT_HEADERS.indexOf('audit_result');
+const ownerCol = AUDIT_HEADERS.indexOf('issue_owner');
+const notesCol = AUDIT_HEADERS.indexOf('auditor_notes');
+assert.equal(filled[1][resultCol], 'Major issue');
+assert.equal(filled[1][ownerCol], 'Bot prompt');
+assert.equal(filled[1][notesCol], 'wrong answer');
+const blankAudit = auditRows([reviewedChat], {});
+assert.equal(blankAudit[1][resultCol], '');
 
 const exportCheck = spawnSync(process.execPath, [
   join(dirname(fileURLToPath(import.meta.url)), 'export-check.mjs'),

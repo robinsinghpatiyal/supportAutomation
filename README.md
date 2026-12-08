@@ -4,8 +4,8 @@ A small web app for the support team to audit Apna Expert (support bot) chats fr
 
 - Drop a MongoDB export (JSON/NDJSON) or a transcripts CSV downloaded from BlueMachines and it shows 9 audit queues, headline numbers, and every chat with its transcript and the evaluator's turn-by-turn notes.
 - The **Dashboard** tab is the reporting view: chats handled, agent joined, no agent joined, chats started out of hours (clock), no-agent chats where a handoff was requested, and Bot CSAT (no agent) sent/Yes/No split by after inactivity vs after acknowledgement. Extra columns: handoff needed, needed but not requested, no agent in hours, support closed (platform), out-of-hours handled correctly. Those CSAT tiles count chats with no agent, plus chats where a CSAT No brought an agent. By-day table and CSV.
-- The **Transcript generator** tab lists every loaded chat with user/conversation filters, handoff and CSAT filters, sorting, a formatted transcript view, and individual or bulk plain-text downloads.
-- Conversations has two CSV downloads for the currently filtered chats: **Export for audit** (the sheet auditors fill in) and **Full data export**. Both use plain labels, a UTF-8 BOM for Excel, and a readable transcript. The five auditor columns (`audit_result`, `issue_owner`, `auditor_notes`, `audited_by`, `audit_date`) are left empty.
+- The **Review** tab (`#/list`) is the daily audit list. Saved views (Needs a check, Not reviewed, Handoff didn't happen, CSAT No, Out of hours, All) sit above the list with counts for the current date range; the last view is remembered in this browser. Search (name, phone, user id, conversation id) is always visible; other filters sit under More filters and show as removable chips. Compact rows, review status, and downloads: **Export for audit**, **Full data export**, and **Download transcripts (.txt)**. `#/transcripts` redirects here.
+- Review status is stored in this browser (Pass · Minor issue · Major issue · Critical, with an issue owner and note). **Export for audit** fills `audit_result`, `issue_owner`, `auditor_notes`, `audited_by`, `audit_date` from saved reviews, and leaves them empty when a chat has not been reviewed. ⋯ → Import reviews / Export reviews shares that work as a CSV; a newer `audit_date` wins on import. Chat page shortcuts: J / K next / previous, 1–4 for Pass / Minor / Major / Critical (not while typing).
 - The **Agent CSAT** tab splits every BlueMachines human-support transcript into agent chats (one per handoff request) and shows, per agent and per day: chats credited and involved, outcomes, how often the feedback (CSAT) question was sent, Yes/No answers from the button or a typed reply (a Yes share only with at least 20 answers), coverage and not-asked reasons, chats where the agent asked for a Yes, quiet time before the question, employers who came back, and first-reply, handle and wait times. Typed replies that are not yes/no sit in their own column (Typed something else). Every agent chat is listed with the employer, agents, IST times and the answer text, with CSV downloads for the agent summary and the chat list. Click an agent's name to open their page with their numbers and every chat they were part of; each chat can show its agent messages in place.
 - **Data never leaves the browser.** Files are read locally. Nothing is uploaded or stored on a server, so the Vercel deployment holds no chat data. Refreshing the tab clears the loaded chats.
 - No build step, no dependencies: plain HTML, CSS and JavaScript modules.
@@ -77,7 +77,7 @@ It understands both record shapes in the collection:
 
 On the **audit and full exports**, `explicitly_resolved` is only the platform "Was your query resolved?" question: **CSAT** (Yes, clicked or typed), **DSAT** (No, clicked or typed), or **Not captured** (asked with no answer, the employer wrote something else, or never asked). If that platform question was never asked, the employer's answer to the bot's older "Did this resolve your query?" is used the same way.
 
-Handoff **requests** are built from `agent_handoff` tool calls, a platform CSAT No with no tool call, and leftover agent sessions. Screens, filters and overview metrics use the **disposition** on each chat: needed, requested, happened, why requested (topic + trigger), why it didn't happen, and out-of-hours handling. **Support closed** comes only from the platform's reply, because hours vary. Outcome on Conversations is Agent joined, Resolved by bot, Partly resolved by bot, No query, Not resolved, Not resolved: handoff didn't happen, or Not evaluated — never the raw evaluator values `handed_off` / `handoff_closed_hours`.
+Handoff **requests** are built from `agent_handoff` tool calls, a platform CSAT No with no tool call, and leftover agent sessions. Screens, filters and overview metrics use the **disposition** on each chat: needed, requested, happened, why requested (topic + trigger), why it didn't happen, and out-of-hours handling. **Support closed** comes only from the platform's reply, because hours vary. Outcome on Review is Agent joined, Resolved by bot, Partly resolved by bot, No query, Not resolved, Not resolved: handoff didn't happen, or Not evaluated — never the raw evaluator values `handed_off` / `handoff_closed_hours`.
 
 All thresholds, keyword lists and fixed bot lines are in **`js/config.js`**.
 
@@ -99,7 +99,7 @@ Disposition labels — **needed:** Employer asked for a person; Needed by a rule
 
 ## CSAT
 
-Bot CSAT is the platform "Was your query resolved?" question. Agent CSAT is the `feedback_prompt` after a support agent resolves the chat. Each counts an answer whether the employer clicked Yes/No or typed it, and is shown as **one value** everywhere (filters, chat detail, Agent CSAT list, transcript generator, export).
+Bot CSAT is the platform "Was your query resolved?" question. Agent CSAT is the `feedback_prompt` after a support agent resolves the chat. Each counts an answer whether the employer clicked Yes/No or typed it, and is shown as **one value** everywhere (filters, chat page, Agent CSAT list, Review, export).
 
 - **Button wins.** If a Yes/No click is in the same question window, that is the answer even if they also typed.
 - **Typed "ok" = Yes.** Whole-message yes also includes ok, okay, okk, k, done, solved, ho gaya, hogaya, thanks, thank you, thankyou, yes it is, yes done, plus the existing yes/y/haan/👍 list. No adds not solved, not done, still not, abhi bhi nahi, nahi hua hai, plus the existing no/nahi/not resolved list. Short messages (≤ 6 words) that start with a yes/no term, or that contain "not resolved", "not done", "still not", "nahi hua" or "nhi hua", also count. No is checked before yes, so "ok but not resolved" is No. Anything else is not an answer (the employer asked something else).
@@ -107,9 +107,9 @@ Bot CSAT is the platform "Was your query resolved?" question. Agent CSAT is the 
 
 ## Audit export
 
-Conversations → **Export for audit** downloads the filtered chats as `apna-expert-audit-<queue>-<date>-audit.csv`. **Full data export** is the same chats with every column the tool already had, plus the disposition as plain labels (no `disp_` prefix) and the same readable transcript.
+Review → **Export for audit** downloads the filtered chats as `apna-expert-audit-<queue>-<date>-audit.csv`. **Full data export** is the same chats with every column the tool already had, plus the disposition as plain labels (no `disp_` prefix) and the same readable transcript.
 
-`conversation_seconds` is the BlueMachines duration, including time waiting for an agent and idle time (`—` when missing). Every other missing field is `—`. Only the five auditor columns are left empty for filling in:
+`conversation_seconds` is the BlueMachines duration, including time waiting for an agent and idle time (`—` when missing). Every other missing field is `—`. The five auditor columns come from saved reviews, or stay empty when the chat has not been reviewed:
 
 | Column | Values |
 |---|---|
@@ -133,6 +133,7 @@ This `tool/handoff-disposition` branch is the handoff and CSAT work before it la
 - **Typed CSAT.** Bot and agent CSAT count a button click or a typed yes/no (typed "ok" is Yes). Shown as Yes, Yes (typed), No, No (typed), Asked, no answer, Asked, employer asked something else, or Not asked.
 - **Two exports** of the currently filtered chats: **Export for audit** (the auditor sheet) and **Full data export** (every column plus the disposition as plain labels). Both start with a UTF-8 BOM, guard formula injection, use the readable transcript, and never emit raw codes. Temporary `disp_*` columns are gone.
 - **UI-1.** One METRICS registry (Overview Bot CSAT is engaged typed answers; Dashboard CSAT is chats with no agent plus CSAT No that brought an agent). Failure tags, intents, evaluator checks, reply types and tool results are plain words. Shared sticky filter bar (All · Today · Yesterday · 7 days · 30 days). Tiles: label, value, one base line, optional previous-period change, ⓘ help.
+- **UI-2.** Conversations is now Review: saved views, compact rows, review status in this browser, import/export of reviews, chat-page shortcuts (J/K, 1–4). The Transcript generator tab is gone; `#/transcripts` redirects to Review.
 
 Column definitions (audit export; labels only, `—` if not applicable; only the five auditor columns may be empty):
 

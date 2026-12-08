@@ -7,6 +7,7 @@ import {
 } from './config.js';
 import { csatDisplay } from './csat.js';
 import { outcomeLabel } from './handoffs.js';
+import { auditorFields } from './reviews.js';
 import { toCSV } from './ui.js';
 
 const DASH = '—';
@@ -467,12 +468,16 @@ function auditValues(c) {
   };
 }
 
-export function auditRows(convs, { escalations } = {}) {
+export function auditRows(convs, { escalations, reviews } = {}) {
   void escalations;
   const rows = [AUDIT_HEADERS];
   for (const c of convs) {
     const v = auditValues(c);
-    rows.push(AUDIT_HEADERS.map((h) => (AUDITOR_COLUMNS.includes(h) ? '' : v[h])));
+    const filled = reviews ? auditorFields(reviews[c.id]) : null;
+    rows.push(AUDIT_HEADERS.map((h) => {
+      if (!AUDITOR_COLUMNS.includes(h)) return v[h];
+      return filled ? (filled[h] || '') : '';
+    }));
   }
   return rows;
 }
