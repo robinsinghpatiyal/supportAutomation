@@ -1403,7 +1403,10 @@ function renderDetail(id, { keepScroll } = {}) {
         </div>` : ''}
         ${checksHTML(c)}
         ${agentSessionsHTML(c)}
-        ${c.systemIssues.length ? `<div class="card pad"><h3>System issues</h3><ul style="margin:4px 0;padding-left:18px;color:var(--ink-2)">${c.systemIssues.map((s) => `<li>${esc([lookupLabel(s.lookup), s.error, s.times ? `×${s.times}` : ''].filter(Boolean).join(' · '))}</li>`).join('')}</ul></div>` : ''}
+        ${c.systemIssues.length ? `<div class="card pad"><h3>System issues</h3><ul style="margin:4px 0;padding-left:18px;color:var(--ink-2)">${c.systemIssues.map((s) => {
+          const line = s.text || [s.lookup ? lookupLabel(s.lookup) : '', s.error, s.times ? `×${s.times}` : ''].filter(Boolean).join(' · ');
+          return `<li>${esc(line)}</li>`;
+        }).join('')}</ul></div>` : ''}
         <div class="card pad esc-form">
           <h3>Support escalation</h3>
           <p class="muted small">Mark this chat for the Support Team Escalations queue. Saved in this browser; it goes into CSV exports.</p>

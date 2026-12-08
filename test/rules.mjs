@@ -1874,6 +1874,63 @@ assert.equal(externalDataChat.agentSessions[0].wroteToBotAfter, 'Not resolved');
 assert.equal(externalDataChat.agentSessions[0].handbackReply, 'no');
 assert.equal(externalDataChat.agentSessions[0].askedForSupportAgain, false);
 
+const afterHandbackHandoff = makeChat({
+  parts: [
+    'User: connect me',
+    toolBlock('Request sent', 1500),
+    '[External Data]',
+    JSON.stringify({ type: 'external_data', message: 'Chat handed back from Priya' }),
+    HANDBACK,
+    'User: Connect with an agent',
+    toolBlock('Request sent', 1500),
+    'AI agent: Let me connect you with our support team.',
+  ],
+});
+const afterReqs = afterHandbackHandoff.handoffRequests.filter((r) => r.source === 'bot');
+assert.equal(afterReqs.length, 2);
+assert.equal(afterReqs[1].employerText, 'Connect with an agent');
+assert.equal(afterHandbackHandoff.messages[afterReqs[1].messageIndex].speaker, 'User');
+assert.equal(afterHandbackHandoff.messages[afterReqs[1].messageIndex].text, 'Connect with an agent');
+assert.doesNotMatch(afterHandbackHandoff.audit.flow_checks?.reasons.join(' ') || '', /No reply/);
+
+const drChat = makeChat({
+  parts: [
+    'User: Accounts Receivable',
+    '[DR fallback]',
+    JSON.stringify({
+      type: 'dr_fallback',
+      details: {
+        Layer: 'chat',
+        'Failed provider': 'provider-a',
+        Model: 'model-x',
+        'Fell back to': 'provider-b',
+        Event: 'timeout',
+      },
+    }),
+    'AI agent: Here is the invoice help.',
+  ],
+});
+assert.equal(drChat.messages.find((m) => m.speaker === 'User').text, 'Accounts Receivable');
+assert.doesNotMatch(drChat.messages.find((m) => m.speaker === 'User').text, /\{/);
+assert.equal(drChat.messages.filter((m) => m.speaker === 'Platform').length, 1);
+assert.ok(drChat.messages.some((m) => m.speaker === 'Platform' && m.text === 'AI model unavailable; switched to the backup model'));
+assert.match(cleanTranscript(drChat), /\[AI model unavailable: switched to the backup model\]/);
+assert.doesNotMatch(cleanTranscript(drChat), /dr_fallback|Failed provider|provider-a|\{/);
+assert.ok(drChat.systemIssues.some((s) => s.text === 'AI model fallback: provider-a → provider-b'));
+
+const platformNote = makeChat({
+  parts: [
+    'User: hello',
+    '[Mystery Event]',
+    JSON.stringify({ type: 'mystery_event', details: { foo: 'bar' } }),
+    'AI agent: Hi there.',
+  ],
+});
+assert.equal(platformNote.messages.find((m) => m.speaker === 'User').text, 'hello');
+assert.ok(platformNote.messages.some((m) => m.speaker === 'Platform' && m.text === '[Platform note: Mystery Event]'));
+assert.match(cleanTranscript(platformNote), /\[Platform note: Mystery Event\]/);
+assert.doesNotMatch(cleanTranscript(platformNote), /mystery_event|"foo"/);
+
 assert.equal(plainEvaluatorText('CREATE_LEAD failed after GET_JOB_STATUS; WRONG_ANSWER'), 'a sales lead failed after a job status lookup; Wrong answer');
 assert.equal(plainEvaluatorText('Tried agent_handoff then apna_chat_query and request_csat'), 'Tried a handoff then a lookup and the CSAT request');
 assert.match(plainEvaluatorText('GET_VERIFICATION GET_CREDITS JOB_LEVEL_INSIGHTS'), /a verification lookup/);

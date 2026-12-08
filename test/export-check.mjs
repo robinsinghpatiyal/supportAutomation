@@ -96,6 +96,17 @@ if (csatDsat !== expectedCsatDsat) {
   fail.push(`explicitly_resolved CSAT+DSAT ${csatDsat} !== chats with bot CSAT yes/no plus older answers ${expectedCsatDsat}`);
 }
 
+for (const c of conversations) {
+  for (const r of c.handoffRequests || []) {
+    if (r.source !== 'bot') continue;
+    if (!Number.isInteger(r.messageIndex) || r.messageIndex < 0) continue;
+    const m = c.messages[r.messageIndex];
+    if (!m || m.speaker !== 'User') {
+      fail.push(`${c.id} bot handoff request #${r.no} messageIndex ${r.messageIndex} is ${m ? m.speaker : 'missing'}, not a User message`);
+    }
+  }
+}
+
 const failedThenJoinAt = conversations.findIndex((c) => c.id === 'fx-failed-then-join');
 if (failedThenJoinAt >= 0) {
   const c = conversations[failedThenJoinAt];

@@ -161,9 +161,50 @@ function handbackAgentFromExternalData(jsonText) {
   return match[1].replace(/[.,;]+$/g, '').trim() || 'the agent';
 }
 
+function reservedBracketTitle(title) {
+  return /^(Variables|evaluation)$/i.test(title) || /^Tool:/i.test(title);
+}
+
+// "[Title]" + JSON with a "type" field (or [External Data]) is a platform block, not spoken text.
+function bracketPlatformBlock(lines, i) {
+  const line = lines[i];
+  const titleMatch = String(line || '').match(/^\s*\[([^\]]+)\]\s*$/);
+  if (!titleMatch) return null;
+  const title = titleMatch[1].trim();
+  if (reservedBracketTitle(title)) return null;
+  const rest = lines.slice(i).join('\n');
+  const object = jsonObjectAfter(rest, line.length);
+  if (!object) return null;
+  let parsed = null;
+  try { parsed = JSON.parse(object.text); } catch { return null; }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
+  const type = parsed.type || (/^External Data$/i.test(title) ? 'external_data' : null);
+  if (!type) return null;
+  const consumed = rest.slice(0, object.end).split(/\r?\n/).length;
+  return { title, type, parsed, consumed: Math.max(1, consumed) };
+}
+
+function platformBlockSpeech(block) {
+  const type = String(block.type || '').toLowerCase();
+  if (type === 'external_data') {
+    const who = handbackAgentFromExternalData(JSON.stringify(block.parsed || {}));
+    return { text: `Back to the bot (handed back by ${who})` };
+  }
+  if (type === 'dr_fallback') {
+    const details = (block.parsed && block.parsed.details) || {};
+    return {
+      text: 'AI model unavailable; switched to the backup model',
+      fallback: { failed: details['Failed provider'] || '', to: details['Fell back to'] || '' },
+    };
+  }
+  return { text: `[Platform note: ${block.title}]` };
+}
+
+const SYNTHESIZED_PLATFORM_KINDS = new Set(['agent_handback', 'dr_fallback', 'platform_note']);
+
 // The BlueMachines transcript also contains variables, tool payloads and debugger output.
 // Keep only the lines visibly spoken by the AI, employer or human support agent.
-function blueMachinesTranscript(raw) {
+function blueMachinesTranscript(raw, modelFallbacks) {
   const body = blueMachinesBody(raw);
   const messages = [];
   const lines = body.split(/\r?\n/);
@@ -177,16 +218,13 @@ function blueMachinesTranscript(raw) {
 
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i];
-    if (/^\s*\[External Data\]/i.test(line)) {
+    const block = bracketPlatformBlock(lines, i);
+    if (block) {
       flush();
-      const rest = lines.slice(i).join('\n');
-      const object = jsonObjectAfter(rest, 0);
-      const who = handbackAgentFromExternalData(object?.text);
-      messages.push(`platform: Back to the bot (handed back by ${who})`);
-      if (object) {
-        const consumed = rest.slice(0, object.end).split(/\r?\n/).length;
-        i += Math.max(1, consumed) - 1;
-      }
+      const speech = platformBlockSpeech(block);
+      messages.push(`platform: ${speech.text}`);
+      if (speech.fallback && Array.isArray(modelFallbacks)) modelFallbacks.push(speech.fallback);
+      i += block.consumed - 1;
       continue;
     }
     const spoken = line.match(/^(AI agent|Assistant|Bot|User|Employer|Human agent|Support agent|Agent|Platform):\s*(.*)$/i);
@@ -312,6 +350,8 @@ export function parseBlueMachinesExport(text) {
     const get = (name) => cells[index.get(name)] ?? '';
     const humanTranscript = get('humanTranscript');
     const rawTranscript = get('transcript');
+    const modelFallbacks = [];
+    const spokenTranscript = blueMachinesTranscript(rawTranscript, modelFallbacks);
     const variables = blueMachinesVariables(rawTranscript);
     const variableEmployerId = variables.apnaEmployerId || variables.userId || null;
     const evaluated = get('callAnalysisStatus').toLowerCase() === 'ok' || !!get('evaluation.eval_version');
@@ -344,7 +384,7 @@ export function parseBlueMachinesExport(text) {
       _source: 'bluemachines_csv',
       conversationId: get('conversationId'),
       createdAt: get('interactionDate'),
-      transcript: blueMachinesTranscript(rawTranscript),
+      transcript: spokenTranscript,
       humanTranscript: blueMachinesHumanTranscript(humanTranscript),
       humanTimeline: blueMachinesHumanTimeline(humanTranscript),
       handoffEvents: blueMachinesHandoffEvents(humanTranscript),
@@ -375,6 +415,7 @@ export function parseBlueMachinesExport(text) {
         handoffResolvedAt: get('handoffResolvedAt') || null,
         workflowId: get('workflowId') || null,
         workflowExecutionId: get('workflowExecutionId') || null,
+        modelFallbacks,
       },
     };
   }).filter((record) => record.conversationId);
@@ -451,6 +492,8 @@ function platformKindFromText(text) {
   if (PLATFORM_LINES.closedAfterCsat.test(text)) return { kind: 'closed_after_csat' };
   if (PLATFORM_LINES.csatClick.test(text)) return { kind: 'csat_click' };
   if (/^Back to the bot \(handed back by /i.test(text)) return { kind: 'agent_handback' };
+  if (/^AI model unavailable; switched to the backup model$/i.test(text)) return { kind: 'dr_fallback' };
+  if (/^\[Platform note:/i.test(text)) return { kind: 'platform_note' };
   return { kind: 'other' };
 }
 
@@ -504,7 +547,10 @@ export function markPlatform(messages) {
     const normalized = SPEAKER_NORM[String(m.speaker || '').toLowerCase()];
     if (normalized) m.speaker = normalized;
     if (!m.origSpeaker) {
-      m.origSpeaker = m.speaker === 'Platform' ? origSpeakerFromText(m.text) : m.speaker;
+      const kind = platformKindFromText(m.text).kind;
+      m.origSpeaker = m.speaker === 'Platform' && SYNTHESIZED_PLATFORM_KINDS.has(kind)
+        ? 'Platform'
+        : (m.speaker === 'Platform' ? origSpeakerFromText(m.text) : m.speaker);
     }
   }
   for (const m of messages) {
@@ -660,7 +706,12 @@ function fromRaw(rec) {
     whatWentWrong: evalText(ev && ev.what_went_wrong),
     fixSuggestion: evalText(ev && ev.fix_suggestion),
     checks: (ev && ev.checks) || {},
-    systemIssues: (ev && Array.isArray(ev.system_issues)) ? ev.system_issues : [],
+    systemIssues: [
+      ...((ev && Array.isArray(ev.system_issues)) ? ev.system_issues : []),
+      ...(bm.modelFallbacks || []).map((f) => ({
+        text: `AI model fallback: ${f.failed} → ${f.to}`,
+      })),
+    ],
     turns,
     raw: rec,
   };
@@ -845,8 +896,10 @@ function enrich(c) {
   c.closingSent = msgs.some((m) => m.speaker === 'Bot' && BOT_LINES.closing.test(m.text));
 
   // Tie raw BlueMachines calls to the User: line that triggered each one (platform
-  // lines stay in this index: userMessageNo counts every User: line in the raw dump).
-  const userIndices = msgs.map((m, i) => m.origSpeaker === 'User' ? i : -1).filter((i) => i >= 0);
+  // lines that were raw User: lines stay in this index; synthesized bracketed blocks do not).
+  const userIndices = msgs.map((m, i) => (
+    m.origSpeaker === 'User' && !SYNTHESIZED_PLATFORM_KINDS.has(m.kind) ? i : -1
+  )).filter((i) => i >= 0);
   c.toolCalls = c.toolCalls.map((call) => ({
     ...call,
     messageIndex: Number.isInteger(call.messageIndex)
