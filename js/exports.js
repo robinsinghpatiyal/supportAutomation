@@ -32,6 +32,7 @@ const HUMAN_EVENTS = {
   failed: 'Freshchat failed',
   feedback_prompt: 'CSAT question sent',
   ai_resumed: 'Back to the bot',
+  external_data: 'Back to the bot (handed back by the agent)',
 };
 
 const AGENT_NO_CSAT_REASON = {

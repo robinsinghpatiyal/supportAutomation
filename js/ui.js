@@ -14,11 +14,12 @@ const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', '
 export const fmtDate = (iso) => (iso ? `${Number(iso.slice(8, 10))} ${MONTHS[Number(iso.slice(5, 7)) - 1]}` : '');
 
 export function toast(text, ms = 3500) {
+  document.querySelectorAll('.toast').forEach((el) => el.remove());
   const el = document.createElement('div');
   el.className = 'toast';
   el.textContent = text;
   document.body.appendChild(el);
-  setTimeout(() => el.remove(), ms);
+  setTimeout(() => { el.remove(); }, ms);
 }
 
 export function download(filename, text, type = 'text/csv') {

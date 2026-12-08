@@ -254,37 +254,46 @@ function listHref(params) {
   return q ? `#/list?${q}` : '#/list';
 }
 
-function listFiltered() {
+function matchesListFilters(c) {
   const f = state.filters;
   const q = f.q.trim().toLowerCase();
+  if (!inRange(c)) return false;
+  if (f.engagedOnly && !c.engaged) return false;
+  if (f.handoff === 'yes' && !c.handoff) return false;
+  if (f.handoff === 'no' && c.handoff) return false;
+  if (!matchesDispositionFilters(c, f)) return false;
+  if (f.botCsat && !matchesCsatFilter(c.botCsatState, c.botCsatSource, f.botCsat)) return false;
+  if (f.agentCsat && !matchesCsatFilter(c.agentCsatState, c.agentCsatSource, f.agentCsat)) return false;
+  if (f.cat === 'any' && !c.categories.length) return false;
+  if (f.cat === 'alerts' && !c.alerts.length) return false;
+  if (f.cat && f.cat !== 'any' && f.cat !== 'alerts' && !c.audit[f.cat]) return false;
+  if (q && !c.searchText.includes(q)) return false;
+  return true;
+}
+
+function listFiltered() {
   const view = state.reviewView || 'alerts';
-  return state.convs.filter((c) => {
-    if (!inRange(c)) return false;
-    if (!matchesView(c, view, getReview(c.id))) return false;
-    if (f.engagedOnly && !c.engaged) return false;
-    if (f.handoff === 'yes' && !c.handoff) return false;
-    if (f.handoff === 'no' && c.handoff) return false;
-    if (!matchesDispositionFilters(c, f)) return false;
-    if (f.botCsat && !matchesCsatFilter(c.botCsatState, c.botCsatSource, f.botCsat)) return false;
-    if (f.agentCsat && !matchesCsatFilter(c.agentCsatState, c.agentCsatSource, f.agentCsat)) return false;
-    if (f.cat === 'any' && !c.categories.length) return false;
-    if (f.cat === 'alerts' && !c.alerts.length) return false;
-    if (f.cat && f.cat !== 'any' && f.cat !== 'alerts' && !c.audit[f.cat]) return false;
-    if (q && !c.searchText.includes(q)) return false;
-    return true;
-  });
+  return state.convs.filter((c) => matchesListFilters(c) && matchesView(c, view, getReview(c.id)));
 }
 
 function viewCounts() {
   const counts = Object.fromEntries(REVIEW_VIEWS.map((v) => [v.id, 0]));
   for (const c of state.convs) {
-    if (!inRange(c)) continue;
+    if (!matchesListFilters(c)) continue;
     const review = getReview(c.id);
     for (const v of REVIEW_VIEWS) {
       if (matchesView(c, v.id, review)) counts[v.id]++;
     }
   }
   return counts;
+}
+
+function renderViewCounts() {
+  const counts = viewCounts();
+  app.querySelectorAll('#review-views [data-view]').forEach((b) => {
+    const n = b.querySelector('.view-count');
+    if (n) n.textContent = counts[b.dataset.view] ?? 0;
+  });
 }
 
 function transcriptUserId(c) {
@@ -965,19 +974,45 @@ function handoffChip(c) {
   return '<span class="muted">–</span>';
 }
 
-function oooChip(c) {
-  const d = c.disposition || {};
-  if (!d.oooHandling) return '';
-  const issue = d.oooHandling !== 'correct';
-  return `<span class="chip ${issue ? 'warn' : ''}" title="${esc(OOO_HANDLING_LABEL[d.oooHandling] || '')}">${issue ? '⚠ ' : ''}Out of hours</span>`;
-}
-
-function csatListChip(stateVal, source) {
+function csatListChip(stateVal, source, typedText) {
   if (stateVal === 'yes' || stateVal === 'no') {
     return `<span class="chip ${stateVal === 'yes' ? 'good' : 'alert'}">${esc(csatDisplay(stateVal, source))}</span>`;
   }
-  if (stateVal === 'other' || stateVal === 'no_answer') return '<span class="chip">Asked</span>';
+  if (stateVal === 'no_answer') return '<span class="chip">No answer</span>';
+  if (stateVal === 'other') {
+    const shown = String(typedText || '').replace(/\s+/g, ' ').trim();
+    const tip = shown ? `Asked, employer asked something else: ${shown}` : 'Asked, employer asked something else';
+    return `<span class="chip" title="${esc(tip)}">Other reply</span>`;
+  }
   return '<span class="chip">—</span>';
+}
+
+function verdictChip(label, value, cls = '') {
+  return `<span class="chip ${cls}">${esc(label)}: ${esc(value)}</span>`;
+}
+
+function verdictBar(c) {
+  const d = c.disposition || {};
+  let handoff = 'Not needed';
+  let handoffCls = '';
+  if (d.happened) {
+    handoff = 'Agent joined';
+    handoffCls = 'good';
+  } else if (!(d.needed === 'not_needed' && d.requested === 'not_needed') && d.notHappenedReason) {
+    handoff = NOT_HAPPENED_LABEL[d.notHappenedReason] || d.notHappenedReason;
+    handoffCls = (d.notHappenedReason === 'needed_not_requested' || d.notHappenedReason === 'said_connecting_only') ? 'alert' : 'warn';
+  }
+  const hasAgent = (c.agentSessions || []).length > 0 || c.handoff;
+  const agent = hasAgent ? csatDisplay(c.agentCsatState, c.agentCsatSource) : 'No agent chat';
+  const ooo = d.oooHandling
+    ? verdictChip('Out of hours', OOO_HANDLING_LABEL[d.oooHandling] || d.oooHandling, d.oooHandling !== 'correct' ? 'warn' : '')
+    : '';
+  return `${verdictChip('Outcome', outcomeLabel(c))}
+      ${verdictChip('Handoff', handoff, handoffCls)}
+      ${verdictChip('Bot CSAT', csatDisplay(c.botCsatState, c.botCsatSource), c.botCsat === 'yes' ? 'good' : c.botCsat === 'no' ? 'alert' : '')}
+      ${verdictChip('Agent CSAT', agent, c.agentCsat === 'yes' ? 'good' : c.agentCsat === 'no' ? 'alert' : '')}
+      ${ooo}
+      ${queueChips(c)}`;
 }
 
 function reviewPill(review) {
@@ -1047,8 +1082,8 @@ function renderListBody() {
           <td class="first-msg" title="${esc(firstText || '(no message)')}">${esc(firstText || '(no message)')}</td>
           <td>${esc(plainLabel(c.primaryIntent, INTENT_LABEL))}</td>
           <td>${handoffChip(c)}</td>
-          <td>${csatListChip(c.botCsatState, c.botCsatSource)}</td>
-          <td>${csatListChip(c.agentCsatState, c.agentCsatSource)}</td>
+          <td>${csatListChip(c.botCsatState, c.botCsatSource, c.botCsatTypedText)}</td>
+          <td>${csatListChip(c.agentCsatState, c.agentCsatSource, c.agentCsatTypedText)}</td>
           <td>${esc(outcomeLabel(c))}${score}</td>
           <td>${queueChips(c, { max: 2 })}</td>
           <td>${reviewPill(review)}</td>
@@ -1066,6 +1101,7 @@ function renderListBody() {
   body.querySelector('#download-transcripts')?.addEventListener('click', () => downloadTranscripts(rows));
   body.querySelector('#prev')?.addEventListener('click', () => { state.page--; renderListBody(); window.scrollTo(0, 0); });
   body.querySelector('#next')?.addEventListener('click', () => { state.page++; renderListBody(); window.scrollTo(0, 0); });
+  renderViewCounts();
 }
 
 function fmtMessageTimestamp(value) {
@@ -1252,12 +1288,7 @@ function renderDetail(id, { keepScroll } = {}) {
       <button class="btn small" id="copy-id">Copy conversation id</button>
     </div>
     <div class="verdict">
-      <span class="chip">${esc(outcomeLabel(c))}</span>
-      ${handoffChip(c)}
-      ${csatListChip(c.botCsatState, c.botCsatSource)}
-      ${csatListChip(c.agentCsatState, c.agentCsatSource)}
-      ${oooChip(c)}
-      ${queueChips(c)}
+      ${verdictBar(c)}
     </div>
     <div class="detail-grid">
       <div class="chat-main">

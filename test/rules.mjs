@@ -1817,6 +1817,25 @@ assert.equal(failedThenJoin.handoffRequests[0].result, 'freshchat_failed');
 assert.equal(failedThenJoin.handoffRequests[1].happened, true);
 assert.match(cleanTranscript(failedThenJoin), /\[Handoff requested · Freshchat failed\][\s\S]*\[Handoff requested · Agent joined\]/);
 
+const handedBack = makeChat({
+  parts: [
+    'User: connect me to support',
+    toolBlock('Request sent', 1500),
+    'AI agent: Let me connect you with our support team.',
+  ],
+  humanTranscript: [
+    '[2026-12-05T06:01:00.000Z] agent_handoff.requested',
+    '[2026-12-05T06:02:00.000Z] agent_handoff.human_active',
+    '[2026-12-05T06:02:03.000Z] Amit (Agent): Hello.',
+    '[2026-12-05T06:03:00.000Z] agent_handoff.external_data',
+  ].join('\n'),
+  handoffAgentName: 'Amit',
+});
+assert.match(handedBack.agentSessions[0].transcript, /Back to the bot \(handed back by the agent\)/);
+assert.doesNotMatch(handedBack.agentSessions[0].transcript, /external_data/);
+assert.match(cleanTranscript(handedBack), /Back to the bot \(handed back by the agent\)/);
+assert.doesNotMatch(cleanTranscript(handedBack), /external_data/);
+
 for (const tag of EVALUATOR_TAGS) {
   assert.ok(FAILURE_TAG_LABEL[tag], `missing label for tag ${tag}`);
   assert.doesNotMatch(FAILURE_TAG_LABEL[tag], /_/);
@@ -1854,6 +1873,12 @@ assert.equal(lookupLabel('credits'), 'Credits lookup');
 assert.equal(lookupLabel('performance'), 'Performance lookup');
 assert.equal(lookupLabel('lead'), 'Sales lead');
 assert.equal(lookupLabel('handoff'), 'Handoff');
+assert.equal(lookupLabel('CREATE_LEAD'), 'Sales lead created');
+assert.equal(lookupLabel('GET_JOB_STATUS'), 'Job status lookup');
+assert.equal(lookupLabel('GET_VERIFICATION'), 'Verification lookup');
+assert.equal(lookupLabel('GET_CREDITS'), 'Credits lookup');
+assert.equal(lookupLabel('JOB_LEVEL_INSIGHTS'), 'Job insights lookup');
+assert.doesNotMatch(lookupLabel('CREATE_LEAD'), /_/);
 assert.doesNotMatch(lookupLabel('job_status'), /_/);
 assert.equal(plainLabel('english', LANGUAGE_LABEL), 'English');
 assert.equal(plainLabel('hinglish', LANGUAGE_LABEL), 'Hinglish');

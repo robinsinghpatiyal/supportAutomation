@@ -51,6 +51,7 @@ const EVENT_TEXT = {
   failed: 'Handoff failed',
   feedback_prompt: 'CSAT question sent',
   ai_resumed: 'Back to the bot',
+  external_data: 'Back to the bot (handed back by the agent)',
 };
 
 // Agent messages can carry HTML (<b>, <br>): keep the words only
