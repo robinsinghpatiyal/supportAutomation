@@ -1193,7 +1193,7 @@ function renderRules() {
         <dt>Needed</dt><dd>${Object.values(DISPOSITION_NEEDED).map(esc).join('; ')}.</dd>
         <dt>Requested</dt><dd>${Object.values(DISPOSITION_REQUESTED).map(esc).join('; ')}.</dd>
         <dt>Happened</dt><dd>Yes when an agent joined (including flattened rows with agent_joined and no agent session).</dd>
-        <dt>Why requested</dt><dd>Topic (job review, payment or refund, verification, candidates, plans or credits, account, something not working, file or screenshot, job posting, other) and trigger (${Object.values(TRIGGER_LABEL).map(esc).join('; ')}).</dd>
+        <dt>Why requested</dt><dd>Topic (job review, payment or refund, verification, candidates, plans or credits, account, something not working, file or screenshot, job posting, not stated, other) and trigger (${Object.values(TRIGGER_LABEL).map(esc).join('; ')}).</dd>
         <dt>Why it didn't happen</dt><dd>${Object.values(NOT_HAPPENED_LABEL).map(esc).join('; ')}.</dd>
         <dt>Out-of-hours handling</dt><dd>${Object.values(OOO_HANDLING_LABEL).map(esc).join('; ')}. Judged only on Bot lines right after the request, stopping at the first User or Platform message.</dd>
       </dl>

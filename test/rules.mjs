@@ -1556,6 +1556,7 @@ const dispLeft = makeChat({
 assert.equal(dispLeft.handoffRequests[0].result, 'employer_left');
 assert.equal(dispLeft.handoffRequests[0].notHappenedReason, 'closed_before_agent');
 assert.equal(dispLeft.disposition.notHappenedReason, 'closed_before_agent');
+assert.match(dispLeft.audit.flow_checks.reasons.join(' '), /Handoff requested, no agent joined/);
 
 const dispNotSent = makeChat({
   parts: ['User: connect me to support', toolBlock('Request sent')],
@@ -1698,8 +1699,14 @@ const callMeNoTopic = makeChat({
 });
 callMeNoTopic.primaryIntent = 'talk_to_human';
 const callMeReq = handoffRequests(callMeNoTopic)[0];
-assert.equal(callMeReq.topic, 'Other');
+assert.equal(callMeReq.topic, 'Not stated');
 assert.equal(callMeReq.topicSource, 'none');
+
+const angerNoTopic = makeChat({
+  parts: ['User: this is useless', toolBlock('Request sent')],
+});
+assert.equal(angerNoTopic.handoffRequests[0].reason, 'anger');
+assert.equal(angerNoTopic.handoffRequests[0].topic, 'Not stated');
 
 const csatNoVerificationTopic = v124({
   parts: [

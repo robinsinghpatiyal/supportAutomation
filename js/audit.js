@@ -483,7 +483,8 @@ const RULES = {
     });
 
     if ((c.handoffRequests || []).some((r) => r.notHappenedReason === 'no_agent_in_hours'
-      || r.notHappenedReason === 'freshchat_failed')) {
+      || r.notHappenedReason === 'freshchat_failed'
+      || r.notHappenedReason === 'closed_before_agent')) {
       reasons.push(`Handoff requested, no agent joined${c.handoffDetail ? `: ${c.handoffDetail}` : ''}.`);
       alert ||= 'Handoff requested, no agent joined';
     }

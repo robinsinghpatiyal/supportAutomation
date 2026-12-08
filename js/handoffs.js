@@ -285,7 +285,8 @@ function resolveTopic(c, req, evalReq) {
   if (fromConv) return { topic: topicLabel(fromConv), source: 'conversation' };
   const fromIntent = INTENT_TO_TOPIC[String(c.primaryIntent || '').toLowerCase()];
   if (fromIntent) return { topic: topicLabel(fromIntent), source: 'intent' };
-  return { topic: 'Other', source: 'none' };
+  const unstated = req.trigger === 'asked_for_person' || req.trigger === 'csat_no' || req.trigger === 'anger';
+  return { topic: unstated ? 'Not stated' : 'Other', source: 'none' };
 }
 
 export function reasonFor(c, req, prior = []) {

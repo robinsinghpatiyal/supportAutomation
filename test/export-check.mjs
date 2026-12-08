@@ -75,10 +75,12 @@ const auditByCol = (col) => {
   return audit.slice(1).map((row) => row[i]);
 };
 
-const handoffYes = auditByCol('handoff').filter((v) => v === 'Yes').length;
+const handoffCol = auditByCol('handoff');
+const handoffYesEngaged = conversations.filter((c, i) => c.engaged && handoffCol[i] === 'Yes').length;
+const joinedNoEmployerMessage = conversations.filter((c, i) => !c.engaged && handoffCol[i] === 'Yes').length;
 const kpis = dashboardKpis(conversations);
-if (handoffYes !== kpis.agentHandoff) {
-  fail.push(`handoff Yes ${handoffYes} !== dashboardKpis.agentHandoff ${kpis.agentHandoff}`);
+if (handoffYesEngaged !== kpis.agentHandoff) {
+  fail.push(`handoff Yes (engaged) ${handoffYesEngaged} !== dashboardKpis.agentHandoff ${kpis.agentHandoff}`);
 }
 
 const csatDsat = auditByCol('explicitly_resolved').filter((v) => v === 'CSAT' || v === 'DSAT').length;
@@ -103,7 +105,7 @@ if (failedThenJoinAt >= 0) {
   if (c.handoffRequests.length !== 2) fail.push(`fx-failed-then-join requests ${c.handoffRequests.length}, expected 2`);
   if (c.handoffRequests.some((r) => r.source === 'session_only')) fail.push('fx-failed-then-join has a session_only request');
   if (results !== 'Freshchat failed; Agent joined') fail.push(`fx-failed-then-join handoff_results ${results}`);
-  if (reason !== 'Other (Employer asked for a person) ×2') fail.push(`fx-failed-then-join handoff_reason ${reason}`);
+  if (reason !== 'Not stated (Employer asked for a person) ×2') fail.push(`fx-failed-then-join handoff_reason ${reason}`);
   if (!transcript.includes('[Handoff requested · Freshchat failed]')
     || !transcript.includes('[Handoff requested · Agent joined]')) {
     fail.push('fx-failed-then-join transcript is missing the two handoff call lines');
@@ -118,6 +120,7 @@ const counts = (col) => {
 
 console.log(`file ${file}`);
 console.log(`conversations ${conversations.length}, audit rows ${audit.length - 1}, full rows ${full.length - 1}`);
+console.log('agent-joined chats with no employer message', joinedNoEmployerMessage);
 for (const col of COUNT_COLS) {
   const m = counts(col);
   console.log(col, Object.entries(m).sort((a, b) => b[1] - a[1]).map(([k, n]) => `${k}:${n}`).join(' | ') || '(none)');

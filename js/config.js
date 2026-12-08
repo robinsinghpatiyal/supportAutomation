@@ -229,6 +229,7 @@ export const HANDOFF_TOPIC_LABEL = {
   not_working: 'Something not working',
   file: 'File or screenshot',
   job_posting: 'Job posting',
+  not_stated: 'Not stated',
   other: 'Other',
 };
 
