@@ -482,7 +482,8 @@ const RULES = {
       alert = 'No reply after the handoff call';
     });
 
-    if (c.handoffStatus === 'requested' && !c.agentMessages && c.inSupportHours) {
+    if ((c.handoffRequests || []).some((r) => r.notHappenedReason === 'no_agent_in_hours'
+      || r.notHappenedReason === 'freshchat_failed')) {
       reasons.push(`Handoff requested, no agent joined${c.handoffDetail ? `: ${c.handoffDetail}` : ''}.`);
       alert ||= 'Handoff requested, no agent joined';
     }
@@ -590,11 +591,18 @@ const RULES = {
     });
 
     // Outside support hours the bot never offers to connect to support: it drops the offer
-    // and asks nothing. Judged by the chat's start time in IST.
-    if (c.timeIST && !c.inSupportHours) {
+    // and asks nothing. Evaluated chats use AFTER_HOURS_WRONG; others use the chat-start clock.
+    if (c.hasEval) {
+      for (const turn of c.turns || []) {
+        const tags = (turn.tags || []).map((t) => String(t).toUpperCase());
+        if (!tags.includes('AFTER_HOURS_WRONG')) continue;
+        reasons.push(`Support offer outside support hours: "${snip(turn.botOutput || '')}"`);
+        alert ||= 'Support offer outside support hours';
+      }
+    } else if (c.timeIST && !c.inSupportHours) {
       c.messages.forEach((m) => {
         if (m.speaker !== 'Bot' || !BOT_LINES.supportOffer.test(m.text)) return;
-        reasons.push(`Support offer outside support hours (chat started ${c.timeIST} IST): "${snip(m.text)}"`);
+        reasons.push(`Support offer outside support hours (chat started out of hours): "${snip(m.text)}"`);
         alert ||= 'Support offer outside support hours';
       });
     }

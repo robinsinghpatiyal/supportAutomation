@@ -3,7 +3,7 @@
 A small web app for the support team to audit Apna Expert (support bot) chats from a MongoDB export of the `supportPostChat` collection, until the analytics tables are ready.
 
 - Drop a MongoDB export (JSON/NDJSON) or a transcripts CSV downloaded from BlueMachines and it shows 9 audit queues, headline numbers, and every chat with its transcript and the evaluator's turn-by-turn notes.
-- The **Dashboard** tab is the reporting view: total handled, agent handoff, bot-resolved, OOO chats, bot-resolved chats where a human was asked for but no agent joined, and bot CSAT sent/Yes/No split by inactivity timer vs after the query was addressed. CSAT tiles include chats where a CSAT No then brought an agent. By-day table and CSV.
+- The **Dashboard** tab is the reporting view: chats handled, agent joined, no agent joined, chats started out of hours (clock), no-agent chats where a handoff was requested, and bot CSAT sent/Yes/No split by inactivity timer vs after the query was addressed. Extra columns: handoff needed, needed but not requested, no agent in hours, support closed (platform), out-of-hours handled correctly. CSAT tiles include chats where a CSAT No then brought an agent. By-day table and CSV.
 - The **Transcript generator** tab lists every loaded chat with user/conversation filters, handoff and CSAT filters, sorting, a formatted transcript view, and individual or bulk plain-text downloads.
 - The **Agent CSAT** tab splits every BlueMachines human-support transcript into agent chats (one per handoff request) and shows, per agent and per day: chats credited and involved, outcomes, how often the feedback (CSAT) question was sent, Yes/No answers from the button or a typed reply (a Yes share only with at least 20 answers), coverage and not-asked reasons, chats where the agent asked for a Yes, quiet time before the question, employers who came back, and first-reply, handle and wait times. Typed replies that are not yes/no sit in their own column (Typed something else). Every agent chat is listed with the employer, agents, IST times and the answer text, with CSV downloads for the agent summary and the chat list. Click an agent's name to open their page with their numbers and every chat they were part of; each chat can show its agent messages in place.
 - **Data never leaves the browser.** Files are read locally. Nothing is uploaded or stored on a server, so the Vercel deployment holds no chat data. Refreshing the tab clears the loaded chats.
@@ -69,11 +69,11 @@ It understands both record shapes in the collection:
 | Early Drop-off | Employer left after ≥ 3 bot replies (welcome not counted) and ≤ 5 messages of their own, last message from the bot, no resolution, no handoff | Answers too long, irrelevant or unhelpful |
 | High-Volume Abandonment | Employer sent > 5 messages, no resolution, no handoff | Complex queries the bot could not solve |
 | Support Team Escalations | Marked in the app (detail page) or imported from a CSV with a `conversation_id` column (optional `note`, `by`) | Issues reported by the support team |
-| Chat Flow & Handoff Checks | Missing replies, handoff calls with no reply, requested handoffs with no agent during support hours, fake connect lines, premature closing, and language: a message with Devanagari or a clear Hindi word should get Hinglish and any other full message English (short words such as "ji" or "h" do not count), a short reply ("ok", "ye", "?", an attachment) keeps the chat's language, "speak in Hindi" or "English please" holds for the rest of the chat, and one reply never mixes both; Sales leads: "which plan should I take" makes the lead in the same turn, and a yes to the Sales Team question makes one unless it was made earlier | Broken flow and operational handoff failures |
+| Chat Flow & Handoff Checks | Missing replies, handoff calls with no reply, requested handoffs with no agent in hours or Freshchat failed, fake connect lines, premature closing, and language: a message with Devanagari or a clear Hindi word should get Hinglish and any other full message English (short words such as "ji" or "h" do not count), a short reply ("ok", "ye", "?", an attachment) keeps the chat's language, "speak in Hindi" or "English please" holds for the rest of the chat, and one reply never mixes both; Sales leads: "which plan should I take" makes the lead in the same turn, and a yes to the Sales Team question makes one unless it was made earlier. Support offers out of hours use the evaluator's AFTER_HOURS_WRONG tag, or the chat-start clock when there is no evaluation | Broken flow and operational handoff failures |
 
 "Resolution" means the employer answered the resolve question with yes (older chats), answered Yes to the platform CSAT, the closing line was sent, or agent/eval CSAT was yes.
 
-Handoff **requests** are built from `agent_handoff` tool calls, a platform CSAT No with no tool call, and leftover agent sessions. Each request has one reason (first match in the list below) and a result: agent joined, support closed, Freshchat failed, no agent, employer left, not sent, waiting, or other. Handoff status on filters is still **Agent joined** if any request joined; **Support closed** if every request was closed; **Requested** when there were requests; **Said only** when the bot promised a connection without a real call; otherwise **None**.
+Handoff **requests** are built from `agent_handoff` tool calls, a platform CSAT No with no tool call, and leftover agent sessions. Screens, filters and overview metrics use the **disposition** on each chat: needed, requested, happened, why requested (topic + trigger), why it didn't happen, and out-of-hours handling. **Support closed** comes only from the platform's reply, because hours vary. Outcome on Conversations is Agent joined, Resolved by bot, Partly resolved by bot, No query, Not resolved, Not resolved: handoff didn't happen, or Not evaluated — never the raw evaluator values `handed_off` / `handoff_closed_hours`.
 
 All thresholds, keyword lists and fixed bot lines are in **`js/config.js`**.
 
@@ -82,14 +82,16 @@ All thresholds, keyword lists and fixed bot lines are in **`js/config.js`**.
 | Number | Definition |
 |---|---|
 | Engaged chats | Chats where the employer typed at least one message. Platform lines (timers, CSAT clicks, idle timeout) do not count |
-| Deflection | Engaged chats where no agent joined. Sub-line: share with no handoff requested, and share with an agent |
-| Handoffs | Requests in chats (bot tool call, CSAT No, or an unmatched agent session), how many happened (an agent joined), share in support hours, support closed, failed or dropped |
+| No agent joined | Engaged chats where a human agent did not join. Sub-line: how many needed a human but did not get one |
+| Handoff funnel | Engaged chats → handoff needed → requested → agent joined, then didn't-happen rows by why it didn't happen. Counts are chats from the disposition |
+| Why a human was needed | Chats by topic, with the trigger mix in the sub-text |
+| Out of hours | Chats that needed help while support was closed, how many got the correct out-of-hours message, and each issue type. Support closed is from the platform reply, not the clock |
 | Bot CSAT | Yes share of platform "Was your query resolved?" answers (button or typed), only when the view has at least 20 answers. Asked with no employer message is counted separately. Answer rate by trigger (after "ok" or timer), not sent because an earlier CSAT was unanswered, and answers after support was closed. The bot's own resolve question never counts |
 | Agent CSAT | Yes share of Yes/No answers after the feedback question (button or typed), only when the view has at least 20 answers. Coverage, not-asked reasons, Yes split by whether the agent asked for a Yes, and median quiet time before the question |
 | Avg conversation time | Average BlueMachines interaction duration where `durationSeconds` is available |
 | Avg bot score | 100 × sum of turn scores ÷ (5 × turns), averaged over evaluated chats |
 
-Handoff reasons, first match: CSAT No; anger or threat; refund or payment; asked for a person or a call; job stuck in review or not live (bot delay line); bot had no answer; answer did not help (skipped when the message has a job-review or candidate word); account change or hold; verification or documents; job stuck in review or not live (employer text); candidates or applications (or a pushback after the job tips); file or screenshot; something not working; plans or credits. If nothing matched and the last bot line was a which-job question or a connect, the employer message before it is classified with the same rules (shown as follow-up); if that is still not clear, the previous request's reason is used. Then the topic of the last bot reply or last apna_chat_query lookup (also follow-up); not clear.
+Disposition labels — **needed:** Employer asked for a person; Needed by a rule; Not needed. **Requested:** Bot requested; Platform requested (CSAT No); Agent session only; Bot said 'connecting' but didn't request; Needed, not requested; Not requested. **Why it didn't happen:** Support closed (out of hours); No agent picked up (support hours); Freshchat failed; Chat closed before an agent joined; Handoff notice not accepted; Still waiting at export; Needed, but the bot didn't request it; Bot said 'connecting' but didn't request it; Other. **Out-of-hours handling:** Correct out-of-hours message; Sent the raw platform text; Out-of-hours message in the wrong language; No message after support was closed; Said an agent will join; Out-of-hours message without a handoff call; Offered support out of hours; Other reply after support was closed.
 
 ## CSAT
 
@@ -107,9 +109,10 @@ Bot CSAT is the platform "Was your query resolved?" question. Agent CSAT is the 
 | `styles.css` | All styling; light and dark mode follow the system setting |
 | `js/config.js` | Thresholds, keyword lists, bot line patterns, queue names and rule text |
 | `js/csat.js` | Typed CSAT classifier and the seven display strings |
+| `js/version.js` | Build stamp shown in the page footer |
 | `js/versions.js` | Prompt version helper (`onOrAfter`) |
 | `js/data.js` | Reads exports and turns both record shapes into one conversation object |
-| `js/handoffs.js` | Handoff requests, results and reasons |
+| `js/handoffs.js` | Handoff requests, disposition and outcome labels |
 | `js/audit.js` | The 9 queue rules and the reasons shown for each chat |
 | `js/metrics.js` | Headline numbers, dashboard KPIs, daily volume, top intents and failure tags |
 | `js/main.js` | Screens (upload, overview, dashboard, conversations, transcript generator, chat detail, how it works), routing, exports, escalations |

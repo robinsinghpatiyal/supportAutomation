@@ -276,6 +276,28 @@ export const NOT_HAPPENED_LABEL = {
   other: 'Other',
 };
 
+export const NOT_HAPPENED_CHIP = {
+  support_closed: 'Support closed',
+  no_agent_in_hours: 'No agent picked up',
+  freshchat_failed: 'Freshchat failed',
+  closed_before_agent: 'Closed before agent',
+  notice_not_accepted: 'Notice not accepted',
+  still_waiting: 'Still waiting',
+  needed_not_requested: 'Needed, not requested',
+  said_connecting_only: 'Said \'connecting\' only',
+  other: 'Other',
+};
+
+export const OUTCOME_DISPLAY = [
+  'Agent joined',
+  'Resolved by bot',
+  'Partly resolved by bot',
+  'No query',
+  'Not resolved',
+  'Not resolved: handoff didn\'t happen',
+  'Not evaluated',
+];
+
 export const TRIGGER_LABEL = {
   asked_for_person: 'Employer asked for a person',
   csat_no: 'Said No to \'Was your query resolved?\'',
@@ -402,7 +424,7 @@ export const CATEGORIES = [
   {
     key: 'flow_checks',
     name: 'Chat Flow & Handoff Checks',
-    rule: 'Checks missing replies, incomplete or fake handoffs, premature closing, English/Hinglish reply mismatches, short replies ("ok", "ye", "?", an attachment) that switched the chat\'s language, support offers outside 9 AM to 7 PM IST (outside hours the bot drops the offer and asks nothing), 30-minute answers for delayed reviews and handoffs for fresh ones, upload steps for documents already submitted, files shared while a job is under review that were not handed off, no reply after a failed handoff, the support-hours message sent twice, and Sales lead mistakes (missing after "which plan should I take" or a yes to the Sales Team question, a second lead call, or "already with our Sales team" in the lead turn). Also: "Credits & Usage" sent to an apna Unlimited subscriber (it is "Plans & Usage" for them), a suspended account told it is not blocked or not given the suspension message, a handoff after "no" or "ok" to the closing line, the BlueMachines hand-back line after a handoff that timed out or failed with no agent, job tips in support hours with no handoff after them, the bot asking its own CSAT question, a Sales line with no answer to the question, a 30-minute answer for a job waiting for a plan, posting steps with no sales lead for an employer with no jobs, bold (**) in a reply, and the raw support-closed text sent as a bot line.',
+    rule: 'Checks missing replies, incomplete or fake handoffs, premature closing, English/Hinglish reply mismatches, short replies ("ok", "ye", "?", an attachment) that switched the chat\'s language, support offers out of hours (evaluator AFTER_HOURS_WRONG, or chat-start clock when there is no evaluation), 30-minute answers for delayed reviews and handoffs for fresh ones, upload steps for documents already submitted, files shared while a job is under review that were not handed off, no reply after a failed handoff, the support-hours message sent twice, and Sales lead mistakes (missing after "which plan should I take" or a yes to the Sales Team question, a second lead call, or "already with our Sales team" in the lead turn). Also: "Credits & Usage" sent to an apna Unlimited subscriber (it is "Plans & Usage" for them), a suspended account told it is not blocked or not given the suspension message, a handoff after "no" or "ok" to the closing line, the BlueMachines hand-back line after a handoff that timed out or failed with no agent, job tips in support hours with no handoff after them, the bot asking its own CSAT question, a Sales line with no answer to the question, a 30-minute answer for a job waiting for a plan, posting steps with no sales lead for an employer with no jobs, bold (**) in a reply, and the raw support-closed text sent as a bot line.',
     objective: 'Catch broken conversation flow and handoff behaviour that other outcome-based queues miss.',
   },
 ];

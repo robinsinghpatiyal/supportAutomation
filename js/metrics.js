@@ -1,6 +1,6 @@
 // Headline numbers, daily volume, intents and failure tags for a set of conversations.
 
-import { CATEGORIES, HANDOFF_REASONS, HANDOFF_RESULT_LABEL, THRESHOLDS } from './config.js';
+import { CATEGORIES, HANDOFF_TOPIC_LABEL, NOT_HAPPENED_LABEL, OOO_HANDLING_LABEL, TRIGGER_LABEL, THRESHOLDS } from './config.js';
 import { explicitlyResolved } from './audit.js';
 import { csatCounts, csatShareLabel } from './agents.js';
 
@@ -11,18 +11,37 @@ function requestsOf(convs) {
   return convs.flatMap((c) => c.handoffRequests || []);
 }
 
+const disp = (c) => c.disposition || {};
+const ACTUALLY_REQUESTED = new Set(['bot', 'platform_csat_no', 'session_only']);
+
+function wasNeeded(c) {
+  return disp(c).needed && disp(c).needed !== 'not_needed';
+}
+
+function wasRequested(c) {
+  return ACTUALLY_REQUESTED.has(disp(c).requested);
+}
+
+function uniqueTopicLabels() {
+  return [...new Set(Object.values(HANDOFF_TOPIC_LABEL))];
+}
+
 export function summarize(convs) {
   const engaged = convs.filter((c) => c.engaged);
   const evaluated = engaged.filter((c) => c.hasEval);
   const reqs = requestsOf(convs);
   const chatsWithRequest = new Set(convs.filter((c) => (c.handoffRequests || []).length).map((c) => c.id));
-  const agentJoined = engaged.filter((c) => (c.handoffRequests || []).some((r) => r.result === 'agent_joined')
-    || c.handoffStatus === 'agent_joined');
-  const noRequest = engaged.filter((c) => !(c.handoffRequests || []).length);
-  const happened = reqs.filter((r) => r.result === 'agent_joined');
-  const supportClosed = reqs.filter((r) => r.result === 'support_closed');
-  const failedOrDropped = reqs.filter((r) => ['freshchat_failed', 'no_agent', 'employer_left', 'not_sent'].includes(r.result));
-  const inHours = convs.reduce((n, c) => n + ((c.handoffRequests || []).length && c.inSupportHours ? (c.handoffRequests || []).length : 0), 0);
+  const agentJoined = engaged.filter((c) => disp(c).happened);
+  const needed = engaged.filter(wasNeeded);
+  const requested = engaged.filter(wasRequested);
+  const neededOrRequested = engaged.filter((c) => wasNeeded(c) || wasRequested(c));
+  const didntHappenChats = neededOrRequested.filter((c) => !disp(c).happened);
+  const unneededRequestedChats = engaged.filter((c) => (disp(c).unneededRequests || 0) > 0);
+  const neededNoAgent = needed.filter((c) => !disp(c).happened);
+  const noRequest = engaged.filter((c) => !wasRequested(c));
+  const happened = reqs.filter((r) => r.happened);
+  const supportClosed = reqs.filter((r) => r.notHappenedReason === 'support_closed');
+  const failedOrDropped = reqs.filter((r) => ['freshchat_failed', 'no_agent_in_hours', 'closed_before_agent', 'notice_not_accepted'].includes(r.notHappenedReason));
 
   const botAnswersFromEngaged = engaged.filter((c) => !c.botCsatNoMessage && (c.botCsat === 'yes' || c.botCsat === 'no'));
   const botAskedTyped = engaged.filter((c) => !c.botCsatNoMessage && (c.botCsatAsked > 0 || c.botCsat !== null));
@@ -32,22 +51,50 @@ export function summarize(convs) {
   const answered = (list) => list.filter((c) => c.botCsat === 'yes' || c.botCsat === 'no');
   const agentCsat = csatCounts(convs.flatMap((c) => c.agentSessions || []));
 
-  const resultRows = Object.keys(HANDOFF_RESULT_LABEL).map((key) => {
-    const n = reqs.filter((r) => r.result === key).length;
-    return { key, label: HANDOFF_RESULT_LABEL[key], requests: n, share: pct(n, reqs.length) };
-  }).filter((r) => r.requests);
+  const didntHappenRows = Object.entries(NOT_HAPPENED_LABEL).map(([key, label]) => ({
+    key,
+    label,
+    chats: didntHappenChats.filter((c) => (disp(c).notHappenedReason || 'other') === key).length,
+  })).filter((r) => r.chats);
 
-  const reasonRows = HANDOFF_REASONS.map((reason) => {
-    const list = reqs.filter((r) => r.reason === reason.key);
+  const topicRows = uniqueTopicLabels().map((topic) => {
+    const list = engaged.filter((c) => (disp(c).whyRequested || []).some((w) => w.topic === topic));
+    const mix = {};
+    let anger = 0;
+    for (const c of list) {
+      for (const w of disp(c).whyRequested || []) {
+        if (w.topic !== topic) continue;
+        mix[w.trigger] = (mix[w.trigger] || 0) + 1;
+        if (w.anger) anger++;
+      }
+    }
     return {
-      key: reason.key,
-      label: reason.label,
-      requests: list.length,
-      agentJoined: list.filter((r) => r.result === 'agent_joined').length,
-      supportClosed: list.filter((r) => r.result === 'support_closed').length,
-      anger: list.filter((r) => r.anger).length,
+      topic,
+      chats: list.length,
+      anger,
+      triggers: Object.entries(mix).map(([key, n]) => ({ key, label: TRIGGER_LABEL[key] || key, n })),
     };
-  }).filter((r) => r.requests);
+  }).filter((r) => r.chats);
+
+  const oooNeeded = engaged.filter((c) => disp(c).neededWhileClosed);
+  const oooCorrect = oooNeeded.filter((c) => disp(c).oooHandling === 'correct');
+  const oooIssueRows = Object.entries(OOO_HANDLING_LABEL)
+    .filter(([key]) => key !== 'correct')
+    .map(([key, label]) => ({
+      key,
+      label,
+      chats: engaged.filter((c) => disp(c).oooHandling === key).length,
+    })).filter((r) => r.chats);
+
+  const resultRows = didntHappenRows.map((r) => ({ key: r.key, label: r.label, requests: r.chats, share: pct(r.chats, didntHappenChats.length) }));
+  const reasonRows = topicRows.map((r) => ({
+    key: r.topic,
+    label: r.topic,
+    requests: r.chats,
+    agentJoined: 0,
+    supportClosed: 0,
+    anger: r.anger,
+  }));
 
   const categoryCounts = {};
   const categoryAlerts = {};
@@ -65,13 +112,31 @@ export function summarize(convs) {
     noHandoffRequestedPct: pct(noRequest.length, engaged.length),
     agentJoinedPct: pct(agentJoined.length, engaged.length),
     agentJoinedChats: agentJoined.length,
+    noAgentJoined: engaged.length - agentJoined.length,
+    neededNoAgent: neededNoAgent.length,
     handoffRequests: reqs.length,
     handoffChats: chatsWithRequest.size,
     handoffHappened: happened.length,
     handoffHappenedPct: pct(happened.length, reqs.length),
-    handoffInHoursPct: pct(inHours, reqs.length),
     handoffSupportClosed: supportClosed.length,
     handoffFailedOrDropped: failedOrDropped.length,
+    funnel: {
+      engaged: engaged.length,
+      needed: needed.length,
+      requested: requested.length,
+      agentJoined: agentJoined.length,
+      neededOrRequested: neededOrRequested.length,
+      unneededRequestedChats: unneededRequestedChats.length,
+      didntHappen: didntHappenChats.length,
+      didntHappenRows,
+    },
+    topicRows,
+    ooo: {
+      neededWhileClosed: oooNeeded.length,
+      correct: oooCorrect.length,
+      correctPct: pct(oooCorrect.length, oooNeeded.length),
+      issueRows: oooIssueRows,
+    },
     botCsatAsked: botAskedTyped.length,
     botCsatAskedNoMessage: botAskedNoMsg.length,
     botCsatAnswered: botAnswersFromEngaged.length,
@@ -135,8 +200,7 @@ export function topIntents(convs, limit = 8) {
 }
 
 export function agentJoinedChat(c) {
-  return (c.handoffRequests || []).some((r) => r.result === 'agent_joined')
-    || c.handoffStatus === 'agent_joined';
+  return !!(c.disposition && c.disposition.happened);
 }
 
 function botCsatAsked(c) {
@@ -152,17 +216,17 @@ export function csatBaseChat(c) {
 }
 
 export const DASHBOARD_FIELDS = [
-  { key: 'totalResolved', csv: 'total_resolved', group: 'volume', short: 'Total', label: 'Total Resolved',
+  { key: 'totalResolved', csv: 'total_resolved', group: 'volume', short: 'Total', label: 'Chats handled',
     help: 'Total conversations handled by the AI agent (the employer typed).' },
-  { key: 'agentHandoff', csv: 'agent_handoff', group: 'volume', short: 'Agent', label: 'Agent handoff',
-    help: 'Conversations where a human agent joined.' },
-  { key: 'botResolved', csv: 'bot_resolved_total', group: 'volume', short: 'Bot', label: 'BOT resolved Total',
+  { key: 'agentHandoff', csv: 'agent_handoff', group: 'volume', short: 'Agent', label: 'Agent joined',
+    help: 'Conversations where a human agent joined (disposition.happened).' },
+  { key: 'botResolved', csv: 'bot_resolved_total', group: 'volume', short: 'Bot', label: 'No agent joined',
     help: 'Conversations where a human agent did not join, so the bot handled the chat.' },
   { key: 'botResolvedHandoffNoAgent', csv: 'bot_resolved_handoff_asked_no_agent', group: 'volume',
-    short: 'Bot no agent', label: 'BOT resolved · handoff asked, no agent',
-    help: 'Counted in BOT resolved, but the employer asked for a human and no agent joined (support closed, Freshchat failed, no agent, employer left).' },
-  { key: 'ooo', csv: 'ooo_chats', group: 'volume', short: 'OOO', label: 'OOO chats count',
-    help: 'Conversations that started outside support hours (9:00 to 19:00 IST).' },
+    short: 'Bot no agent', label: 'No agent joined · handoff requested',
+    help: 'Counted in No agent joined, but a handoff was requested and no agent joined.' },
+  { key: 'ooo', csv: 'ooo_chats', group: 'volume', short: 'OOO', label: 'Chats started out of hours (clock)',
+    help: 'Conversations that started outside 9:00 to 19:00 IST. Support closed on a handoff uses the platform reply, not this clock.' },
   { key: 'csatSent', csv: 'bot_resolved_csat_sent_total', group: 'sent', short: 'CSAT sent', label: 'BOT resolved · CSAT sent total',
     help: 'Bot-handled chats where the platform CSAT question was sent, including those where a CSAT No then brought an agent.' },
   { key: 'csatSentInactive', csv: 'bot_resolved_csat_sent_inactive', group: 'sent', short: 'Sent inactive', label: 'BOT resolved · CSAT sent · Inactive',
@@ -181,6 +245,20 @@ export const DASHBOARD_FIELDS = [
     help: 'No on an inactivity CSAT question. Includes answers typed instead of clicked.' },
   { key: 'csatNoOnResolved', csv: 'bot_resolved_csat_no_on_resolved', group: 'no', short: 'No resolved', label: 'BOT resolved · CSAT No · on resolved',
     help: 'No on a CSAT question sent after the bot addressed the query. Includes answers typed instead of clicked.' },
+  { key: 'handoffNeeded', csv: 'handoff_needed', group: 'volume', short: 'Needed', label: 'Handoff needed',
+    help: 'Chats where a human was needed (the employer asked, or a rule required it).' },
+  { key: 'handoffNeededNotRequested', csv: 'handoff_needed_not_requested', group: 'volume', short: 'Missed',
+    label: 'Handoff needed, not requested',
+    help: 'A human was needed and the bot did not request one.' },
+  { key: 'handoffNoAgentInHours', csv: 'handoff_no_agent_in_hours', group: 'volume', short: 'No agent',
+    label: 'Handoff: no agent in hours',
+    help: 'A handoff was requested in support hours and no agent picked up.' },
+  { key: 'handoffSupportClosed', csv: 'handoff_support_closed', group: 'volume', short: 'Closed',
+    label: 'Handoff support closed (platform)',
+    help: 'The platform said support was closed. Hours vary, so this is not from the clock.' },
+  { key: 'oooHandledCorrectly', csv: 'ooo_handled_correctly', group: 'volume', short: 'OOO ok',
+    label: 'Out-of-hours handled correctly',
+    help: 'Chats that needed help while support was closed and got the correct out-of-hours message.' },
 ];
 
 export const DASHBOARD_GROUPS = [
@@ -203,8 +281,16 @@ function kpisFrom(convs) {
     totalResolved: engaged.length,
     agentHandoff: joined.length,
     botResolved: botResolved.length,
-    botResolvedHandoffNoAgent: botResolved.filter((c) => (c.handoffRequests || []).some((r) => r.result !== 'agent_joined')).length,
+    botResolvedHandoffNoAgent: botResolved.filter((c) => wasRequested(c) || (c.handoffRequests || []).length).length,
     ooo: engaged.filter((c) => c.inSupportHours === false).length,
+    handoffNeeded: engaged.filter(wasNeeded).length,
+    handoffNeededNotRequested: engaged.filter((c) => disp(c).notHappenedReason === 'needed_not_requested'
+      || disp(c).requested === 'needed_not_requested').length,
+    handoffNoAgentInHours: engaged.filter((c) => disp(c).notHappenedReason === 'no_agent_in_hours'
+      || (c.handoffRequests || []).some((r) => r.notHappenedReason === 'no_agent_in_hours')).length,
+    handoffSupportClosed: engaged.filter((c) => disp(c).notHappenedReason === 'support_closed'
+      || (c.handoffRequests || []).some((r) => r.notHappenedReason === 'support_closed')).length,
+    oooHandledCorrectly: engaged.filter((c) => disp(c).neededWhileClosed && disp(c).oooHandling === 'correct').length,
     csatSent: sent.length,
     csatSentInactive: trigger(sent, 'timer').length,
     csatSentOnResolved: trigger(sent, 'after_ack').length,

@@ -689,5 +689,20 @@ export function buildDisposition(c) {
     neededWhileClosed,
     unneededRequests: reqs.filter((r) => r.needed === false).length,
     missedCount: missedTurns.length,
+    missedTurns,
   };
+}
+
+export function outcomeLabel(c) {
+  if (c && c.disposition && c.disposition.happened) return 'Agent joined';
+  if (!c || !c.hasEval) return 'Not evaluated';
+  const outcome = String(c.outcome || '').toLowerCase();
+  if (outcome === 'resolved') return 'Resolved by bot';
+  if (outcome === 'partially_resolved') return 'Partly resolved by bot';
+  if (outcome === 'no_query') return 'No query';
+  if (outcome === 'unresolved') return 'Not resolved';
+  if (outcome === 'handed_off' || outcome === 'handoff_closed_hours') {
+    return 'Not resolved: handoff didn\'t happen';
+  }
+  return 'Not evaluated';
 }

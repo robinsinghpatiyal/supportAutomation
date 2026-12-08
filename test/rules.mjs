@@ -12,7 +12,7 @@ const { ANSWER_NO, TEST_USER_IDS, BOT_LINES } = await import('../js/config.js');
 const { agentSummary, csatCounts, csatDaily, csatShareLabel } = await import('../js/agents.js');
 const { classifyTypedCsat, csatDisplay } = await import('../js/csat.js');
 const { summarize, dashboardKpis, DASHBOARD_FIELDS } = await import('../js/metrics.js');
-const { handoffRequests } = await import('../js/handoffs.js');
+const { handoffRequests, outcomeLabel } = await import('../js/handoffs.js');
 
 const csvCell = (value) => `"${String(value ?? '').replace(/"/g, '""')}"`;
 let sequence = 0;
@@ -381,7 +381,7 @@ const offerAfterHours = makeChat({
   parts: ['User: can i login using my mail id', `${S88} Would you like to connect with our support team?`],
 });
 assert.equal(offerAfterHours.inSupportHours, false);
-assert.match(offerAfterHours.audit.flow_checks.reasons.join(' '), /Support offer outside support hours \(chat started 19:50 IST\)/);
+assert.match(offerAfterHours.audit.flow_checks.reasons.join(' '), /Support offer outside support hours \(chat started out of hours\)/);
 assert.equal(offerAfterHours.audit.flow_checks.alert, 'Support offer outside support hours');
 const offerInHours = makeChat({
   parts: ['User: can i login using my mail id', `${S88} Would you like to connect with our support team?`],
@@ -402,6 +402,28 @@ const linkAfterHours = makeChat({
   parts: ['User: my accountant job is not live', "AI agent: I couldn't find your Accountant job. Could you please share its link?\n\nOpen the job on your dashboard and copy the link from your browser's address bar.\n\nIf you prefer, I can connect you with our support team instead. Would you like that?"],
 });
 assert.match(linkAfterHours.audit.flow_checks.reasons.join(' '), /Support offer outside support hours/);
+
+const evalOfferTagged = makeChat({
+  parts: ['User: can i login using my mail id', `${S88} Would you like to connect with our support team?`],
+  evaluationTurns: [{
+    turn: 1,
+    user_input: 'can i login using my mail id',
+    bot_output: `${S88} Would you like to connect with our support team?`.replace(/^AI agent: /, ''),
+    tags: ['AFTER_HOURS_WRONG'],
+  }],
+});
+assert.match(evalOfferTagged.audit.flow_checks.reasons.join(' '), /Support offer outside support hours/);
+const evalOfferOooNoTag = makeChat({
+  interactionDate: EVENING,
+  parts: ['User: can i login using my mail id', `${S88} Would you like to connect with our support team?`],
+  evaluationTurns: [{
+    turn: 1,
+    user_input: 'can i login using my mail id',
+    bot_output: `${S88} Would you like to connect with our support team?`.replace(/^AI agent: /, ''),
+    tags: [],
+  }],
+});
+assert.doesNotMatch(evalOfferOooNoTag.audit.flow_checks?.reasons.join(' ') || '', /Support offer outside support hours/);
 
 // "please call me" right after the Sales line gets the Sales call answer: a lead, not a missed handoff
 const salesCallQuestion = makeChat({
@@ -981,6 +1003,11 @@ assert.deepEqual(Object.fromEntries(DASHBOARD_FIELDS.map((f) => [f.key, f.short]
   csatNo: 'No',
   csatNoInactive: 'No inactive',
   csatNoOnResolved: 'No resolved',
+  handoffNeeded: 'Needed',
+  handoffNeededNotRequested: 'Missed',
+  handoffNoAgentInHours: 'No agent',
+  handoffSupportClosed: 'Closed',
+  oooHandledCorrectly: 'OOO ok',
 });
 
 const csatNoThenAgent = v124({
@@ -1668,5 +1695,30 @@ runAudit(flatJoined);
 assert.equal(flatJoined[0].handoffRequests.length, 0);
 assert.equal(flatJoined[0].handoffStatus, 'agent_joined');
 assert.equal(flatJoined[0].disposition.happened, true);
+
+// ---------- Phase 4: disposition screens and metrics ----------
+const funnelSet = [
+  joined, dispClosed, dispNoAgent, dispFailed, dispMissed, dispUnneeded,
+  dispThreeThenJoin, csatNoNeverTyped, supportOffer, offerAfterHours,
+];
+const funnelSum = summarize(funnelSet);
+assert.ok(funnelSum.funnel.agentJoined <= funnelSum.funnel.requested);
+assert.ok(funnelSum.funnel.requested <= funnelSum.funnel.needed + funnelSum.funnel.unneededRequestedChats);
+assert.equal(funnelSum.funnel.didntHappen, funnelSum.funnel.neededOrRequested - funnelSum.funnel.agentJoined);
+assert.equal(
+  funnelSum.funnel.didntHappenRows.reduce((n, r) => n + r.chats, 0),
+  funnelSum.funnel.neededOrRequested - funnelSum.funnel.agentJoined,
+);
+const dashHappened = dashboardKpis(funnelSet);
+assert.equal(dashHappened.agentHandoff, funnelSet.filter((c) => c.disposition && c.disposition.happened).length);
+
+assert.equal(outcomeLabel({ hasEval: true, outcome: 'resolved', disposition: { happened: true } }), 'Agent joined');
+assert.equal(outcomeLabel({ hasEval: true, outcome: 'resolved', disposition: { happened: false } }), 'Resolved by bot');
+assert.equal(outcomeLabel({ hasEval: true, outcome: 'partially_resolved', disposition: { happened: false } }), 'Partly resolved by bot');
+assert.equal(outcomeLabel({ hasEval: true, outcome: 'no_query', disposition: { happened: false } }), 'No query');
+assert.equal(outcomeLabel({ hasEval: true, outcome: 'unresolved', disposition: { happened: false } }), 'Not resolved');
+assert.equal(outcomeLabel({ hasEval: true, outcome: 'handed_off', disposition: { happened: false } }), 'Not resolved: handoff didn\'t happen');
+assert.equal(outcomeLabel({ hasEval: true, outcome: 'handoff_closed_hours', disposition: { happened: false } }), 'Not resolved: handoff didn\'t happen');
+assert.equal(outcomeLabel({ hasEval: false, outcome: 'handed_off', disposition: { happened: false } }), 'Not evaluated');
 
 console.log('All synthetic handoff, flow-rule and agent CSAT tests passed.');

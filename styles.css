@@ -95,7 +95,8 @@ h3 { font-size: 14px; font-weight: 650; }
 .btn.danger { color: var(--critical); }
 .btn:disabled { opacity: 0.5; cursor: default; }
 
-main { padding: 20px 24px 60px; max-width: 1400px; margin: 0 auto; }
+main { padding: 20px 24px 40px; max-width: 1400px; margin: 0 auto; }
+.page-foot { text-align: center; padding: 8px 24px 20px; font-size: 11px; color: var(--muted); }
 .section { margin-top: 24px; }
 .section-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin-bottom: 10px; flex-wrap: wrap; }
 .card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--shadow); }
