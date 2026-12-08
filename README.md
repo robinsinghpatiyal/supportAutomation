@@ -5,7 +5,7 @@ A small web app for the support team to audit Apna Expert (support bot) chats fr
 - Drop a MongoDB export (JSON/NDJSON) or a transcripts CSV downloaded from BlueMachines and it shows 9 audit queues, headline numbers, and every chat with its transcript and the evaluator's turn-by-turn notes.
 - The **Dashboard** tab is the reporting view: total handled, agent handoff, bot-resolved, OOO chats, bot-resolved chats where a human was asked for but no agent joined, and bot CSAT sent/Yes/No split by inactivity timer vs after the query was addressed. CSAT tiles include chats where a CSAT No then brought an agent. By-day table and CSV.
 - The **Transcript generator** tab lists every loaded chat with user/conversation filters, handoff and CSAT filters, sorting, a formatted transcript view, and individual or bulk plain-text downloads.
-- The **Agent CSAT** tab splits every BlueMachines human-support transcript into agent chats (one per handoff request) and shows, per agent and per day: chats credited and involved, outcomes, how often the feedback (CSAT) question was sent, exact Yes/No button answers (a Yes share only with at least 20 answers), coverage and not-asked reasons, chats where the agent asked for a Yes, quiet time before the question, employers who came back, and first-reply, handle and wait times. Typed replies after the question sit in their own column. Every agent chat is listed with the employer, agents, IST times and the answer text, with CSV downloads for the agent summary and the chat list. Click an agent's name to open their page with their numbers and every chat they were part of; each chat can show its agent messages in place.
+- The **Agent CSAT** tab splits every BlueMachines human-support transcript into agent chats (one per handoff request) and shows, per agent and per day: chats credited and involved, outcomes, how often the feedback (CSAT) question was sent, Yes/No answers from the button or a typed reply (a Yes share only with at least 20 answers), coverage and not-asked reasons, chats where the agent asked for a Yes, quiet time before the question, employers who came back, and first-reply, handle and wait times. Typed replies that are not yes/no sit in their own column (Typed something else). Every agent chat is listed with the employer, agents, IST times and the answer text, with CSV downloads for the agent summary and the chat list. Click an agent's name to open their page with their numbers and every chat they were part of; each chat can show its agent messages in place.
 - **Data never leaves the browser.** Files are read locally. Nothing is uploaded or stored on a server, so the Vercel deployment holds no chat data. Refreshing the tab clears the loaded chats.
 - No build step, no dependencies: plain HTML, CSS and JavaScript modules.
 
@@ -84,12 +84,20 @@ All thresholds, keyword lists and fixed bot lines are in **`js/config.js`**.
 | Engaged chats | Chats where the employer typed at least one message. Platform lines (timers, CSAT clicks, idle timeout) do not count |
 | Deflection | Engaged chats where no agent joined. Sub-line: share with no handoff requested, and share with an agent |
 | Handoffs | Requests in chats (bot tool call, CSAT No, or an unmatched agent session), how many happened (an agent joined), share in support hours, support closed, failed or dropped |
-| Bot CSAT | Yes share of platform "Was your query resolved?" answers from employers who typed, only when the view has at least 20 answers. Asked with no employer message is counted separately. Answer rate by trigger (after "ok" or timer), not sent because an earlier CSAT was unanswered, and answers after support was closed. The bot's own resolve question never counts |
-| Agent CSAT | Yes share of exact Yes/No button clicks after the feedback question, only when the view has at least 20 answers. Coverage, not-asked reasons, Yes split by whether the agent asked for a Yes, and median quiet time before the question |
+| Bot CSAT | Yes share of platform "Was your query resolved?" answers (button or typed), only when the view has at least 20 answers. Asked with no employer message is counted separately. Answer rate by trigger (after "ok" or timer), not sent because an earlier CSAT was unanswered, and answers after support was closed. The bot's own resolve question never counts |
+| Agent CSAT | Yes share of Yes/No answers after the feedback question (button or typed), only when the view has at least 20 answers. Coverage, not-asked reasons, Yes split by whether the agent asked for a Yes, and median quiet time before the question |
 | Avg conversation time | Average BlueMachines interaction duration where `durationSeconds` is available |
 | Avg bot score | 100 × sum of turn scores ÷ (5 × turns), averaged over evaluated chats |
 
 Handoff reasons, first match: CSAT No; anger or threat; refund or payment; asked for a person or a call; job stuck in review or not live (bot delay line); bot had no answer; answer did not help (skipped when the message has a job-review or candidate word); account change or hold; verification or documents; job stuck in review or not live (employer text); candidates or applications (or a pushback after the job tips); file or screenshot; something not working; plans or credits. If nothing matched and the last bot line was a which-job question or a connect, the employer message before it is classified with the same rules (shown as follow-up); if that is still not clear, the previous request's reason is used. Then the topic of the last bot reply or last apna_chat_query lookup (also follow-up); not clear.
+
+## CSAT
+
+Bot CSAT is the platform "Was your query resolved?" question. Agent CSAT is the `feedback_prompt` after a support agent resolves the chat. Each counts an answer whether the employer clicked Yes/No or typed it, and is shown as **one value** everywhere (filters, chat detail, Agent CSAT list, transcript generator, export).
+
+- **Button wins.** If a Yes/No click is in the same question window, that is the answer even if they also typed.
+- **Typed "ok" = Yes.** Whole-message yes also includes ok, okay, okk, k, done, solved, ho gaya, hogaya, thanks, thank you, thankyou, yes it is, yes done, plus the existing yes/y/haan/👍 list. No adds not solved, not done, still not, abhi bhi nahi, nahi hua hai, plus the existing no/nahi/not resolved list. Short messages (≤ 6 words) that start with a yes/no term, or that contain "not resolved", "not done", "still not", "nahi hua" or "nhi hua", also count. No is checked before yes, so "ok but not resolved" is No. Anything else is not an answer (the employer asked something else).
+- **Seven display values:** Yes · Yes (typed) · No · No (typed) · Asked, no answer · Asked, employer asked something else · Not asked. Filters for Yes/No match both button and typed.
 
 ## Where things are (for editing in Cursor)
 
@@ -98,6 +106,7 @@ Handoff reasons, first match: CSAT No; anger or threat; refund or payment; asked
 | `index.html` | Page shell and top bar |
 | `styles.css` | All styling; light and dark mode follow the system setting |
 | `js/config.js` | Thresholds, keyword lists, bot line patterns, queue names and rule text |
+| `js/csat.js` | Typed CSAT classifier and the seven display strings |
 | `js/versions.js` | Prompt version helper (`onOrAfter`) |
 | `js/data.js` | Reads exports and turns both record shapes into one conversation object |
 | `js/handoffs.js` | Handoff requests, results and reasons |

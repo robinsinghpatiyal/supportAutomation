@@ -9,8 +9,9 @@
 
 import { BOT_LINES, TEST_CONVERSATION_PATTERNS, TEST_USER_IDS, ANSWER_NO, ANSWER_YES, SUPPORT_HOURS_IST, PLATFORM_LINES } from './config.js';
 import { parseCSV } from './csv.js';
-import { agentSessions, chatCsat } from './agents.js';
+import { agentSessions, chatCsat, chatCsatSource, chatCsatState, chatCsatTypedText } from './agents.js';
 import { handoffRequests, deriveHandoffStatus } from './handoffs.js';
+import { classifyTypedCsat } from './csat.js';
 
 const ANSWER = { yes: ANSWER_YES, no: ANSWER_NO };
 
@@ -620,6 +621,7 @@ function fromRaw(rec) {
     handoffReason: str(hh.reason),
     agentJoined: yesNo(hh.agent_joined),
     resolvedByEmployer: str(rf.last_response),
+    resolutionFeedback: rf,
     evalCsat: csatFrom(ev && ev.csat, bm.csat),
     evalHandoffRequests: Array.isArray(hh.requests) ? hh.requests : [],
     jobCount: (() => { const n = Number(variables.jobCount); return Number.isFinite(n) ? n : null; })(),
@@ -707,6 +709,7 @@ function fromFlat(rec) {
     handoffReason: str(rec.handoff_reason),
     agentJoined: yesNo(rec.agent_joined),
     resolvedByEmployer: str(rec.resolved_by_employer),
+    resolutionFeedback: (meta.resolution_feedback && typeof meta.resolution_feedback === 'object') ? meta.resolution_feedback : {},
     evalCsat: csatFrom(meta.csat, rec.csat),
     evalHandoffRequests: Array.isArray((meta.human_handoff || {}).requests) ? meta.human_handoff.requests : [],
     jobCount: num(rec.job_count),
@@ -721,6 +724,47 @@ function fromFlat(rec) {
     humanSessionSeconds,
     raw: rec,
   };
+}
+
+// For each platform "Was your query resolved?" question: a button csat_answer in that
+// window wins; otherwise the first employer message before the next Bot line is classified.
+function applyBotCsatCapture(c) {
+  const msgs = c.messages || [];
+  const events = c.platformEvents || [];
+  const asked = events.filter((e) => e.kind === 'csat_asked');
+  const questions = asked.map((q, qi) => {
+    const start = q.index;
+    const end = qi + 1 < asked.length ? asked[qi + 1].index : msgs.length;
+    const button = events.find((e) => e.kind === 'csat_answer' && e.index > start && e.index < end);
+    if (button) return { state: button.answer, source: 'button', text: null };
+    let typed = null;
+    for (let i = start + 1; i < end; i++) {
+      const m = msgs[i];
+      if (m.speaker === 'Bot') break;
+      if (m.speaker === 'User') { typed = m; break; }
+    }
+    if (!typed) return { state: 'no_answer', source: null, text: null };
+    const classified = classifyTypedCsat(typed.text);
+    if (classified === 'yes' || classified === 'no') {
+      return { state: classified, source: 'typed', text: typed.text };
+    }
+    return { state: 'other', source: 'typed', text: typed.text };
+  });
+  const lastYn = [...questions].reverse().find((q) => q.state === 'yes' || q.state === 'no');
+  c.botCsat = lastYn ? lastYn.state : null;
+  c.botCsatSource = lastYn ? lastYn.source : null;
+  const rf = c.resolutionFeedback || {};
+  const evalSource = String(rf.answer_source || '').toLowerCase();
+  if (lastYn && (evalSource === 'button' || evalSource === 'typed')) c.botCsatSource = evalSource;
+  if (lastYn && lastYn.source === 'typed') c.botCsatTypedText = lastYn.text;
+  else if (!lastYn) {
+    const other = [...questions].reverse().find((q) => q.state === 'other');
+    c.botCsatTypedText = other ? other.text : null;
+  } else c.botCsatTypedText = null;
+  if (lastYn) c.botCsatState = lastYn.state;
+  else if (questions.some((q) => q.state === 'other')) c.botCsatState = 'other';
+  else if (questions.length) c.botCsatState = 'no_answer';
+  else c.botCsatState = 'not_asked';
 }
 
 // Derived facts used by the audit rules and the screens
@@ -832,8 +876,11 @@ function enrich(c) {
   c.supportAgents = [...new Set(c.agentSessions.flatMap((s) => s.agents))];
   c.csatAsked = c.agentSessions.reduce((t, s) => t + s.csatAsked, 0);
   c.agentCsat = chatCsat(c.agentSessions);
+  c.agentCsatSource = chatCsatSource(c.agentSessions);
+  c.agentCsatState = chatCsatState(c.agentSessions);
+  c.agentCsatTypedText = chatCsatTypedText(c.agentSessions);
   const botAnswers = c.platformEvents.filter((e) => e.kind === 'csat_answer');
-  c.botCsat = botAnswers.length ? botAnswers[botAnswers.length - 1].answer : null;
+  applyBotCsatCapture(c);
   c.botCsatAsked = c.platformEvents.filter((e) => e.kind === 'csat_asked').length;
   c.botCsatNoMessage = c.userMessages === 0 && (c.botCsatAsked > 0 || c.botCsat !== null);
   c.botCsatTrigger = botCsatTriggerFromTranscript(c);

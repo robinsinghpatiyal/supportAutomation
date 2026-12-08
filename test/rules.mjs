@@ -10,6 +10,7 @@ const { parseBlueMachinesExport, mergeConversations } = await import('../js/data
 const { runAudit } = await import('../js/audit.js');
 const { ANSWER_NO, TEST_USER_IDS, BOT_LINES } = await import('../js/config.js');
 const { agentSummary, csatCounts, csatDaily, csatShareLabel } = await import('../js/agents.js');
+const { classifyTypedCsat, csatDisplay } = await import('../js/csat.js');
 const { summarize, dashboardKpis, DASHBOARD_FIELDS } = await import('../js/metrics.js');
 const { handoffRequests } = await import('../js/handoffs.js');
 
@@ -591,7 +592,7 @@ assert.equal(second.customerMessages, 1);
 assert.equal(csatTwice.agentCsat, null);
 assert.equal(csatTwice.csatAsked, 1);
 
-// The button click is exactly "Yes" or "No". Any other text is a typed reply, not an answer.
+// The button click is exactly "Yes" or "No". Typed yes/no (including "ok") also counts.
 const answerOf = (text) => makeChat({
   parts: ['User: connect me to support', toolBlock('Request sent')],
   humanTranscript: human([
@@ -603,14 +604,20 @@ const answerOf = (text) => makeChat({
   ]),
 }).agentSessions[0];
 assert.equal(answerOf('No').csatAnswer, 'no');
+assert.equal(answerOf('No').csatAnswerSource, 'button');
 assert.equal(answerOf('Yes').csatAnswer, 'yes');
-assert.equal(answerOf('yes').csatAnswer, 'no_answer');
+assert.equal(answerOf('Yes').csatAnswerSource, 'button');
+assert.equal(answerOf('yes').csatAnswer, 'yes');
+assert.equal(answerOf('yes').csatAnswerSource, 'typed');
 assert.equal(answerOf('yes').csatTypedText, 'yes');
-assert.equal(answerOf('Not resolved').csatAnswer, 'no_answer');
+assert.equal(answerOf('yes').csatAnswerText, 'yes');
+assert.equal(answerOf('Not resolved').csatAnswer, 'no');
+assert.equal(answerOf('Not resolved').csatAnswerSource, 'typed');
 assert.equal(answerOf('Not resolved').csatTypedText, 'Not resolved');
-assert.equal(answerOf('ok thanks').csatAnswer, 'no_answer');
+assert.equal(answerOf('ok thanks').csatAnswer, 'yes');
+assert.equal(answerOf('ok thanks').csatAnswerSource, 'typed');
 assert.equal(answerOf('ok thanks').csatTypedText, 'ok thanks');
-assert.equal(answerOf('ok thanks').csatAnswerText, null);
+assert.equal(answerOf('ok thanks').csatAnswerText, 'ok thanks');
 
 const typedThenYes = makeChat({
   parts: ['User: connect me to support', toolBlock('Request sent')],
@@ -1291,5 +1298,143 @@ topicChat.evalHandoffRequests = [{ turn: 1, source: 'bot', reason: 'refund_payme
 assert.equal(handoffRequests(topicChat)[0].topic, 'Payment or refund');
 topicChat.evalHandoffRequests = [{ turn: 1, source: 'bot', reason: 'asked_for_person', topic: 'job_posting' }];
 assert.equal(handoffRequests(topicChat)[0].topic, 'Job posting');
+
+// ---------- Phase 2: CSAT from button or typed reply ----------
+const botCsatParts = (afterQuestion) => [
+  'User: How many credits do I have?',
+  'AI agent: You have 10 job posting credits.',
+  'AI agent: Was your query resolved?',
+  'User: CSAT question asked: Was your query resolved?',
+  ...afterQuestion,
+];
+
+const botTypedYes = v124({ parts: botCsatParts(['User: yes']) });
+assert.equal(botTypedYes.botCsat, 'yes');
+assert.equal(botTypedYes.botCsatSource, 'typed');
+assert.equal(botTypedYes.botCsatState, 'yes');
+assert.equal(botTypedYes.botCsatTypedText, 'yes');
+
+const botTypedOk = v124({ parts: botCsatParts(['User: Ok']) });
+assert.equal(botTypedOk.botCsat, 'yes');
+assert.equal(botTypedOk.botCsatSource, 'typed');
+assert.equal(botTypedOk.botCsatState, 'yes');
+
+const botTypedNo = v124({ parts: botCsatParts(['User: no']) });
+assert.equal(botTypedNo.botCsat, 'no');
+assert.equal(botTypedNo.botCsatSource, 'typed');
+assert.equal(botTypedNo.botCsatState, 'no');
+
+const botTypedOther = v124({ parts: botCsatParts(['User: I need refund status?']) });
+assert.equal(botTypedOther.botCsat, null);
+assert.equal(botTypedOther.botCsatState, 'other');
+assert.equal(botTypedOther.botCsatTypedText, 'I need refund status?');
+
+const botTypedHinglish = v124({ parts: botCsatParts(['User: Company profile mujhe change Krna h']) });
+assert.equal(botTypedHinglish.botCsat, null);
+assert.equal(botTypedHinglish.botCsatState, 'other');
+
+const botButtonWins = v124({
+  parts: botCsatParts([
+    'User: Yes',
+    'User: CSAT answered: YES (POSITIVE)',
+    'User: YES',
+  ]),
+});
+assert.equal(botButtonWins.botCsat, 'yes');
+assert.equal(botButtonWins.botCsatSource, 'button');
+assert.equal(botButtonWins.botCsatState, 'yes');
+
+const botNoAnswer = v124({ parts: botCsatParts([]) });
+assert.equal(botNoAnswer.botCsat, null);
+assert.equal(botNoAnswer.botCsatState, 'no_answer');
+
+const botNotAsked = v124({ parts: ['User: hello', 'AI agent: Hi there.'] });
+assert.equal(botNotAsked.botCsat, null);
+assert.equal(botNotAsked.botCsatState, 'not_asked');
+
+const botLastWins = v124({
+  parts: [
+    'User: How many credits do I have?',
+    'AI agent: You have 10 job posting credits.',
+    'AI agent: Was your query resolved?',
+    'User: CSAT question asked: Was your query resolved?',
+    'User: no',
+    'AI agent: Was your query resolved?',
+    'User: CSAT question asked: Was your query resolved?',
+    'User: Yes',
+    'User: CSAT answered: YES (POSITIVE)',
+  ],
+});
+assert.equal(botLastWins.botCsat, 'yes');
+assert.equal(botLastWins.botCsatSource, 'button');
+assert.equal(botLastWins.botCsatState, 'yes');
+
+const agentTypedNo = makeChat({
+  parts: ['User: connect me to support', toolBlock('Request sent')],
+  humanTranscript: human([
+    ['06:00:00', 'agent_handoff.requested'],
+    ['06:00:30', 'Gul Khan EXT (Agent): Done from our side.'],
+    ['06:01:00', 'agent_handoff.resolved'],
+    ['06:01:00', 'agent_handoff.feedback_prompt'],
+    ['06:01:10', 'Customer: refund not done yet'],
+  ]),
+}).agentSessions[0];
+assert.equal(agentTypedNo.csatAnswer, 'no');
+assert.equal(agentTypedNo.csatAnswerSource, 'typed');
+assert.equal(agentTypedNo.csatAnswerText, 'refund not done yet');
+assert.equal(agentTypedNo.csatAnswerSeconds, 10);
+
+const agentButtonYes = makeChat({
+  parts: ['User: connect me to support', toolBlock('Request sent')],
+  humanTranscript: human([
+    ['06:00:00', 'agent_handoff.requested'],
+    ['06:00:30', 'Gul Khan EXT (Agent): Done from our side.'],
+    ['06:01:00', 'agent_handoff.resolved'],
+    ['06:01:00', 'agent_handoff.feedback_prompt'],
+    ['06:01:10', 'Customer: Yes'],
+  ]),
+}).agentSessions[0];
+assert.equal(agentButtonYes.csatAnswer, 'yes');
+assert.equal(agentButtonYes.csatAnswerSource, 'button');
+
+const agentTypedOther = makeChat({
+  parts: ['User: connect me to support', toolBlock('Request sent')],
+  humanTranscript: human([
+    ['06:00:00', 'agent_handoff.requested'],
+    ['06:00:30', 'Gul Khan EXT (Agent): Done from our side.'],
+    ['06:01:00', 'agent_handoff.resolved'],
+    ['06:01:00', 'agent_handoff.feedback_prompt'],
+    ['06:01:10', 'Customer: can you call me'],
+  ]),
+}).agentSessions[0];
+assert.equal(agentTypedOther.csatAnswer, 'other');
+assert.equal(agentTypedOther.csatTypedText, 'can you call me');
+
+const agentReceiptOnly = makeChat({
+  parts: ['User: connect me to support', toolBlock('Request sent')],
+  humanTranscript: human([
+    ['06:00:00', 'agent_handoff.requested'],
+    ['06:00:30', 'Gul Khan EXT (Agent): Done from our side.'],
+    ['06:01:00', 'agent_handoff.resolved'],
+    ['06:01:00', 'agent_handoff.feedback_prompt'],
+    ['06:01:10', 'Customer: {delivery=ACCEPTED, policy=ALLOW, source=RELAY}'],
+  ]),
+}).agentSessions[0];
+assert.equal(agentReceiptOnly.csatAnswer, 'no_answer');
+assert.equal(agentReceiptOnly.csatTypedText, null);
+
+assert.equal(classifyTypedCsat('ok thanks'), 'yes');
+assert.equal(classifyTypedCsat('ok but not resolved'), 'no');
+assert.equal(classifyTypedCsat('nahi hua'), 'no');
+assert.equal(classifyTypedCsat('what time my job post will get approved'), null);
+assert.equal(classifyTypedCsat('👍'), 'yes');
+
+assert.equal(csatDisplay('yes', 'button'), 'Yes');
+assert.equal(csatDisplay('yes', 'typed'), 'Yes (typed)');
+assert.equal(csatDisplay('no', 'button'), 'No');
+assert.equal(csatDisplay('no', 'typed'), 'No (typed)');
+assert.equal(csatDisplay('no_answer', null), 'Asked, no answer');
+assert.equal(csatDisplay('other', 'typed'), 'Asked, employer asked something else');
+assert.equal(csatDisplay('not_asked', null), 'Not asked');
 
 console.log('All synthetic handoff, flow-rule and agent CSAT tests passed.');

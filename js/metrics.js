@@ -24,7 +24,7 @@ export function summarize(convs) {
   const failedOrDropped = reqs.filter((r) => ['freshchat_failed', 'no_agent', 'employer_left', 'not_sent'].includes(r.result));
   const inHours = convs.reduce((n, c) => n + ((c.handoffRequests || []).length && c.inSupportHours ? (c.handoffRequests || []).length : 0), 0);
 
-  const typedBotAnswers = engaged.filter((c) => !c.botCsatNoMessage && (c.botCsat === 'yes' || c.botCsat === 'no'));
+  const botAnswersFromEngaged = engaged.filter((c) => !c.botCsatNoMessage && (c.botCsat === 'yes' || c.botCsat === 'no'));
   const botAskedTyped = engaged.filter((c) => !c.botCsatNoMessage && (c.botCsatAsked > 0 || c.botCsat !== null));
   const botAskedNoMsg = convs.filter((c) => c.botCsatNoMessage);
   const afterAckAsked = engaged.filter((c) => c.botCsatTrigger === 'after_ack' && !c.botCsatNoMessage);
@@ -74,21 +74,22 @@ export function summarize(convs) {
     handoffFailedOrDropped: failedOrDropped.length,
     botCsatAsked: botAskedTyped.length,
     botCsatAskedNoMessage: botAskedNoMsg.length,
-    botCsatAnswered: typedBotAnswers.length,
-    botCsatYes: typedBotAnswers.filter((c) => c.botCsat === 'yes').length,
-    botCsatNo: typedBotAnswers.filter((c) => c.botCsat === 'no').length,
-    botCsatYesPct: typedBotAnswers.length >= THRESHOLDS.minCsatAnswers
-      ? pct(typedBotAnswers.filter((c) => c.botCsat === 'yes').length, typedBotAnswers.length) : null,
+    botCsatAnswered: botAnswersFromEngaged.length,
+    botCsatTyped: botAnswersFromEngaged.filter((c) => c.botCsatSource === 'typed').length,
+    botCsatYes: botAnswersFromEngaged.filter((c) => c.botCsat === 'yes').length,
+    botCsatNo: botAnswersFromEngaged.filter((c) => c.botCsat === 'no').length,
+    botCsatYesPct: botAnswersFromEngaged.length >= THRESHOLDS.minCsatAnswers
+      ? pct(botAnswersFromEngaged.filter((c) => c.botCsat === 'yes').length, botAnswersFromEngaged.length) : null,
     botCsatYesShareLabel: csatShareLabel(
-      typedBotAnswers.filter((c) => c.botCsat === 'yes').length,
-      typedBotAnswers.filter((c) => c.botCsat === 'no').length,
+      botAnswersFromEngaged.filter((c) => c.botCsat === 'yes').length,
+      botAnswersFromEngaged.filter((c) => c.botCsat === 'no').length,
     ),
     botCsatAfterAckAsked: afterAckAsked.length,
     botCsatAfterAckAnswered: answered(afterAckAsked).length,
     botCsatTimerAsked: timerAsked.length,
     botCsatTimerAnswered: answered(timerAsked).length,
     botCsatNotSentEarlier: convs.filter((c) => c.botCsatNotSentEarlier > 0).length,
-    botCsatAfterClosed: typedBotAnswers.filter((c) => c.botCsatAfterClosed).length,
+    botCsatAfterClosed: botAnswersFromEngaged.filter((c) => c.botCsatAfterClosed).length,
     explicitResolvedPct: pct(engaged.filter(explicitlyResolved).length, engaged.length),
     avgConversationSeconds: avg(convs.map((c) => c.durationSeconds).filter((x) => x !== null)),
     avgBotScorePct: avg(evaluated.map((c) => c.botScorePct).filter((x) => x !== null)),
@@ -169,17 +170,17 @@ export const DASHBOARD_FIELDS = [
   { key: 'csatSentOnResolved', csv: 'bot_resolved_csat_sent_on_resolved', group: 'sent', short: 'Sent resolved', label: 'BOT resolved · CSAT sent · on resolved',
     help: 'CSAT sent after the query was addressed (request_csat after an acknowledgement).' },
   { key: 'csatYes', csv: 'bot_resolved_csat_yes_total', group: 'yes', short: 'Yes', label: 'BOT resolved · CSAT Yes Total',
-    help: 'Bot-handled chats where the employer selected Yes.' },
+    help: 'Bot-handled chats where the employer selected Yes. Includes answers typed instead of clicked.' },
   { key: 'csatYesInactive', csv: 'bot_resolved_csat_yes_inactive', group: 'yes', short: 'Yes inactive', label: 'BOT resolved · CSAT Yes · Inactive',
-    help: 'Yes on an inactivity CSAT question.' },
+    help: 'Yes on an inactivity CSAT question. Includes answers typed instead of clicked.' },
   { key: 'csatYesOnResolved', csv: 'bot_resolved_csat_yes_on_resolved', group: 'yes', short: 'Yes resolved', label: 'BOT resolved · CSAT Yes · on resolved',
-    help: 'Yes on a CSAT question sent after the bot addressed the query.' },
+    help: 'Yes on a CSAT question sent after the bot addressed the query. Includes answers typed instead of clicked.' },
   { key: 'csatNo', csv: 'bot_resolved_csat_no_total', group: 'no', short: 'No', label: 'BOT resolved · CSAT No Total',
-    help: 'Bot-handled chats where the employer selected No, including those where that No then brought an agent.' },
+    help: 'Bot-handled chats where the employer selected No, including those where that No then brought an agent. Includes answers typed instead of clicked.' },
   { key: 'csatNoInactive', csv: 'bot_resolved_csat_no_inactive', group: 'no', short: 'No inactive', label: 'BOT resolved · CSAT No · Inactive',
-    help: 'No on an inactivity CSAT question.' },
+    help: 'No on an inactivity CSAT question. Includes answers typed instead of clicked.' },
   { key: 'csatNoOnResolved', csv: 'bot_resolved_csat_no_on_resolved', group: 'no', short: 'No resolved', label: 'BOT resolved · CSAT No · on resolved',
-    help: 'No on a CSAT question sent after the bot addressed the query.' },
+    help: 'No on a CSAT question sent after the bot addressed the query. Includes answers typed instead of clicked.' },
 ];
 
 export const DASHBOARD_GROUPS = [
