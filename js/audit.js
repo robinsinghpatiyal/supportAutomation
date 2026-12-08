@@ -596,8 +596,8 @@ const RULES = {
       for (const turn of c.turns || []) {
         const tags = (turn.tags || []).map((t) => String(t).toUpperCase());
         if (!tags.includes('AFTER_HOURS_WRONG')) continue;
-        reasons.push(`Support offer outside support hours: "${snip(turn.botOutput || '')}"`);
-        alert ||= 'Support offer outside support hours';
+        reasons.push(`Out-of-hours rule broken (evaluator): "${snip(turn.botOutput || '')}"`);
+        alert ||= 'Out-of-hours rule broken';
       }
     } else if (c.timeIST && !c.inSupportHours) {
       c.messages.forEach((m) => {

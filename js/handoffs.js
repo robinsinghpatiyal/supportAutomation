@@ -652,7 +652,7 @@ export function buildDisposition(c) {
   else if (missedTurns.length) requested = 'needed_not_requested';
   else requested = 'not_needed';
 
-  const agentRequestCat = !!(c.audit && c.audit.agent_request);
+  const agentRequestCat = !c.hasEval && !!(c.audit && c.audit.agent_request);
   let needed;
   if (reqs.some((r) => r.trigger === 'asked_for_person' || r.trigger === 'csat_no') || agentRequestCat) {
     needed = 'employer_asked';
@@ -669,6 +669,7 @@ export function buildDisposition(c) {
     if (requested === 'needed_not_requested') notHappenedReason = 'needed_not_requested';
     else if (requested === 'said_connecting_only') notHappenedReason = 'said_connecting_only';
     else if (reqs.length) notHappenedReason = reqs[reqs.length - 1].notHappenedReason;
+    else if (needed !== 'not_needed') notHappenedReason = 'needed_not_requested';
   }
 
   const oooFromReqs = reqs.filter((r) => r.source === 'bot').map((r) => r.oooHandling);

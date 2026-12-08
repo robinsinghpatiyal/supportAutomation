@@ -86,16 +86,6 @@ export function summarize(convs) {
       chats: engaged.filter((c) => disp(c).oooHandling === key).length,
     })).filter((r) => r.chats);
 
-  const resultRows = didntHappenRows.map((r) => ({ key: r.key, label: r.label, requests: r.chats, share: pct(r.chats, didntHappenChats.length) }));
-  const reasonRows = topicRows.map((r) => ({
-    key: r.topic,
-    label: r.topic,
-    requests: r.chats,
-    agentJoined: 0,
-    supportClosed: 0,
-    anger: r.anger,
-  }));
-
   const categoryCounts = {};
   const categoryAlerts = {};
   for (const cat of CATEGORIES) {
@@ -163,8 +153,6 @@ export function summarize(convs) {
     agentCsat,
     agentCsatGiven: agentCsat.answered,
     flagged: convs.filter((c) => c.categories.length).length,
-    handoffResultRows: resultRows,
-    handoffReasonRows: reasonRows,
     categoryCounts,
     categoryAlerts,
   };

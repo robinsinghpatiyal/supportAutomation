@@ -412,7 +412,8 @@ const evalOfferTagged = makeChat({
     tags: ['AFTER_HOURS_WRONG'],
   }],
 });
-assert.match(evalOfferTagged.audit.flow_checks.reasons.join(' '), /Support offer outside support hours/);
+assert.match(evalOfferTagged.audit.flow_checks.reasons.join(' '), /Out-of-hours rule broken \(evaluator\)/);
+assert.equal(evalOfferTagged.audit.flow_checks.alert, 'Out-of-hours rule broken');
 const evalOfferOooNoTag = makeChat({
   interactionDate: EVENING,
   parts: ['User: can i login using my mail id', `${S88} Would you like to connect with our support team?`],
@@ -424,6 +425,39 @@ const evalOfferOooNoTag = makeChat({
   }],
 });
 assert.doesNotMatch(evalOfferOooNoTag.audit.flow_checks?.reasons.join(' ') || '', /Support offer outside support hours/);
+
+const evalPlansCallback = makeChat({
+  parts: [
+    'User: please call me about the premium plan',
+    'AI agent: Thank you! Our sales team will reach out to you within 24 hours.',
+  ],
+  evaluationTurns: [{
+    turn: 1,
+    user_input: 'please call me about the premium plan',
+    bot_output: 'Thank you! Our sales team will reach out to you within 24 hours.',
+    tags: [],
+  }],
+});
+assert.ok(evalPlansCallback.hasEval);
+assert.ok(evalPlansCallback.audit.agent_request);
+assert.equal(evalPlansCallback.disposition.needed, 'not_needed');
+assert.equal(evalPlansCallback.disposition.happened, false);
+assert.equal(evalPlansCallback.disposition.notHappenedReason, null);
+
+const evalCustomerCare = makeChat({
+  parts: [
+    'User: how do I contact customer care',
+    'AI agent: You can email us at employersupport@apna.co and the team will get back to you.',
+  ],
+  evaluationTurns: [{
+    turn: 1,
+    user_input: 'how do I contact customer care',
+    bot_output: 'You can email us at employersupport@apna.co and the team will get back to you.',
+    tags: [],
+  }],
+});
+assert.ok(evalCustomerCare.audit.agent_request);
+assert.equal(evalCustomerCare.disposition.needed, 'not_needed');
 
 // "please call me" right after the Sales line gets the Sales call answer: a lead, not a missed handoff
 const salesCallQuestion = makeChat({
@@ -1720,5 +1754,12 @@ assert.equal(outcomeLabel({ hasEval: true, outcome: 'unresolved', disposition: {
 assert.equal(outcomeLabel({ hasEval: true, outcome: 'handed_off', disposition: { happened: false } }), 'Not resolved: handoff didn\'t happen');
 assert.equal(outcomeLabel({ hasEval: true, outcome: 'handoff_closed_hours', disposition: { happened: false } }), 'Not resolved: handoff didn\'t happen');
 assert.equal(outcomeLabel({ hasEval: false, outcome: 'handed_off', disposition: { happened: false } }), 'Not evaluated');
+
+for (const c of [...funnelSet, evalPlansCallback, evalCustomerCare, evalOfferTagged, dispLeft, dispNotSent, dispWaiting]) {
+  const d = c.disposition || {};
+  if (d.needed && d.needed !== 'not_needed' && !d.happened) {
+    assert.ok(d.notHappenedReason, `needed and not happened with no notHappenedReason (${c.id})`);
+  }
+}
 
 console.log('All synthetic handoff, flow-rule and agent CSAT tests passed.');
