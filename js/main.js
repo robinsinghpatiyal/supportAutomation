@@ -930,7 +930,7 @@ function exportCSV(rows) {
     'bot_csat', 'bot_csat_trigger', 'bot_csat_after_closed', 'agent_csat', 'handoff_requests', 'handoff_happened', 'handoff_results', 'handoff_reasons', 'anger_flag',
     'support_agents', 'csat_asked', 'audit_queues', 'needs_check', 'reasons', 'escalation_note', 'summary', 'transcript',
     'disp_needed', 'disp_requested', 'disp_happened', 'disp_why', 'disp_not_happened', 'disp_ooo_handling',
-    'disp_missed_count', 'disp_unneeded_requests'];
+    'disp_missed_count', 'disp_unneeded_requests', 'disp_topic_source'];
   const dash = (v) => (v === null || v === undefined || v === '' ? '—' : v);
   const data = rows.map((c) => [
     c.id, c.dateIST, c.timeIST, c.durationSeconds, c.userName, c.phoneNumber, c.apnaEmployerId, c.companyName, c.entryPage, c.primaryIntent,
@@ -955,6 +955,9 @@ function exportCSV(rows) {
     dash(OOO_HANDLING_LABEL[(c.disposition || {}).oooHandling]),
     (c.disposition || {}).missedCount || 0,
     (c.disposition || {}).unneededRequests || 0,
+    (c.handoffRequests || []).length
+      ? (c.handoffRequests || []).map((r) => r.topicSource || 'none').join('; ')
+      : '—',
   ]);
   const cat = state.filters.cat ? `-${state.filters.cat}` : '';
   download(`apna-expert-audit${cat}-${istToday()}.csv`, toCSV([head, ...data]));

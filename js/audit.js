@@ -222,7 +222,7 @@ const wordsIn = (text) => String(text || '').toLowerCase().match(/[a-z]+/g) || [
 const hasDevanagari = (text) => /[ऀ-ॿ]/.test(String(text || ''));
 const onlyNumberLinkOrId = (text) => /^\s*(?:\d+|https?:\/\/\S+|www\.\S+|[a-f\d]{12,}|[a-z]*\d[\w-]*)\s*$/i.test(text);
 // Same reading as the bot prompt: Devanagari or a clear Hindi word makes an employer message Hinglish
-const employerIsHinglish = (text) => hasDevanagari(text) || wordsIn(text).some((word) => EMPLOYER_HINDI_SET.has(word));
+export const employerIsHinglish = (text) => hasDevanagari(text) || wordsIn(text).some((word) => EMPLOYER_HINDI_SET.has(word));
 const botIsHinglish = (text) => hasDevanagari(text) || new Set(wordsIn(text).filter((word) => BOT_HINDI_SET.has(word))).size >= 2;
 // "ok", "ye", "haan ji", "?", an emoji, a number or an attachment: keeps the language of the bot's previous reply
 const isShortReply = (text) => ATTACHMENT_ONLY.test(text) || EMOJI_ONLY.test(text) || wordsIn(text).length <= 2;

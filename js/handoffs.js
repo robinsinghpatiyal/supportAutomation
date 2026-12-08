@@ -82,6 +82,16 @@ function botsAfter(messages, index) {
   return messages.slice(index + 1, nextEmployerIndex(messages, index)).filter((m) => m.speaker === 'Bot');
 }
 
+function botsRightAfter(messages, index) {
+  const out = [];
+  for (let i = index + 1; i < messages.length; i++) {
+    const speaker = messages[i].speaker;
+    if (speaker === 'User' || speaker === 'Platform') break;
+    if (speaker === 'Bot') out.push(messages[i]);
+  }
+  return out;
+}
+
 function queriesInTurn(c, index) {
   return (c.toolCalls || []).filter((call) => call.tool === 'apna_chat_query' && call.messageIndex === index);
 }
@@ -203,13 +213,79 @@ function evalRequestFor(c, req, prior = []) {
   return evalReqs.find((r) => Number(r.turn) === Number(turn)) || null;
 }
 
-function topicFor(evalReq, reason) {
+const TOPIC_KEYS = new Set([
+  'job_review', 'refund_payment', 'verification', 'candidates', 'plans', 'account', 'not_working', 'file',
+]);
+
+const INTENT_TO_TOPIC = {
+  job_status: 'job_review',
+  job_not_live_payment: 'job_review',
+  refund: 'refund_payment',
+  payment_failed: 'refund_payment',
+  invoice_gst: 'refund_payment',
+  verification_documents: 'verification',
+  kyc_otp: 'verification',
+  applications_or_performance: 'candidates',
+  database_unlock: 'candidates',
+  plans_pricing: 'plans',
+  credits_balance: 'plans',
+  account_or_profile: 'account',
+  account_suspended: 'account',
+  job_posting: 'job_posting',
+  job_edit_or_manage: 'job_posting',
+};
+
+function topicLabel(key) {
+  if (!key) return 'Other';
+  return HANDOFF_TOPIC_LABEL[key] || HANDOFF_TOPIC_LABEL[String(key).toLowerCase().replace(/\s+/g, '_')] || 'Other';
+}
+
+function topicKeyFromEmployerText(text) {
+  if (!text) return null;
+  if (HANDOFF_REASON_RES.refundPayment.test(text)) return 'refund_payment';
+  if (HANDOFF_REASON_RES.account.test(text)) return 'account';
+  if (HANDOFF_REASON_RES.verification.test(text)) return 'verification';
+  if (HANDOFF_REASON_RES.jobReviewText.test(text)) return 'job_review';
+  if (HANDOFF_REASON_RES.jobReviewFollowup.test(text) && /live|review|post|activat/i.test(text)) return 'job_review';
+  if (HANDOFF_REASON_RES.candidateWords.test(text)) return 'candidates';
+  if (HANDOFF_REASON_RES.attachedFile.test(text)) return 'file';
+  if (HANDOFF_REASON_RES.notWorking.test(text) || HANDOFF_REASON_RES.activateDatabase.test(text)) return 'not_working';
+  if (HANDOFF_REASON_RES.plans.test(text)) return 'plans';
+  return null;
+}
+
+function topicFromConversation(c, req) {
+  const own = topicKeyFromEmployerText(req.employerText || '');
+  if (own) return own;
+  for (const text of prevEmployerTexts(c.messages, req.messageIndex, 2)) {
+    const key = topicKeyFromEmployerText(text);
+    if (key) return key;
+  }
+  const ctx = reasonFromContext(
+    lastBotBefore(c.messages, req.messageIndex)?.text || '',
+    lastLookupIntent(c, req.messageIndex),
+  );
+  return TOPIC_KEYS.has(ctx) ? ctx : null;
+}
+
+function resolveTopic(c, req, evalReq) {
   const raw = evalReq && evalReq.topic;
   if (raw) {
     const key = String(raw).trim();
-    return HANDOFF_TOPIC_LABEL[key] || HANDOFF_TOPIC_LABEL[key.toLowerCase().replace(/\s+/g, '_')] || 'Other';
+    if (key && key.toLowerCase() !== 'other') {
+      const label = topicLabel(key);
+      if (label !== 'Other') return { topic: label, source: 'evaluator' };
+    }
   }
-  return HANDOFF_TOPIC_LABEL[reason] || 'Other';
+  if (req.trigger === 'bot_rule') {
+    const label = topicLabel(req.reason);
+    return { topic: label, source: label === 'Other' ? 'none' : 'conversation' };
+  }
+  const fromConv = topicFromConversation(c, req);
+  if (fromConv) return { topic: topicLabel(fromConv), source: 'conversation' };
+  const fromIntent = INTENT_TO_TOPIC[String(c.primaryIntent || '').toLowerCase()];
+  if (fromIntent) return { topic: topicLabel(fromIntent), source: 'intent' };
+  return { topic: 'Other', source: 'none' };
 }
 
 export function reasonFor(c, req, prior = []) {
@@ -405,7 +481,7 @@ function oooHandlingFor(c, req, evalReq) {
   if (req.source !== 'bot' || req.notHappenedReason !== 'support_closed') return null;
   const evalOoo = evalReq && evalReq.ooo_message;
   if (evalOoo) return OOO_EVAL_MAP[evalOoo] || (OOO_WORST.includes(evalOoo) ? evalOoo : 'other_reply');
-  const bots = botsAfter(c.messages, req.messageIndex);
+  const bots = botsRightAfter(c.messages, req.messageIndex);
   if (!bots.length) return 'missing_message';
   if (bots.some((m) => BOT_LINES.hold.test(m.text || '') || BOT_LINES.holdLong.test(m.text || ''))) return 'join_line_instead';
   if (bots.some((m) => PLATFORM_LINES.closedAfterCsat.test(m.text || ''))) return 'raw_platform_text';
@@ -445,12 +521,15 @@ function finishRequest(c, raw, session, no, prior = []) {
   if (evalReq && evalReq.after_own_csat) req.afterOwnCsat = true;
   req.reason = reasonFor(c, req, prior);
   req.reasonLabel = (HANDOFF_REASONS.find((r) => r.key === req.reason) || {}).label || req.reason;
-  req.topic = topicFor(evalReq, req.reason);
-  req.happened = !!(session && (session.humanActiveAt || session.agentMessages > 0 || session.outcome === 'resolved'));
+  req.trigger = TRIGGER_FROM_REASON[req.reason] || 'bot_rule';
+  const topic = resolveTopic(c, req, evalReq);
+  req.topic = topic.topic;
+  req.topicSource = topic.source;
+  req.happened = !!(session && (session.humanActiveAt || session.agentMessages > 0 || session.outcome === 'resolved'))
+    || req.result === 'agent_joined';
   req.notHappenedReason = (req.happened || req.result === 'agent_joined')
     ? null
     : (NOT_HAPPENED_FROM_RESULT[req.result] || 'other');
-  req.trigger = TRIGGER_FROM_REASON[req.reason] || 'bot_rule';
   req.needed = neededFor(c, req, evalReq);
   req.oooHandling = oooHandlingFor(c, req, evalReq);
   return req;
@@ -583,7 +662,7 @@ export function buildDisposition(c) {
     needed = 'not_needed';
   }
 
-  const happened = reqs.some((r) => r.happened);
+  const happened = reqs.some((r) => r.happened) || (!reqs.length && c.handoffStatus === 'agent_joined');
   const whyRequested = reqs.map((r) => ({ topic: r.topic, trigger: r.trigger, anger: !!r.anger }));
   let notHappenedReason = null;
   if (!happened) {

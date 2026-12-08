@@ -6,8 +6,8 @@ const syntax = spawnSync(process.execPath, [join(dirname(fileURLToPath(import.me
 if (syntax.status !== 0) process.exit(syntax.status ?? 1);
 
 const { default: assert } = await import('node:assert/strict');
-const { parseBlueMachinesExport, mergeConversations } = await import('../js/data.js');
-const { runAudit } = await import('../js/audit.js');
+const { parseBlueMachinesExport, mergeConversations, normalize } = await import('../js/data.js');
+const { runAudit, employerIsHinglish } = await import('../js/audit.js');
 const { ANSWER_NO, TEST_USER_IDS, BOT_LINES } = await import('../js/config.js');
 const { agentSummary, csatCounts, csatDaily, csatShareLabel } = await import('../js/agents.js');
 const { classifyTypedCsat, csatDisplay } = await import('../js/csat.js');
@@ -1603,5 +1603,70 @@ const dispThreeThenJoin = makeChat({
 assert.equal(dispThreeThenJoin.handoffRequests.length, 4);
 assert.equal(dispThreeThenJoin.disposition.happened, true);
 assert.equal(dispThreeThenJoin.disposition.notHappenedReason, null);
+
+// ---------- Phase 3.1: OOO window, Hinglish, topic fallback, happened without sessions ----------
+const oooWindowStopsAtPlatform = makeChat({
+  parts: [
+    'User: connect me to support',
+    toolBlock(CLOSED_OUTPUT),
+    GATE,
+    'User: Inactivity timer: CSAT_QUESTION after 300s of silence',
+    'AI agent: Was your query resolved?',
+    'User: CSAT question asked: Was your query resolved?',
+    'User: No',
+    'User: CSAT answered: NO (NEGATIVE)',
+    'AI agent: Sorry about that. Let me connect you with our support team.',
+    'AI agent: Human support is closed right now and reopens at 9:00 AM',
+  ],
+});
+assert.equal(oooWindowStopsAtPlatform.handoffRequests.find((r) => r.source === 'bot').oooHandling, 'correct');
+
+assert.equal(employerIsHinglish('Name v hata do'), true);
+assert.equal(employerIsHinglish('this issue by you i edit'), false);
+
+const angerJobReviewTopic = makeChat({
+  parts: ['User: ABHI TAK LIVE KYU NAHI HUI POST', toolBlock('Request sent')],
+});
+assert.equal(angerJobReviewTopic.handoffRequests[0].reason, 'anger');
+assert.equal(angerJobReviewTopic.handoffRequests[0].topic, 'Job review');
+assert.equal(angerJobReviewTopic.handoffRequests[0].topicSource, 'conversation');
+
+const callMeNoTopic = makeChat({
+  parts: ['User: call me', toolBlock('Request sent')],
+});
+callMeNoTopic.primaryIntent = 'talk_to_human';
+const callMeReq = handoffRequests(callMeNoTopic)[0];
+assert.equal(callMeReq.topic, 'Other');
+assert.equal(callMeReq.topicSource, 'none');
+
+const csatNoVerificationTopic = v124({
+  parts: [
+    'User: hello',
+    'AI agent: Please complete your verification documents on the dashboard.',
+    'User: Inactivity timer: CSAT_QUESTION after 300s of silence',
+    'AI agent: Was your query resolved?',
+    'User: CSAT question asked: Was your query resolved?',
+    'User: No',
+    'User: CSAT answered: NO (NEGATIVE)',
+    'AI agent: Thanks for your feedback!',
+  ],
+});
+const csatNoVerReq = csatNoVerificationTopic.handoffRequests.find((r) => r.source === 'csat_no');
+assert.ok(csatNoVerReq);
+assert.equal(csatNoVerReq.topic, 'Verification');
+assert.equal(csatNoVerReq.topicSource, 'conversation');
+
+const flatJoined = [normalize({
+  conversation_id: 'flat-agent-joined',
+  agent_joined: true,
+  transcript_json: [
+    { speaker: 'User', text: 'hello', seq: 1 },
+    { speaker: 'Bot', text: 'Hi there.', seq: 2 },
+  ],
+})];
+runAudit(flatJoined);
+assert.equal(flatJoined[0].handoffRequests.length, 0);
+assert.equal(flatJoined[0].handoffStatus, 'agent_joined');
+assert.equal(flatJoined[0].disposition.happened, true);
 
 console.log('All synthetic handoff, flow-rule and agent CSAT tests passed.');

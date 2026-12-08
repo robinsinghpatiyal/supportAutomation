@@ -336,6 +336,7 @@ export const EMPLOYER_HINDI_WORDS = [
   'nahin', 'hain', 'kyun', 'kyon', 'kese', 'kaisa', 'kaha', 'kahan', 'kitni', 'mere', 'mujko', 'humko',
   'kare', 'karu', 'karun', 'krna', 'krni', 'karni', 'karke', 'gaya', 'gayi', 'hogi', 'raha', 'rahi',
   'tha', 'thi', 'wala', 'wali', 'wale', 'bhejo', 'dikhao', 'dikh', 'chahte', 'sakta', 'sakte', 'paisa', 'paise',
+  'hata', 'hatao', 'hatana', 'hatado', 'kardo', 'krdo', 'dedo', 'kijiye', 'dijiye',
 ];
 
 // Words that show a BOT reply is in Hinglish (two or more distinct ones needed)
