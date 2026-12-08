@@ -187,6 +187,7 @@ function reasonFromMessage({ text, prevEmployer, prevBotText, botText, queries }
 }
 
 function evalRequestFor(c, req, prior = []) {
+  if (req.source === 'session_only') return null;
   const evalReqs = (c.evalHandoffRequests || []).filter(Boolean);
   if (req.source === 'csat_no') {
     const evalCsat = evalReqs.filter((r) => {
@@ -195,7 +196,9 @@ function evalRequestFor(c, req, prior = []) {
     });
     return evalCsat[prior.filter((p) => p.source === 'csat_no').length] || null;
   }
-  const turn = turnForUserMessage(c, req.messageIndex)?.no;
+  const idx = req.messageIndex;
+  if (!Number.isInteger(idx) || idx < 0 || idx >= (c.messages || []).length) return null;
+  const turn = turnForUserMessage(c, idx)?.no;
   if (turn == null) return null;
   return evalReqs.find((r) => Number(r.turn) === Number(turn)) || null;
 }
@@ -204,7 +207,7 @@ function topicFor(evalReq, reason) {
   const raw = evalReq && evalReq.topic;
   if (raw) {
     const key = String(raw).trim();
-    return HANDOFF_TOPIC_LABEL[key] || HANDOFF_TOPIC_LABEL[key.toLowerCase().replace(/\s+/g, '_')] || key;
+    return HANDOFF_TOPIC_LABEL[key] || HANDOFF_TOPIC_LABEL[key.toLowerCase().replace(/\s+/g, '_')] || 'Other';
   }
   return HANDOFF_TOPIC_LABEL[reason] || 'Other';
 }

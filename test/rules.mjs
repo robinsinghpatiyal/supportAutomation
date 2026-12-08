@@ -11,6 +11,7 @@ const { runAudit } = await import('../js/audit.js');
 const { ANSWER_NO, TEST_USER_IDS, BOT_LINES } = await import('../js/config.js');
 const { agentSummary, csatCounts, csatDaily, csatShareLabel } = await import('../js/agents.js');
 const { summarize, dashboardKpis, DASHBOARD_FIELDS } = await import('../js/metrics.js');
+const { handoffRequests } = await import('../js/handoffs.js');
 
 const csvCell = (value) => `"${String(value ?? '').replace(/"/g, '""')}"`;
 let sequence = 0;
@@ -1263,5 +1264,32 @@ assert.doesNotMatch(flowReasons(s52Alone), /Handoff requested/);
 
 assert.equal(BOT_LINES.jobTips.test(S45), false);
 assert.equal(BOT_LINES.jobTips.test(S149), false);
+
+const sessionOnlyNoCall = makeChat({
+  parts: ['User: hello', 'AI agent: Hi there.'],
+  humanTranscript: [
+    '[2026-10-15T06:01:00.000Z] agent_handoff.requested',
+    '[2026-10-15T06:01:02.000Z] agent_handoff.human_active',
+    '[2026-10-15T06:01:03.000Z] Priya (Agent): Hello',
+  ].join('\n'),
+});
+assert.equal(sessionOnlyNoCall.handoffRequests.length, 1);
+assert.equal(sessionOnlyNoCall.handoffRequests[0].source, 'session_only');
+
+const callBeforeEmployer = makeChat({
+  parts: [toolBlock('Request sent', 2000)],
+});
+assert.ok(callBeforeEmployer);
+assert.equal(callBeforeEmployer.toolCalls[0].messageIndex, -1);
+assert.ok(Array.isArray(callBeforeEmployer.handoffRequests));
+
+const topicChat = makeChat({
+  parts: ['User: I need a refund', toolBlock('Request sent', 2000)],
+  evaluationTurns: [{ turn: 1, user_input: 'I need a refund', bot_output: null, tool_calls: [{ tool: 'agent_handoff' }] }],
+});
+topicChat.evalHandoffRequests = [{ turn: 1, source: 'bot', reason: 'refund_payment', topic: 'payment' }];
+assert.equal(handoffRequests(topicChat)[0].topic, 'Payment or refund');
+topicChat.evalHandoffRequests = [{ turn: 1, source: 'bot', reason: 'asked_for_person', topic: 'job_posting' }];
+assert.equal(handoffRequests(topicChat)[0].topic, 'Job posting');
 
 console.log('All synthetic handoff, flow-rule and agent CSAT tests passed.');

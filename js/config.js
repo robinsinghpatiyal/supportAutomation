@@ -232,12 +232,15 @@ export const HANDOFF_RESULT_LABEL = {
 export const HANDOFF_TOPIC_LABEL = {
   job_review: 'Job review',
   refund_payment: 'Payment or refund',
+  payment: 'Payment or refund',
   verification: 'Verification',
   candidates: 'Candidates',
   plans: 'Plans or credits',
   account: 'Account',
   not_working: 'Something not working',
   file: 'File or screenshot',
+  job_posting: 'Job posting',
+  other: 'Other',
 };
 
 export const HANDOFF_SOURCE_LABEL = {

@@ -87,6 +87,7 @@ const isHandoffMsg = (m) => m.speaker === 'Agent' || (m.speaker === 'Bot' && BOT
 
 // the evaluator's turn that answers the employer's message at transcript index i
 export function turnForUserMessage(c, i) {
+  if (!Number.isInteger(i) || i < 0 || i >= (c.messages || []).length || !c.messages[i]) return null;
   const userIdx = c.messages.slice(0, i + 1).filter((m) => m.speaker === 'User').length; // 1-based
   const text = normalizeText(c.messages[i].text);
   const numbered = c.turns.find((t) => t.no === userIdx);
