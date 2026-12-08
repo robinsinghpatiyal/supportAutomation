@@ -680,11 +680,19 @@ function fmtMessageTimestamp(value) {
 }
 
 function handoffCallText(c, call) {
-  const parts = ['agent_handoff called'];
-  parts.push(c.handoffStatus === 'agent_joined' ? 'agent joined' : 'no agent joined');
+  const parts = ['Handoff requested'];
+  const req = (c.handoffRequests || []).find((r) => r.messageIndex === call.messageIndex);
+  parts.push(req ? (HANDOFF_RESULT_LABEL[req.result] || 'No agent joined') : 'No agent joined');
   if (call.output) parts.push(`"${String(call.output).replace(/\s+/g, ' ').trim()}"`);
   if (Number.isFinite(Number(call.latencyMs))) parts.push(`waited ${Math.round(Number(call.latencyMs) / 1000)} s`);
   return parts.join(' · ');
+}
+
+function requestReasonDisplay(r) {
+  const bits = [r.reasonLabel || r.reason];
+  if (r.fromContext) bits.push('follow-up');
+  if (r.afterOwnCsat) bits.push('After the bot\'s own resolve question');
+  return bits.join(' · ');
 }
 
 function spokenTranscriptLines(c, renderMessage, renderCall) {
@@ -938,7 +946,7 @@ function exportCSV(rows) {
     (c.handoffRequests || []).length,
     (c.handoffRequests || []).some((r) => r.result === 'agent_joined') ? 'yes' : 'no',
     (c.handoffRequests || []).map((r) => r.result).join('; '),
-    (c.handoffRequests || []).map((r) => `${r.reason}${r.fromContext ? ' (follow-up)' : ''}${r.afterOwnCsat ? ' (after the bot\'s own CSAT question (bot error))' : ''}`).join('; '),
+    (c.handoffRequests || []).map((r) => requestReasonDisplay(r)).join('; '),
     (c.handoffRequests || []).some((r) => r.anger) ? 'yes' : 'no',
     (c.supportAgents || []).join('; '), c.csatAsked || 0, c.categories.map((k) => CATEGORIES.find((x) => x.key === k).name).join('; '), c.alerts.join('; '),
     c.categories.map((k) => `${SHORT[k]}: ${c.audit[k].reasons.join(' ')}`).join(' | '),
@@ -1474,7 +1482,7 @@ function handoffRequestsHTML(c) {
         <td class="num">${r.no}</td>
         <td>${esc(HANDOFF_SOURCE_LABEL[r.source] || r.source)}</td>
         <td>${esc(truncate(r.employerText, 80) || '–')}</td>
-        <td>${esc(r.reasonLabel || r.reason)}${r.fromContext ? ' (follow-up)' : ''}${r.afterOwnCsat ? ' (after the bot\'s own CSAT question (bot error))' : ''}${r.anger ? ' <span class="chip alert">anger</span>' : ''}</td>
+        <td>${esc(requestReasonDisplay(r))}${r.anger ? ' <span class="chip alert">anger</span>' : ''}${r.topic ? ` <span class="muted small">${esc(r.topic)}</span>` : ''}</td>
         <td>${esc(HANDOFF_RESULT_LABEL[r.result] || r.result)}</td>
         <td class="num">${esc(fmtDuration(r.waitSeconds))}</td>
         <td>${esc((r.agents || []).join(', ') || '–')}</td>

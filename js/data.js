@@ -203,7 +203,12 @@ function blueMachinesHumanTimeline(raw) {
   let current = null;
   const flush = () => {
     if (!current) return;
-    const text = current.lines.join('\n').replace(/\s+\{delivery=[^}]*\}\s*$/i, '').trim();
+    const text = current.lines
+      .map((line) => String(line || '').replace(/\s*\{delivery=[^}]*\}\s*$/i, '').trim())
+      .filter(Boolean)
+      .join('\n')
+      .replace(/\s*\{delivery=[^}]*\}\s*$/i, '')
+      .trim();
     if (text) items.push({ type: 'message', at: current.at, speaker: current.speaker, name: current.name, text });
     current = null;
   };

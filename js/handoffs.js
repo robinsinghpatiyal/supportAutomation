@@ -2,7 +2,7 @@
 // and what happened after that.
 
 import {
-  BOT_LINES, SALES_YES, HANDOFF_REASONS, HANDOFF_REASON_RES,
+  BOT_LINES, SALES_YES, HANDOFF_REASONS, HANDOFF_REASON_RES, HANDOFF_TOPIC_LABEL, PLATFORM_LINES,
 } from './config.js';
 import { frustrationWords, turnForUserMessage } from './audit.js';
 
@@ -186,10 +186,32 @@ function reasonFromMessage({ text, prevEmployer, prevBotText, botText, queries }
   return 'not_clear';
 }
 
+function evalRequestFor(c, req, prior = []) {
+  const evalReqs = (c.evalHandoffRequests || []).filter(Boolean);
+  if (req.source === 'csat_no') {
+    const evalCsat = evalReqs.filter((r) => {
+      const src = String(r.source || '').toLowerCase();
+      return src === 'csat_no' || src === 'platform_csat_no' || src.includes('csat');
+    });
+    return evalCsat[prior.filter((p) => p.source === 'csat_no').length] || null;
+  }
+  const turn = turnForUserMessage(c, req.messageIndex)?.no;
+  if (turn == null) return null;
+  return evalReqs.find((r) => Number(r.turn) === Number(turn)) || null;
+}
+
+function topicFor(evalReq, reason) {
+  const raw = evalReq && evalReq.topic;
+  if (raw) {
+    const key = String(raw).trim();
+    return HANDOFF_TOPIC_LABEL[key] || HANDOFF_TOPIC_LABEL[key.toLowerCase().replace(/\s+/g, '_')] || key;
+  }
+  return HANDOFF_TOPIC_LABEL[reason] || 'Other';
+}
+
 export function reasonFor(c, req, prior = []) {
   if (req.source === 'csat_no') return 'csat_no';
-  const known = (c.evalHandoffRequests || [])[req.no - 1]?.reason
-    || (c.evalHandoffRequests || []).find((r) => r && r.messageIndex === req.messageIndex)?.reason;
+  const known = evalRequestFor(c, req, prior)?.reason;
   if (known && REASON_KEYS.has(known)) return known;
 
   const snap = snapshotAt(c, req.messageIndex, req.employerText || '');
@@ -283,7 +305,12 @@ function csatNoRequests(c) {
     const hasCall = (c.toolCalls || []).some((call) => call.tool === 'agent_handoff'
       && call.messageIndex >= ev.index && call.messageIndex < until);
     if (hasCall) continue;
-    const closed = (c.platformEvents || []).some((e) => e.kind === 'closed_after_csat' && e.index > ev.index && e.index < until);
+    const closed = (c.platformEvents || []).some((e) => e.kind === 'closed_after_csat' && e.index > ev.index && e.index < until)
+      || (c.messages || []).slice(ev.index + 1, until).some((m) => {
+        if (m.speaker !== 'Bot' && m.speaker !== 'Platform') return false;
+        const text = m.text || '';
+        return PLATFORM_LINES.closedAfterCsat.test(text) || BOT_LINES.supportClosed.test(text);
+      });
     out.push({
       messageIndex: ev.index,
       source: 'csat_no',
@@ -313,6 +340,7 @@ function finishRequest(c, raw, session, no, prior = []) {
     employerText,
     reason: null,
     reasonLabel: null,
+    topic: null,
     fromContext: false,
     afterOwnCsat: isAfterOwnCsat(c, raw),
     anger: angerMatch(employerText, prevEmployer),
@@ -324,8 +352,12 @@ function finishRequest(c, raw, session, no, prior = []) {
       : (Number.isFinite(raw.latencyMs) ? Math.round(raw.latencyMs / 1000) : null),
     agents: session ? session.agents : [],
   };
+  const evalReq = evalRequestFor(c, req, prior);
+  if (evalReq && evalReq.anger) req.anger = true;
+  if (evalReq && evalReq.after_own_csat) req.afterOwnCsat = true;
   req.reason = reasonFor(c, req, prior);
   req.reasonLabel = (HANDOFF_REASONS.find((r) => r.key === req.reason) || {}).label || req.reason;
+  req.topic = topicFor(evalReq, req.reason);
   return req;
 }
 
