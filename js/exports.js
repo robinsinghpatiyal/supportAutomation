@@ -326,6 +326,18 @@ function platformLine(m, c) {
   return `[Platform: ${clip(stripHtml(text), 80)}]`;
 }
 
+const PLATFORM_SHOW = new Set([
+  'csat_question', 'csat_click', 'inactivity_message', 'idle_timeout', 'csat_not_sent', 'closed_after_csat',
+]);
+
+// Shared with the chat transcript: skip technical timer/CSAT duplicates, else the plain event line.
+export function displayPlatformLine(m, c) {
+  if (!m) return null;
+  if (dropPlatform(m)) return '';
+  if (m.speaker !== 'Platform' && !PLATFORM_SHOW.has(m.kind)) return null;
+  return platformLine(m, c || {});
+}
+
 function typedCsatMark(text, c) {
   const got = String(text || '').replace(/\s+/g, ' ').trim();
   const want = String(c.botCsatTypedText || '').replace(/\s+/g, ' ').trim();

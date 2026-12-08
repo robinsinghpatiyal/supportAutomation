@@ -11,12 +11,12 @@ import {
   DISPOSITION_NEEDED, DISPOSITION_REQUESTED, NOT_HAPPENED_LABEL, NOT_HAPPENED_CHIP, TRIGGER_LABEL,
   OOO_HANDLING_LABEL, OUTCOME_DISPLAY, FAILURE_TAG_LABEL, INTENT_LABEL, EVALUATOR_CHECK_LABEL,
   REPLY_TYPE_LABEL, TOOL_NAME_LABEL, TOOL_RESULT_LABEL, HANDOFF_PHASE_LABEL, HANDOFF_STATUS_LABEL,
-  plainLabel,
+  LANGUAGE_LABEL, lookupLabel, plainLabel,
 } from './config.js';
 import { dailyChart } from './chart.js';
 import { agentSummary, csatCounts, csatDaily, OUTCOME_LABEL, ANSWER_LABEL, NO_AGENT } from './agents.js';
 import { csatDisplay, CSAT_FILTERS, matchesCsatFilter } from './csat.js';
-import { auditRows, fullRows, csvText, cleanTranscript } from './exports.js';
+import { auditRows, fullRows, csvText, cleanTranscript, displayPlatformLine } from './exports.js';
 import { esc, fmtPct, fmtDate, toast, download, toCSV, parseCSV } from './ui.js';
 
 const ESC_KEY = 'apnaExpertAudit.escalations.v2';
@@ -488,6 +488,12 @@ function pctDelta(curr, prev) {
   return d ? { ...d, text: `${d.text}%` } : null;
 }
 
+function valueClass(value) {
+  const s = String(value ?? '').trim();
+  if (s === '–' || /^\d+$/.test(s) || /^\d+(\.\d+)?%$/.test(s)) return 'value num';
+  return 'value num value-text';
+}
+
 function metricTile(key, value, base, delta) {
   const m = METRICS[key];
   const label = m ? m.label : key;
@@ -498,7 +504,7 @@ function metricTile(key, value, base, delta) {
   return `<div class="card tile">
     <div class="tile-head"><div class="label">${esc(label)}</div>
       ${help ? `<button type="button" class="info" title="${esc(help)}" aria-label="${esc(help)}">ⓘ</button>` : ''}</div>
-    <div class="value num">${esc(value)}</div>
+    <div class="${valueClass(value)}">${esc(value)}</div>
     ${base ? `<div class="sub">${esc(base)}</div>` : ''}
     ${deltaHtml}
   </div>`;
@@ -509,14 +515,22 @@ function csatValueAndBase(yes, no, asked) {
   const n = Number(no) || 0;
   const answers = y + n;
   const askedN = asked == null ? answers : Number(asked) || 0;
+  if (!askedN && !answers) return { value: '–', base: 'none in this range' };
   if (answers < THRESHOLDS.minCsatAnswers) {
-    return {
-      value: answers ? `${y} Yes · ${n} No` : '–',
-      base: askedN ? `${answers} of ${askedN} answered · too few answers for a %` : 'too few answers for a %',
-    };
+    return { value: `${y} Yes · ${n} No`, base: 'too few answers for a %' };
   }
   const p = Math.round((1000 * y) / answers) / 10;
   return { value: `${p}%`, base: `${answers} of ${askedN} answered` };
+}
+
+function csatShareCell(yes, no) {
+  const y = Number(yes) || 0;
+  const n = Number(no) || 0;
+  if (y + n < THRESHOLDS.minCsatAnswers) {
+    return `<td class="small" title="Too few answers for a %">—</td>`;
+  }
+  const p = Math.round((1000 * y) / (y + n)) / 10;
+  return `<td class="small">${p}%</td>`;
 }
 
 // ---------- screens ----------
@@ -560,16 +574,16 @@ function renderOverviewBody() {
   const bot = csatValueAndBase(s.botCsatYes, s.botCsatNo, s.botCsatAsked);
   const agentValue = ag.sessions ? `${ag.yes} Yes · ${ag.no} No` : '–';
   const agentBase = ag.sessions
-    ? `answered ${ag.answered} of ${ag.csatAskedSessions} asked${ag.answered < THRESHOLDS.minCsatAnswers ? ' · too few answers for a %' : ''}`
-    : 'No agent CSAT in this range';
+    ? (ag.answered < THRESHOLDS.minCsatAnswers ? 'too few answers for a %' : `answered ${ag.answered} of ${ag.csatAskedSessions} asked`)
+    : 'none in this range';
   const tiles = [
     metricTile('engaged', s.engaged, `of ${s.chats} chats`, countDelta(s.engaged, ps && ps.engaged)),
     metricTile('noAgentJoined', s.noAgentJoined, `${fmtPct(s.engaged ? (100 * s.noAgentJoined) / s.engaged : null)} of engaged chats`, countDelta(s.noAgentJoined, ps && ps.noAgentJoined)),
-    metricTile('botCsat', bot.value, s.botCsatAsked ? bot.base : 'No platform CSAT in this range', pctDelta(s.botCsatYesPct, ps && ps.botCsatYesPct)),
+    metricTile('botCsat', bot.value, bot.base, pctDelta(s.botCsatYesPct, ps && ps.botCsatYesPct)),
     metricTile('overviewAgentCsat', agentValue, agentBase, countDelta(ag.yes, pag && pag.yes)),
     metricTile('medianChatLength', fmtDuration(s.medianConversationSeconds), '', null),
     metricTile('avgBotScore', s.avgBotScorePct === null ? '–' : `${Math.round(s.avgBotScorePct)}%`, `${s.evaluated} evaluated chats`, pctDelta(s.avgBotScorePct, ps && ps.avgBotScorePct)),
-    metricTile('inAuditQueue', s.flagged, `${fmtPct(s.chats ? (100 * s.flagged) / s.chats : null)} of chats`, countDelta(s.flagged, ps && ps.flagged)),
+    metricTile('inAuditQueue', s.flagged, `${fmtPct(s.engaged ? (100 * s.flagged) / s.engaged : null)} of engaged chats`, countDelta(s.flagged, ps && ps.flagged)),
   ];
   const body = app.querySelector('#ov-body');
   body.innerHTML = `
@@ -649,9 +663,9 @@ function dashboardTileBase(k, d) {
   if (k === 'ooo') return `${fmtPct(d.totalResolved ? (100 * d.ooo) / d.totalResolved : null)} of chats handled`;
   if (k === 'handoffNeeded') return `${fmtPct(d.totalResolved ? (100 * d.handoffNeeded) / d.totalResolved : null)} of chats handled`;
   if (k === 'handoffNeededNotRequested') return `${fmtPct(d.handoffNeeded ? (100 * d.handoffNeededNotRequested) / d.handoffNeeded : null)} of needed`;
-  if (k === 'handoffNoAgentInHours') return `${d.handoffNoAgentInHours} chats`;
-  if (k === 'handoffSupportClosed') return METRICS.handoffSupportClosed.help;
-  if (k === 'oooHandledCorrectly') return METRICS.oooHandledCorrectly.help;
+  if (k === 'handoffNoAgentInHours') return `of ${d.handoffRequested} handoffs requested`;
+  if (k === 'handoffSupportClosed') return `of ${d.handoffRequested} handoffs requested`;
+  if (k === 'oooHandledCorrectly') return `of ${d.neededWhileClosed} that needed help while closed`;
   if (k === 'csatSent') return answers < min ? 'too few answers for a %' : `${answers} of ${d.csatSent} answered`;
   if (k === 'csatSentInactive' || k === 'csatSentOnResolved') {
     return `${fmtPct(d.csatSent ? (100 * d[k]) / d.csatSent : null)} of CSAT sent`;
@@ -1197,7 +1211,7 @@ function renderDetail(id) {
             <span>Agent CSAT <b>${esc(csatDisplay(c.agentCsatState, c.agentCsatSource))}</b>${csatTypedNote(c.agentCsatState, c.agentCsatSource, c.agentCsatTypedText)}</span>
             ${c.handoffAgentName ? `<span>Support agent <b>${esc(c.handoffAgentName)}</b></span>` : ''}
             ${c.handoffPhase ? `<span>Support status <b>${esc(plainLabel(c.handoffPhase, HANDOFF_PHASE_LABEL))}</b></span>` : ''}
-            ${c.languages.length ? `<span>Language <b>${esc(c.languages.join(', '))}</b></span>` : ''}
+            ${c.languages.length ? `<span>Language <b>${esc(c.languages.map((l) => plainLabel(l, LANGUAGE_LABEL)).join(', '))}</b></span>` : ''}
             <span class="muted">${c.hasEval ? `Evaluator ${esc(c.evalVersion || '')}` : 'Not evaluated'}</span>
           </div>
         </div>
@@ -1225,7 +1239,7 @@ function renderDetail(id) {
         ${handoffRequestsHTML(c)}
         ${checksHTML(c)}
         ${agentSessionsHTML(c)}
-        ${c.systemIssues.length ? `<div class="card pad"><h3>System issues</h3><ul style="margin:4px 0;padding-left:18px;color:var(--ink-2)">${c.systemIssues.map((s) => `<li>${esc([s.lookup, s.error, s.times ? `×${s.times}` : ''].filter(Boolean).join(' · '))}</li>`).join('')}</ul></div>` : ''}
+        ${c.systemIssues.length ? `<div class="card pad"><h3>System issues</h3><ul style="margin:4px 0;padding-left:18px;color:var(--ink-2)">${c.systemIssues.map((s) => `<li>${esc([lookupLabel(s.lookup), s.error, s.times ? `×${s.times}` : ''].filter(Boolean).join(' · '))}</li>`).join('')}</ul></div>` : ''}
         <div class="card pad esc-form">
           <h3>Support escalation</h3>
           <p class="muted small">Mark this chat for the Support Team Escalations queue. Saved in this browser; it goes into CSV exports.</p>
@@ -1269,8 +1283,11 @@ function evaluatorToolLine(x) {
   if (x.tool === 'agent_handoff' || /handoff/i.test(String(x.tool || ''))) {
     return result ? `Handoff requested (evaluator saw: ${result})` : 'Handoff requested';
   }
+  if (x.intent || /query|lookup/i.test(String(x.tool || ''))) {
+    const name = lookupLabel(x.intent || x.tool);
+    return result ? `${name} (${result})` : name;
+  }
   const bits = [plainLabel(x.tool, TOOL_NAME_LABEL)];
-  if (x.intent) bits.push(plainLabel(x.intent, INTENT_LABEL));
   if (result) bits.push(result);
   return bits.join(' · ');
 }
@@ -1300,8 +1317,11 @@ function transcriptHTML(c) {
       pending = t && !used.has(t) ? { turn: t, userIndex: i } : null;
       if (pending) used.add(t);
     }
-    const who = m.speaker === 'Bot' ? 'Apna Expert' : m.speaker === 'User' ? 'Employer' : m.speaker === 'Platform' ? 'Platform' : 'Support agent';
-    html += `<div class="msg ${esc(m.speaker)}"><div class="who">${who}</div>${esc(m.text)}</div>`;
+    const plat = displayPlatformLine(m, c);
+    if (plat === '') return;
+    const who = plat != null ? 'Platform'
+      : m.speaker === 'Bot' ? 'Apna Expert' : m.speaker === 'User' ? 'Employer' : m.speaker === 'Platform' ? 'Platform' : 'Support agent';
+    html += `<div class="msg ${esc(plat != null ? 'Platform' : m.speaker)}"><div class="who">${who}</div>${esc(plat != null ? plat : m.text)}</div>`;
     if (m.speaker === 'User') {
       (c.toolCalls || [])
         .filter((call) => call.tool === 'agent_handoff' && call.messageIndex === i)
@@ -1451,13 +1471,13 @@ function agentTilesHTML(t) {
   const csat = csatValueAndBase(t.yes, t.no, t.csatAskedSessions);
   return `<div class="section tiles">
       ${metricTile('agentChats', t.sessions, `${t.chats} chats`, countDelta(t.sessions, pt && pt.sessions))}
-      ${metricTile('agentCsatAsked', t.csatAskedSessions, `asked in ${t.csatAskedSessions} of ${t.sessions} agent chats`, countDelta(t.csatAskedSessions, pt && pt.csatAskedSessions))}
-      ${metricTile('agentCsatYes', t.answered ? csat.value : '–', t.answered ? csat.base : 'No answers', pctDelta(t.yesPctOfAnswers, pt && pt.yesPctOfAnswers))}
+      ${metricTile('agentCsatAsked', t.csatAskedSessions, `of ${t.sessions} agent chats`, countDelta(t.csatAskedSessions, pt && pt.csatAskedSessions))}
+      ${metricTile('overviewAgentCsat', t.answered ? csat.value : '–', t.answered ? csat.base : 'none in this range', pctDelta(t.yesPctOfAnswers, pt && pt.yesPctOfAnswers))}
       ${metricTile('quietBeforeQuestion', fmtDuration(t.medianQuietAnsweredSeconds), 'answered questions', null)}
       ${metricTile('medianFirstReply', fmtDuration(t.medianFirstReplySeconds), 'from the handoff request', null)}
       ${metricTile('medianHandleTime', fmtDuration(t.medianHandleSeconds), 'agent joined to resolved', null)}
       ${metricTile('askedForAYes', t.yesRequestSessions, `${fmtPct(t.sessions ? (100 * t.yesRequestSessions) / t.sessions : null)} of agent chats`, countDelta(t.yesRequestSessions, pt && pt.yesRequestSessions))}
-      ${metricTile('cameBack', t.cameBack, `${t.notResolvedAfterHandback} said not resolved after the handback`, countDelta(t.cameBack, pt && pt.cameBack))}
+      ${metricTile('cameBack', t.cameBack, 'after the handback', countDelta(t.cameBack, pt && pt.cameBack))}
     </div>`;
 }
 
@@ -1468,7 +1488,7 @@ function daysTableHTML(days, title) {
       <div class="pager" style="justify-content:space-between"><b>${esc(title)}</b><span class="muted small">Day of the handoff request (IST)</span></div>
       <div class="table-wrap"><table class="list">
         <thead><tr><th>Date</th><th class="num">Agent chats</th><th class="num">Resolved</th><th class="num">CSAT asked</th><th class="num">Answered</th><th class="num">Yes</th><th class="num">No</th><th class="num">Answer rate</th><th>CSAT yes</th><th>Asked for a Yes</th><th>Did not ask</th><th class="num">Quiet (answered)</th><th class="num">Median first reply</th></tr></thead>
-        <tbody>${days.map((d) => `<tr><td class="when">${esc(fmtDate(d.date))}</td><td class="num">${d.sessions}</td><td class="num">${d.resolved}</td><td class="num">${d.csatAskedSessions}</td><td class="num">${d.answered}</td><td class="num">${d.yes}</td><td class="num">${d.no}</td>${pctCell(d.responseRatePct)}<td class="small">${esc(d.yesShareLabel)}</td><td class="small">${esc(d.yesShareAskedForYes)}</td><td class="small">${esc(d.yesShareDidNotAsk)}</td><td class="num">${esc(fmtDuration(d.medianQuietAnsweredSeconds))}</td><td class="num">${esc(fmtDuration(d.medianFirstReplySeconds))}</td></tr>`).join('') || '<tr><td colspan="13" class="muted">No agent chats.</td></tr>'}</tbody>
+        <tbody>${days.map((d) => `<tr><td class="when">${esc(fmtDate(d.date))}</td><td class="num">${d.sessions}</td><td class="num">${d.resolved}</td><td class="num">${d.csatAskedSessions}</td><td class="num">${d.answered}</td><td class="num">${d.yes}</td><td class="num">${d.no}</td>${pctCell(d.responseRatePct)}${csatShareCell(d.yes, d.no)}${csatShareCell(d.yesAsk, d.noAsk)}${csatShareCell(d.yesNoAsk, d.noNoAsk)}<td class="num">${esc(fmtDuration(d.medianQuietAnsweredSeconds))}</td><td class="num">${esc(fmtDuration(d.medianFirstReplySeconds))}</td></tr>`).join('') || '<tr><td colspan="13" class="muted">No agent chats.</td></tr>'}</tbody>
       </table></div>
     </div>`;
 }
@@ -1604,7 +1624,7 @@ function renderAgentsBody() {
           <td class="nowrap"><a href="${agentHref(r.agent)}"><b>${esc(r.agent)}</b></a></td><td class="num">${r.sessions}</td><td class="num">${r.involved}</td><td class="num">${r.passedOn}</td>
           <td class="num">${r.resolved}</td><td class="num">${r.closedByEmployer}</td><td class="num">${r.timedOut}</td><td class="num">${r.open}</td>
           <td class="num">${r.csatAskedSessions}</td><td class="num">${r.answered}</td><td class="num">${r.yes}</td><td class="num">${r.no}</td>
-          ${pctCell(r.responseRatePct)}<td class="small">${esc(r.yesShareLabel)}</td><td class="small">${esc(r.yesShareAskedForYes)}</td><td class="small">${esc(r.yesShareDidNotAsk)}</td>
+          ${pctCell(r.responseRatePct)}${csatShareCell(r.yes, r.no)}${csatShareCell(r.yesAsk, r.noAsk)}${csatShareCell(r.yesNoAsk, r.noNoAsk)}
           <td class="num">${r.yesRequestSessions}</td><td class="num">${esc(fmtDuration(r.medianQuietAnsweredSeconds))}</td><td class="num">${r.notResolvedAfterHandback}</td><td class="num">${r.cameBack}</td>
           <td class="num">${esc(fmtDuration(r.medianFirstReplySeconds))}</td><td class="num">${esc(fmtDuration(r.medianHandleSeconds))}</td><td class="num">${esc(fmtDuration(r.maxLongestWaitSeconds))}</td>
           <td class="when">${esc(r.firstDate ? `${fmtDate(r.firstDate)} to ${fmtDate(r.lastDate)}` : '–')}</td>

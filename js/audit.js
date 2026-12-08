@@ -315,7 +315,7 @@ const RULES = {
       }
     }
     const tags = c.failureTags.filter((t) => LOOP_TAGS.includes(t));
-    if (tags.length) reasons.push(`Evaluator tagged ${tags.join(', ')}.`);
+    if (tags.length) reasons.push(`Evaluator tagged ${tags.map((t) => plainLabel(t, FAILURE_TAG_LABEL)).join(', ')}.`);
     const chk = c.checks && c.checks.no_loop_or_repeat;
     if (chk && chk.result === 'fail') reasons.push(`Loop check failed${chk.evidence ? `: ${snip(chk.evidence, 140)}` : '.'}`);
     return reasons.length ? { reasons } : null;

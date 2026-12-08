@@ -475,6 +475,42 @@ export const TOOL_NAME_LABEL = {
   request_csat: 'CSAT question',
 };
 
+export const LOOKUP_LABEL = {
+  job_status: 'Job status lookup',
+  GET_JOB_STATUS: 'Job status lookup',
+  verification: 'Verification lookup',
+  verification_documents: 'Verification lookup',
+  credits: 'Credits lookup',
+  credits_balance: 'Credits lookup',
+  performance: 'Performance lookup',
+  applications_or_performance: 'Performance lookup',
+  lead: 'Sales lead',
+  create_sales_lead: 'Sales lead',
+  handoff: 'Handoff',
+  agent_handoff: 'Handoff',
+};
+
+export const LANGUAGE_LABEL = {
+  english: 'English',
+  hinglish: 'Hinglish',
+  hindi: 'Hindi',
+  en: 'English',
+  hi: 'Hindi',
+  hin: 'Hindi',
+};
+
+export function lookupLabel(code) {
+  if (!code) return 'Lookup';
+  const key = String(code).trim();
+  if (LOOKUP_LABEL[key]) return LOOKUP_LABEL[key];
+  if (LOOKUP_LABEL[key.toLowerCase()]) return LOOKUP_LABEL[key.toLowerCase()];
+  if (LOOKUP_LABEL[key.toUpperCase()]) return LOOKUP_LABEL[key.toUpperCase()];
+  if (/handoff/i.test(key)) return 'Handoff';
+  if (/^lead$/i.test(key) || /sales.?lead/i.test(key)) return 'Sales lead';
+  const plain = plainLabel(key);
+  return /lookup$/i.test(plain) ? plain : `${plain} lookup`;
+}
+
 export const TOOL_RESULT_LABEL = {
   success: 'worked',
   fail: 'failed',
@@ -575,7 +611,7 @@ export const CATEGORIES = [
   {
     key: 'flow_checks',
     name: 'Chat Flow & Handoff Checks',
-    rule: 'Checks missing replies, incomplete or fake handoffs, premature closing, English/Hinglish reply mismatches, short replies ("ok", "ye", "?", an attachment) that switched the chat\'s language, support offers out of hours (evaluator AFTER_HOURS_WRONG, or chat-start clock when there is no evaluation), 30-minute answers for delayed reviews and handoffs for fresh ones, upload steps for documents already submitted, files shared while a job is under review that were not handed off, no reply after a failed handoff, the support-hours message sent twice, and Sales lead mistakes (missing after "which plan should I take" or a yes to the Sales Team question, a second lead call, or "already with our Sales team" in the lead turn). Also: "Credits & Usage" sent to an apna Unlimited subscriber (it is "Plans & Usage" for them), a suspended account told it is not blocked or not given the suspension message, a handoff after "no" or "ok" to the closing line, the BlueMachines hand-back line after a handoff that timed out or failed with no agent, job tips in support hours with no handoff after them, the bot asking its own CSAT question, a Sales line with no answer to the question, a 30-minute answer for a job waiting for a plan, posting steps with no sales lead for an employer with no jobs, bold (**) in a reply, and the raw support-closed text sent as a bot line.',
+    rule: 'Checks missing replies, incomplete or fake handoffs, premature closing, English/Hinglish reply mismatches, short replies ("ok", "ye", "?", an attachment) that switched the chat\'s language, support offers out of hours (evaluator tagged out-of-hours rule broken, or chat-start clock when there is no evaluation), 30-minute answers for delayed reviews and handoffs for fresh ones, upload steps for documents already submitted, files shared while a job is under review that were not handed off, no reply after a failed handoff, the support-hours message sent twice, and Sales lead mistakes (missing after "which plan should I take" or a yes to the Sales Team question, a second lead call, or "already with our Sales team" in the lead turn). Also: "Credits & Usage" sent to an apna Unlimited subscriber (it is "Plans & Usage" for them), a suspended account told it is not blocked or not given the suspension message, a handoff after "no" or "ok" to the closing line, the BlueMachines hand-back line after a handoff that timed out or failed with no agent, job tips in support hours with no handoff after them, the bot asking its own CSAT question, a Sales line with no answer to the question, a 30-minute answer for a job waiting for a plan, posting steps with no sales lead for an employer with no jobs, bold (**) in a reply, and the raw support-closed text sent as a bot line.',
     objective: 'Catch broken conversation flow and handoff behaviour that other outcome-based queues miss.',
   },
 ];

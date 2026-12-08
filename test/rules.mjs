@@ -10,13 +10,14 @@ const { parseBlueMachinesExport, mergeConversations, normalize } = await import(
 const { runAudit, employerIsHinglish } = await import('../js/audit.js');
 const {
   ANSWER_NO, TEST_USER_IDS, BOT_LINES, EVALUATOR_TAGS, EVALUATOR_INTENTS,
-  FAILURE_TAG_LABEL, INTENT_LABEL, EVALUATOR_CHECK_LABEL, plainLabel,
+  FAILURE_TAG_LABEL, INTENT_LABEL, EVALUATOR_CHECK_LABEL, CATEGORIES,
+  lookupLabel, LANGUAGE_LABEL, plainLabel,
 } = await import('../js/config.js');
 const { agentSummary, csatCounts, csatDaily, csatShareLabel } = await import('../js/agents.js');
 const { classifyTypedCsat, csatDisplay } = await import('../js/csat.js');
 const { summarize, dashboardKpis, DASHBOARD_FIELDS, DASHBOARD_GROUPS, METRICS } = await import('../js/metrics.js');
 const { handoffRequests, outcomeLabel } = await import('../js/handoffs.js');
-const { agentCsatReason, cleanTranscript } = await import('../js/exports.js');
+const { agentCsatReason, cleanTranscript, displayPlatformLine } = await import('../js/exports.js');
 
 const csvCell = (value) => `"${String(value ?? '').replace(/"/g, '""')}"`;
 let sequence = 0;
@@ -1839,6 +1840,36 @@ assert.equal(METRICS.csatSent.label, 'Bot CSAT (no agent) · Sent');
 assert.equal(DASHBOARD_GROUPS.find((g) => g.id === 'yes').title, 'Bot CSAT (no agent) · Yes');
 assert.equal(DASHBOARD_FIELDS.find((f) => f.key === 'csatYes').csv, 'bot_resolved_csat_yes_total');
 assert.match(METRICS.medianChatLength.help, /BlueMachines duration; includes waiting for an agent and idle time/);
+assert.equal(METRICS.inAuditQueue.base, 'of engaged chats');
+assert.equal(METRICS.overviewAgentCsat.label, 'Agent CSAT');
+assert.equal(METRICS.agentCsatYes.label, 'Agent CSAT');
+assert.ok(!CATEGORIES.find((c) => c.key === 'flow_checks').rule.includes('AFTER_HOURS_WRONG'));
+assert.equal(lookupLabel('job_status'), 'Job status lookup');
+assert.equal(lookupLabel('verification'), 'Verification lookup');
+assert.equal(lookupLabel('credits'), 'Credits lookup');
+assert.equal(lookupLabel('performance'), 'Performance lookup');
+assert.equal(lookupLabel('lead'), 'Sales lead');
+assert.equal(lookupLabel('handoff'), 'Handoff');
+assert.doesNotMatch(lookupLabel('job_status'), /_/);
+assert.equal(plainLabel('english', LANGUAGE_LABEL), 'English');
+assert.equal(plainLabel('hinglish', LANGUAGE_LABEL), 'Hinglish');
+assert.equal(plainLabel('hindi', LANGUAGE_LABEL), 'Hindi');
+assert.equal(displayPlatformLine({ speaker: 'Platform', kind: 'inactivity_message', text: 'Are you still there?' }, {}), '[Platform: Are you still there?]');
+assert.equal(displayPlatformLine({ speaker: 'Platform', kind: 'csat_question', text: 'Was your query resolved?' }, { botCsatTrigger: 'timer' }), '[Platform asked: Was your query resolved? (after inactivity)]');
+assert.equal(displayPlatformLine({ speaker: 'User', kind: 'csat_click', text: 'No' }, {}), '[Employer clicked No]');
+assert.equal(displayPlatformLine({ speaker: 'Platform', kind: 'idle_timeout', text: 'Chat idle timeout' }, {}), '[Chat closed after inactivity]');
+assert.equal(displayPlatformLine({ speaker: 'User', kind: 'inactivity_timer', text: 'Inactivity timer: INACTIVITY_MESSAGE after 180s of silence' }, {}), '');
+assert.equal(displayPlatformLine({ speaker: 'User', text: 'Inactivity timer: CSAT_QUESTION after 300s of silence' }, {}), '');
+assert.equal(displayPlatformLine({ speaker: 'User', text: 'hello' }, {}), null);
+
+const loopTagged = makeChat({
+  parts: ['User: hi', 'AI agent: Welcome to Apna Support.'],
+});
+loopTagged.failureTags = ['REPEATED_ANSWER'];
+loopTagged.hasEval = true;
+runAudit([loopTagged]);
+assert.match(loopTagged.audit.loop.reasons.join(' '), /Repeated answer/);
+assert.doesNotMatch(loopTagged.audit.loop.reasons.join(' '), /REPEATED_ANSWER/);
 assert.equal(summarize([
   { engaged: true, durationSeconds: 10, categories: [], audit: {}, handoffRequests: [], disposition: {}, turns: [], resolveAnswers: [] },
   { engaged: true, durationSeconds: 20, categories: [], audit: {}, handoffRequests: [], disposition: {}, turns: [], resolveAnswers: [] },
