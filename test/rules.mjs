@@ -1423,11 +1423,26 @@ const agentReceiptOnly = makeChat({
 assert.equal(agentReceiptOnly.csatAnswer, 'no_answer');
 assert.equal(agentReceiptOnly.csatTypedText, null);
 
-assert.equal(classifyTypedCsat('ok thanks'), 'yes');
-assert.equal(classifyTypedCsat('ok but not resolved'), 'no');
-assert.equal(classifyTypedCsat('nahi hua'), 'no');
-assert.equal(classifyTypedCsat('what time my job post will get approved'), null);
-assert.equal(classifyTypedCsat('👍'), 'yes');
+const typedYes = [
+  'yes', 'Yes', 'YES', 'Ok', 'ok', 'Yess', 'Resolved', 'Ok sure', 'Okay sir',
+  'Ok thank you,madam', 'Yes , Thank you .', 'Thank you madam', 'Thanks for your help.',
+  'ok Thanks', 'Yes now live', 'yes please', '👍',
+];
+const typedNo = [
+  'no', 'No', 'nahi', 'refund not done yet', 'still not activatyed',
+  'Yes not happening', 'nahi hua',
+];
+const typedNull = [
+  'OK I NEED A CALL', 'ok kindly connect', 'Ok llz send nmb asap', 'Ok let me check',
+  'Okay do it', 'yes want to post telecaller job', 'yes can you share your number',
+  'Yes check category I paid', 'done Gst', 'No thanks', 'no thank you',
+  'no more question', 'No need', 'No just arrange call', 'no body called',
+  'No free trail', 'I need refund status?', 'Company profile mujhe change Krna h',
+  'what time my job post will get approved',
+];
+for (const text of typedYes) assert.equal(classifyTypedCsat(text), 'yes', text);
+for (const text of typedNo) assert.equal(classifyTypedCsat(text), 'no', text);
+for (const text of typedNull) assert.equal(classifyTypedCsat(text), null, text);
 
 assert.equal(csatDisplay('yes', 'button'), 'Yes');
 assert.equal(csatDisplay('yes', 'typed'), 'Yes (typed)');
