@@ -58,7 +58,7 @@ export const AUDIT_HEADERS = [
   'conversation_id', 'date_ist', 'time_ist', 'conversation_seconds', 'employer_name',
   'employer_number', 'apna_employer_id', 'entry_page', 'employer_messages', 'bot_replies',
   'outcome', 'bot_score_pct', 'handoff', 'explicitly_resolved', 'bot_csat', 'bot_csat_reason',
-  'agent_csat_response', 'agent_csat_triggered', 'handoff_results', 'handoff_reason',
+  'agent_csat_response', 'agent_csat_reason', 'agent_csat_triggered', 'handoff_results', 'handoff_reason',
   'not_happened_reason', 'ooo_handling', 'anger_flag', 'csat_asked_count_by_human',
   'summary', 'transcript',
   'audit_result', 'issue_owner', 'auditor_notes', 'audited_by', 'audit_date',
@@ -69,7 +69,7 @@ export const FULL_HEADERS = [
   'apna_employer_id', 'company_name', 'entry_page', 'primary_intent',
   'employer_messages', 'bot_replies', 'handoff', 'handoff_detail', 'handoff_wait_seconds', 'outcome',
   'explicitly_resolved', 'bot_score_pct', 'helpfulness_10',
-  'bot_csat', 'bot_csat_trigger', 'bot_csat_after_closed', 'agent_csat', 'handoff_requests',
+  'bot_csat', 'bot_csat_trigger', 'bot_csat_after_closed', 'agent_csat', 'agent_csat_reason', 'handoff_requests',
   'handoff_happened', 'handoff_results', 'handoff_reasons', 'anger_flag',
   'support_agents', 'csat_asked', 'audit_queues', 'needs_check', 'reasons', 'escalation_note',
   'summary', 'transcript',
@@ -190,6 +190,42 @@ function agentCsatTriggered(c) {
   return `No (${AGENT_NO_CSAT_REASON[last.outcome] || 'still open'})`;
 }
 
+function sessionOutcomeWords(s) {
+  return AGENT_NO_CSAT_REASON[s.outcome] || 'still open';
+}
+
+function afterMins(seconds) {
+  if (seconds == null || !Number.isFinite(seconds) || seconds < 0) return '';
+  const n = Math.round(seconds / 60);
+  return n < 1 ? '' : ` after ${n} min`;
+}
+
+function agentCsatSession(c) {
+  const sessions = c.agentSessions || [];
+  if (!sessions.length) return null;
+  const asked = sessions.filter((s) => s.csatAsked);
+  return asked.length ? asked[asked.length - 1] : sessions[sessions.length - 1];
+}
+
+export function agentCsatReason(c) {
+  const s = agentCsatSession(c);
+  if (!s) return DASH;
+  const yes = s.yesRequests > 0 ? ' · agent asked for a Yes' : '';
+  if (!s.csatAsked) return `Not asked (${sessionOutcomeWords(s)})${yes}`;
+  if (s.csatAnswer === 'yes' || s.csatAnswer === 'no') {
+    if (s.csatAnswerSource === 'typed') {
+      return `Typed "${clip(s.csatTypedText || s.csatAnswerText || '')}"${yes}`;
+    }
+    const yn = s.csatAnswer === 'yes' ? 'Yes' : 'No';
+    return `Clicked ${yn}${afterMins(s.csatAnswerSeconds)}${yes}`;
+  }
+  if (s.csatAnswer === 'other') {
+    return `Employer wrote something else: "${clip(s.csatTypedText || '')}"${yes}`;
+  }
+  const times = s.csatAsked > 1 ? ` (asked ${s.csatAsked} times)` : '';
+  return `Asked, no answer${times}${yes}`;
+}
+
 function csatSourceLabel(source) {
   if (source === 'button') return 'Clicked';
   if (source === 'typed') return 'Typed';
@@ -294,6 +330,18 @@ function typedCsatMark(text, c) {
   return '';
 }
 
+function agentCsatUncountedMark(text, c) {
+  const got = String(text || '').replace(/\s+/g, ' ').trim();
+  if (!got) return '';
+  for (const s of c.agentSessions || []) {
+    const typed = String(s.csatTypedText || '').replace(/\s+/g, ' ').trim();
+    if (!typed || typed !== got) continue;
+    if (s.csatAnswerSource === 'typed' && (s.csatAnswer === 'yes' || s.csatAnswer === 'no')) continue;
+    return ' [reply to the CSAT question, not counted]';
+  }
+  return '';
+}
+
 function handoffCallLine(c, call) {
   const req = (c.handoffRequests || []).find((r) => r.messageIndex === call.messageIndex);
   const label = req ? requestResultLabel(req) : 'No agent joined';
@@ -335,7 +383,7 @@ export function cleanTranscript(c) {
       if (item.speaker === 'Agent') {
         lines.push(`${prefix}Agent${item.name ? ` (${item.name})` : ''}: ${stripHtml(item.text)}`);
       } else {
-        lines.push(`${prefix}Employer: ${stripHtml(item.text)}${typedCsatMark(item.text, c)}`);
+        lines.push(`${prefix}Employer: ${stripHtml(item.text)}${typedCsatMark(item.text, c) || agentCsatUncountedMark(item.text, c)}`);
       }
     }
   }
@@ -370,6 +418,7 @@ function auditValues(c) {
     bot_csat: csatDisplay(c.botCsatState, c.botCsatSource),
     bot_csat_reason: botCsatReason(c),
     agent_csat_response: agentCsatResponse(c),
+    agent_csat_reason: agentCsatReason(c),
     agent_csat_triggered: agentCsatTriggered(c),
     handoff_results: handoffResults(c),
     handoff_reason: handoffReason(c),
@@ -447,6 +496,7 @@ export function fullRows(convs, { escalations } = {}) {
       bot_csat_trigger: trig || DASH,
       bot_csat_after_closed: c.botCsatAfterClosed ? 'Yes' : 'No',
       agent_csat: agentCsatResponse(c),
+      agent_csat_reason: v.agent_csat_reason,
       handoff_requests: (c.handoffRequests || []).length,
       handoff_happened: d.happened ? 'Yes' : 'No',
       handoff_results: v.handoff_results,

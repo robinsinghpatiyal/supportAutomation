@@ -13,6 +13,7 @@ const { agentSummary, csatCounts, csatDaily, csatShareLabel } = await import('..
 const { classifyTypedCsat, csatDisplay } = await import('../js/csat.js');
 const { summarize, dashboardKpis, DASHBOARD_FIELDS } = await import('../js/metrics.js');
 const { handoffRequests, outcomeLabel } = await import('../js/handoffs.js');
+const { agentCsatReason, cleanTranscript } = await import('../js/exports.js');
 
 const csvCell = (value) => `"${String(value ?? '').replace(/"/g, '""')}"`;
 let sequence = 0;
@@ -1761,6 +1762,22 @@ for (const c of [...funnelSet, evalPlansCallback, evalCustomerCare, evalOfferTag
     assert.ok(d.notHappenedReason, `needed and not happened with no notHappenedReason (${c.id})`);
   }
 }
+
+const agentOtherReply = makeChat({
+  parts: ['User: connect me to support', toolBlock('Request sent')],
+  humanTranscript: human([
+    ['06:00:00', 'agent_handoff.requested'],
+    ['06:00:30', 'Gul Khan EXT (Agent): Done from our side.'],
+    ['06:01:00', 'agent_handoff.resolved'],
+    ['06:01:00', 'agent_handoff.feedback_prompt'],
+    ['06:01:10', 'Customer: can you call me'],
+  ]),
+});
+assert.match(agentCsatReason(agentOtherReply), /Employer wrote something else: "can you call me"/);
+assert.match(cleanTranscript(agentOtherReply), /\[reply to the CSAT question, not counted\]/);
+assert.equal(agentCsatReason({ agentSessions: [] }), '—');
+assert.match(agentCsatReason(csatYes), /Clicked Yes/);
+assert.match(agentCsatReason(csatYes), /agent asked for a Yes/);
 
 const exportCheck = spawnSync(process.execPath, [
   join(dirname(fileURLToPath(import.meta.url)), 'export-check.mjs'),

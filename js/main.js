@@ -1229,6 +1229,7 @@ function renderRules() {
       <dl>
         <dt>conversation_seconds</dt><dd>BlueMachines duration, including time waiting for an agent and idle time. — when the export had no duration.</dd>
         <dt>explicitly_resolved (audit and full export)</dt><dd>The platform "Was your query resolved?" answer: CSAT (Yes, clicked or typed), DSAT (No, clicked or typed), or Not captured (asked with no answer, the employer wrote something else, or never asked). If that platform question was never asked, the employer's answer to the bot's older "Did this resolve your query?" is used the same way. The Overview still uses the older combined "resolution" meaning (resolve yes, closing line, or CSAT yes).</dd>
+        <dt>agent_csat_reason</dt><dd>From the last agent session where the feedback question was sent: Clicked Yes/No (and after N min from the question to the click), Typed "…", Employer wrote something else, Asked, no answer, or Not asked (with why, in plain words). — when the chat had no agent session. Appends " · agent asked for a Yes" when the agent asked the employer to click Yes.</dd>
         <dt>audit_result</dt><dd>Pass · Minor issue · Major issue · Critical</dd>
         <dt>issue_owner</dt><dd>Bot prompt · Handoff &amp; routing · Agent · Platform or system · Policy or process</dd>
         <dt>auditor_notes, audited_by, audit_date</dt><dd>Free text for the auditor.</dd>

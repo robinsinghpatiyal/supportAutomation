@@ -11,7 +11,8 @@ import { AUDIT_HEADERS, AUDITOR_COLUMNS, FULL_HEADERS, auditRows, fullRows } fro
 const RAW_CODE = /\b(agent_joined|support_closed|no_agent_in_hours|freshchat_failed|after_ack|handed_off|handoff_closed_hours|refund_payment|asked_for_person)\b/;
 const COUNT_COLS = [
   'outcome', 'handoff', 'explicitly_resolved', 'bot_csat',
-  'agent_csat_response', 'agent_csat_triggered', 'not_happened_reason', 'ooo_handling',
+  'agent_csat_response', 'agent_csat_reason', 'agent_csat_triggered',
+  'not_happened_reason', 'ooo_handling',
 ];
 
 const file = process.argv[2];
@@ -53,6 +54,9 @@ function checkTable(name, rows) {
       const empty = cell === null || cell === undefined || cell === '';
       if (name === 'audit' && empty && !AUDITOR_COLUMNS.includes(col)) {
         fail.push(`${name} ${conversations[i - 1]?.id || i} ${col} is empty`);
+      }
+      if (col === 'agent_csat_reason' && empty) {
+        fail.push(`${name} ${conversations[i - 1]?.id || i} agent_csat_reason is empty`);
       }
       const text = cell === null || cell === undefined ? '' : String(cell);
       if (RAW_CODE.test(text)) fail.push(`${name} ${conversations[i - 1]?.id || i} ${col} has a raw code: ${text.slice(0, 80)}`);

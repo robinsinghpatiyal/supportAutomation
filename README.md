@@ -119,7 +119,11 @@ Conversations → **Export for audit** downloads the filtered chats as `apna-exp
 | audited_by | Free text |
 | audit_date | Free text |
 
-`handoff` is Yes when an agent joined, No when a human was needed or requested and none joined, otherwise Not needed. Check a BlueMachines or Mongo export with `node test/export-check.mjs <file.csv|file.json>`.
+`handoff` is Yes when an agent joined, No when a human was needed or requested and none joined, otherwise Not needed.
+
+`agent_csat_reason` is from the last agent session where the feedback question was sent: Clicked Yes/No (and after N min from the question to the click), Typed "…", Employer wrote something else, Asked, no answer, or Not asked (with the session outcome in plain words). `—` when the chat had no agent session. If the agent asked the employer to click Yes, the cell ends with ` · agent asked for a Yes`.
+
+Check a BlueMachines or Mongo export with `node test/export-check.mjs <file.csv|file.json>`.
 
 ## Where things are (for editing in Cursor)
 

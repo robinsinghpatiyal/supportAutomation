@@ -5,9 +5,10 @@
 [2026-12-05T06:01:04.000Z] Priya (Agent): Hello, how can I help?
 [2026-12-05T06:02:00.000Z] Customer: My job is not live
 [2026-12-05T06:05:00.000Z] Priya (Agent): I have published it.
+[2026-12-05T06:05:20.000Z] Priya (Agent): Please click Yes if this is resolved.
 [2026-12-05T06:05:30.000Z] agent_handoff.resolved
 [2026-12-05T06:05:31.000Z] agent_handoff.feedback_prompt
-[2026-12-05T06:05:40.000Z] Customer: Yes","=== TRANSCRIPT ===
+[2026-12-05T06:08:40.000Z] Customer: Yes","=== TRANSCRIPT ===
 [Variables]
 {""details"":{""Input Variables"":""{\""apnaEmployerId\"":\""10000001\"",\""apnaSupportPage\"":\""help\""}""}}
 User: connect me to support
@@ -80,3 +81,16 @@ User: still waiting please connect
 [Tool: agent_handoff]
 {""details"":{""Tool name"":""agent_handoff"",""Tool input"":""{}"",""Output"":""Request sent""},""metrics"":[""Latency: 1500ms""]}
 AI agent: Let me connect you with our support team.","","","Amit","240"
+"fx-agent-other","2026-12-05T06:00:00.000Z","Synthetic Employer I","9000000009","Apna Expert","LIVE","PENDING","[2026-12-05T06:01:00.000Z] agent_handoff.requested
+[2026-12-05T06:01:03.000Z] agent_handoff.human_active
+[2026-12-05T06:01:04.000Z] Priya (Agent): Hello, how can I help?
+[2026-12-05T06:04:00.000Z] Priya (Agent): Done from our side.
+[2026-12-05T06:04:10.000Z] agent_handoff.resolved
+[2026-12-05T06:04:11.000Z] agent_handoff.feedback_prompt
+[2026-12-05T06:04:20.000Z] Customer: can you call me","=== TRANSCRIPT ===
+[Variables]
+{""details"":{""Input Variables"":""{\""apnaEmployerId\"":\""10000009\"",\""apnaSupportPage\"":\""help\""}""}}
+User: connect me to support
+[Tool: agent_handoff]
+{""details"":{""Tool name"":""agent_handoff"",""Tool input"":""{}"",""Output"":""Request sent""},""metrics"":[""Latency: 1500ms""]}
+AI agent: Let me connect you with our support team.","","","Priya","200"
