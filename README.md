@@ -125,6 +125,31 @@ Conversations → **Export for audit** downloads the filtered chats as `apna-exp
 
 Check a BlueMachines or Mongo export with `node test/export-check.mjs <file.csv|file.json>`.
 
+## What changed on this branch
+
+This `tool/handoff-disposition` branch is the handoff and CSAT work before it lands on `main`.
+
+- **Disposition.** Each chat now has needed / requested / happened, why a human was asked (topic + trigger), why it didn't happen, and out-of-hours handling. Support closed comes only from the platform reply, never the clock. Screens, filters, the Overview funnel and Dashboard use these fields. Outcome never shows the raw evaluator values `handed_off` / `handoff_closed_hours`.
+- **Typed CSAT.** Bot and agent CSAT count a button click or a typed yes/no (typed "ok" is Yes). Shown as Yes, Yes (typed), No, No (typed), Asked, no answer, Asked, employer asked something else, or Not asked.
+- **Two exports** of the currently filtered chats: **Export for audit** (the auditor sheet) and **Full data export** (every column plus the disposition as plain labels). Both start with a UTF-8 BOM, guard formula injection, use the readable transcript, and never emit raw codes. Temporary `disp_*` columns are gone.
+
+Column definitions (audit export; labels only, `—` if not applicable; only the five auditor columns may be empty):
+
+| Column | Meaning |
+|---|---|
+| conversation_seconds | BlueMachines duration, including waiting for an agent and idle time |
+| outcome | Agent joined / Resolved by bot / Partly resolved by bot / No query / Not resolved / Not resolved: handoff didn't happen / Not evaluated |
+| handoff | Yes (agent joined) · No (needed or requested, none joined) · Not needed |
+| explicitly_resolved | CSAT / DSAT / Not captured (platform "Was your query resolved?"; older bot resolve question only if that was never asked) |
+| bot_csat / agent_csat_response | The seven CSAT display values; agent columns are `—` with no agent session |
+| bot_csat_reason / agent_csat_reason | How CSAT was asked and answered, in plain words |
+| handoff_results | Each request in order: Agent joined or why it didn't happen, joined with `; ` |
+| handoff_reason | Topic (Trigger), consecutive repeats collapsed (`×2`); Needed, not requested; or `—` |
+| not_happened_reason / ooo_handling | Why no agent joined / how out-of-hours was handled |
+| transcript | Readable Employer/Bot lines, platform events in brackets, then `--- Human support ---` |
+| audit_result | Pass · Minor issue · Major issue · Critical |
+| issue_owner | Bot prompt · Handoff & routing · Agent · Platform or system · Policy or process |
+
 ## Where things are (for editing in Cursor)
 
 | File | What it does |

@@ -238,14 +238,24 @@ function handoffResults(c) {
   return reqs.map(requestResultLabel).join('; ');
 }
 
+function collapseConsecutive(parts) {
+  const out = [];
+  for (const text of parts) {
+    const last = out[out.length - 1];
+    if (last && last.text === text) last.n++;
+    else out.push({ text, n: 1 });
+  }
+  return out.map((x) => (x.n > 1 ? `${x.text} ×${x.n}` : x.text)).join('; ');
+}
+
 function handoffReason(c) {
   const d = disp(c);
   const why = d.whyRequested || [];
   if (why.length) {
-    return why.map((w) => {
+    return collapseConsecutive(why.map((w) => {
       const trigger = TRIGGER_LABEL[w.trigger] || w.trigger || DASH;
       return `${w.topic || 'Other'} (${trigger})${w.anger ? ' · anger' : ''}`;
-    }).join('; ');
+    }));
   }
   if (d.requested === 'needed_not_requested' || d.notHappenedReason === 'needed_not_requested') {
     return 'Needed, not requested';
@@ -342,6 +352,19 @@ function agentCsatUncountedMark(text, c) {
   return '';
 }
 
+function agentCsatButtonMark(text, c) {
+  const got = String(text || '').replace(/\s+/g, ' ').trim();
+  if (!got) return '';
+  for (const s of c.agentSessions || []) {
+    if (s.csatAnswerSource !== 'button' || (s.csatAnswer !== 'yes' && s.csatAnswer !== 'no')) continue;
+    const want = String(s.csatAnswerText || '').replace(/\s+/g, ' ').trim();
+    if (want && got === want) {
+      return ` [CSAT answer: ${s.csatAnswer === 'yes' ? 'Yes' : 'No'} (button)]`;
+    }
+  }
+  return '';
+}
+
 function handoffCallLine(c, call) {
   const req = (c.handoffRequests || []).find((r) => r.messageIndex === call.messageIndex);
   const label = req ? requestResultLabel(req) : 'No agent joined';
@@ -383,7 +406,7 @@ export function cleanTranscript(c) {
       if (item.speaker === 'Agent') {
         lines.push(`${prefix}Agent${item.name ? ` (${item.name})` : ''}: ${stripHtml(item.text)}`);
       } else {
-        lines.push(`${prefix}Employer: ${stripHtml(item.text)}${typedCsatMark(item.text, c) || agentCsatUncountedMark(item.text, c)}`);
+        lines.push(`${prefix}Employer: ${stripHtml(item.text)}${typedCsatMark(item.text, c) || agentCsatUncountedMark(item.text, c) || agentCsatButtonMark(item.text, c)}`);
       }
     }
   }

@@ -217,17 +217,6 @@ export const HANDOFF_REASON_RES = {
   },
 };
 
-export const HANDOFF_RESULT_LABEL = {
-  agent_joined: 'Agent joined',
-  support_closed: 'Support closed',
-  freshchat_failed: 'Freshchat failed',
-  no_agent: 'No agent',
-  employer_left: 'Employer left',
-  not_sent: 'Not sent',
-  waiting: 'Waiting',
-  other: 'Other',
-};
-
 // Topic on a handoff request (evaluator human_handoff.requests[].topic, else from the tool's reason).
 export const HANDOFF_TOPIC_LABEL = {
   job_review: 'Job review',

@@ -1778,6 +1778,29 @@ assert.match(cleanTranscript(agentOtherReply), /\[reply to the CSAT question, no
 assert.equal(agentCsatReason({ agentSessions: [] }), '—');
 assert.match(agentCsatReason(csatYes), /Clicked Yes/);
 assert.match(agentCsatReason(csatYes), /agent asked for a Yes/);
+assert.match(cleanTranscript(csatYes), /\[CSAT answer: Yes \(button\)\]/);
+
+const failedThenJoin = makeChat({
+  parts: [
+    'User: connect me to support',
+    toolBlock('Human support is temporarily unavailable.', 800),
+    'User: still waiting please connect',
+    toolBlock('Request sent', 1500),
+    'AI agent: Let me connect you with our support team.',
+  ],
+  humanTranscript: [
+    '[2026-12-05T06:01:00.000Z] agent_handoff.requested',
+    '[2026-12-05T06:01:01.000Z] agent_handoff.failed',
+    '[2026-12-05T06:02:00.000Z] agent_handoff.requested',
+    '[2026-12-05T06:02:02.000Z] agent_handoff.human_active',
+    '[2026-12-05T06:02:03.000Z] Amit (Agent): Hello.',
+  ].join('\n'),
+});
+assert.equal(failedThenJoin.handoffRequests.length, 2);
+assert.equal(failedThenJoin.handoffRequests.filter((r) => r.source === 'session_only').length, 0);
+assert.equal(failedThenJoin.handoffRequests[0].result, 'freshchat_failed');
+assert.equal(failedThenJoin.handoffRequests[1].happened, true);
+assert.match(cleanTranscript(failedThenJoin), /\[Handoff requested · Freshchat failed\][\s\S]*\[Handoff requested · Agent joined\]/);
 
 const exportCheck = spawnSync(process.execPath, [
   join(dirname(fileURLToPath(import.meta.url)), 'export-check.mjs'),

@@ -535,6 +535,15 @@ function finishRequest(c, raw, session, no, prior = []) {
   return req;
 }
 
+function sessionAgentJoined(session) {
+  return !!(session && (session.humanActiveAt || session.agentMessages > 0 || session.outcome === 'resolved'));
+}
+
+function nextUnusedSession(sessions, used) {
+  const i = sessions.findIndex((_, idx) => !used.has(idx));
+  return i < 0 ? { i: -1, session: null } : { i, session: sessions[i] };
+}
+
 export function handoffRequests(c) {
   const rawCalls = (c.toolCalls || []).filter((call) => call.tool === 'agent_handoff');
   const bots = rawCalls.length ? botRequestsFromRaw(c) : botRequestsFromTurns(c);
@@ -542,10 +551,18 @@ export function handoffRequests(c) {
   const sessions = [...(c.agentSessions || [])];
   const used = new Set();
   const paired = raw.map((req) => {
+    const next = nextUnusedSession(sessions, used);
+    if (req.toolResult === 'failed') {
+      const s = next.session;
+      if (s && s.outcome === 'failed' && !sessionAgentJoined(s)) {
+        used.add(next.i);
+        return { raw: req, session: s };
+      }
+      return { raw: req, session: null };
+    }
     if (req.toolResult !== 'sent') return { raw: req, session: null };
-    const session = sessions.find((s, i) => !used.has(i));
-    if (session) used.add(sessions.indexOf(session));
-    return { raw: req, session: session || null };
+    if (next.session) used.add(next.i);
+    return { raw: req, session: next.session };
   });
   sessions.forEach((session, i) => {
     if (used.has(i)) return;

@@ -14,7 +14,7 @@ import {
 import { dailyChart } from './chart.js';
 import { agentSummary, csatCounts, csatDaily, csatShareLabel, OUTCOME_LABEL, ANSWER_LABEL, NO_AGENT } from './agents.js';
 import { csatDisplay, CSAT_FILTERS, matchesCsatFilter } from './csat.js';
-import { auditRows, fullRows, csvText } from './exports.js';
+import { auditRows, fullRows, csvText, cleanTranscript } from './exports.js';
 import { esc, fmtPct, label, fmtDate, toast, download, toCSV, parseCSV } from './ui.js';
 
 const ESC_KEY = 'apnaExpertAudit.escalations.v2';
@@ -817,19 +817,6 @@ function spokenTranscriptLines(c, renderMessage, renderCall) {
   return lines;
 }
 
-function compactTranscript(c) {
-  const bot = spokenTranscriptLines(
-    c,
-    (m) => `${m.speaker.toLowerCase()}: ${m.text}`,
-    (call) => `system: ${handoffCallText(c, call)}`,
-  );
-  const human = (c.humanMessages || []).map((m) => {
-    const timestamp = fmtMessageTimestamp(m.at);
-    return `${timestamp ? `[${timestamp}] ` : ''}${m.speaker.toLowerCase()}: ${m.text}`;
-  });
-  return [...bot, ...(human.length ? ['', '--- human support ---', ...human] : [])].join('\n');
-}
-
 function transcriptText(c) {
   const speaker = { Bot: 'Apna Expert', User: 'Employer', Agent: 'Support agent', Platform: 'Platform' };
   const handoff = c.handoff ? label(c.handoffStatus) : c.handoffStatus === 'said_only' ? 'said only (no handoff)' : 'no';
@@ -1020,7 +1007,7 @@ function exportEscalations(conversations = null) {
     : Object.entries(state.escalations).map(([id, e]) => [id, e, state.convs.find((c) => c.id === id)]);
   const rows = entries.map(([id, e, c]) => [
     id, c ? transcriptUserId(c) : '', c?.phoneNumber || '', e.note, e.by, e.at, e.source,
-    c ? compactTranscript(c) : '',
+    c ? cleanTranscript(c) : '',
   ]);
   download(`apna-expert-escalations-${istToday()}.csv`, toCSV([
     ['conversation_id', 'user_id', 'employer_number', 'note', 'by', 'marked_at', 'source', 'transcript'],

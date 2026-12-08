@@ -94,6 +94,22 @@ if (csatDsat !== expectedCsatDsat) {
   fail.push(`explicitly_resolved CSAT+DSAT ${csatDsat} !== chats with bot CSAT yes/no plus older answers ${expectedCsatDsat}`);
 }
 
+const failedThenJoinAt = conversations.findIndex((c) => c.id === 'fx-failed-then-join');
+if (failedThenJoinAt >= 0) {
+  const c = conversations[failedThenJoinAt];
+  const results = auditByCol('handoff_results')[failedThenJoinAt];
+  const reason = auditByCol('handoff_reason')[failedThenJoinAt];
+  const transcript = String(auditByCol('transcript')[failedThenJoinAt] || '');
+  if (c.handoffRequests.length !== 2) fail.push(`fx-failed-then-join requests ${c.handoffRequests.length}, expected 2`);
+  if (c.handoffRequests.some((r) => r.source === 'session_only')) fail.push('fx-failed-then-join has a session_only request');
+  if (results !== 'Freshchat failed; Agent joined') fail.push(`fx-failed-then-join handoff_results ${results}`);
+  if (reason !== 'Other (Employer asked for a person) ×2') fail.push(`fx-failed-then-join handoff_reason ${reason}`);
+  if (!transcript.includes('[Handoff requested · Freshchat failed]')
+    || !transcript.includes('[Handoff requested · Agent joined]')) {
+    fail.push('fx-failed-then-join transcript is missing the two handoff call lines');
+  }
+}
+
 const counts = (col) => {
   const m = {};
   for (const v of auditByCol(col)) m[v] = (m[v] || 0) + 1;
