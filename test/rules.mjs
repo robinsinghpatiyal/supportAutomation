@@ -1455,4 +1455,153 @@ assert.equal(csatDisplay('no_answer', null), 'Asked, no answer');
 assert.equal(csatDisplay('other', 'typed'), 'Asked, employer asked something else');
 assert.equal(csatDisplay('not_asked', null), 'Not asked');
 
+// ---------- Phase 3: handoff disposition ----------
+const CLOSED_OUTPUT = 'Human support is closed right now and reopens at 9:00 AM';
+const FAIL_OUTPUT = 'Support service is temporarily unavailable.';
+const HOLD_LINE = 'AI agent: Our support team will join this chat shortly.';
+const RAW_CLOSED_LINE = 'AI agent: Human support is closed right now and reopens at 9:00 AM';
+const HINGLISH_CLOSED_LINE = 'AI agent: Hamari chat support team subah 9:00 AM se shaam 7:00 PM IST tak available hai. Abhi offline hai.';
+
+const dispClosed = makeChat({
+  parts: ['User: connect me to support', toolBlock(CLOSED_OUTPUT)],
+});
+assert.equal(dispClosed.handoffRequests[0].notHappenedReason, 'support_closed');
+assert.equal(dispClosed.handoffRequests[0].happened, false);
+assert.equal(dispClosed.handoffRequests[0].oooHandling, 'missing_message');
+assert.equal(dispClosed.disposition.notHappenedReason, 'support_closed');
+assert.equal(dispClosed.disposition.oooHandling, 'missing_message');
+assert.equal(dispClosed.disposition.happened, false);
+
+const dispNoAgent = makeChat({
+  parts: ['User: connect me to support', toolBlock('Human support could not be reached.')],
+});
+assert.equal(dispNoAgent.handoffRequests[0].notHappenedReason, 'no_agent_in_hours');
+assert.equal(dispNoAgent.disposition.notHappenedReason, 'no_agent_in_hours');
+
+const dispFailed = makeChat({
+  parts: ['User: connect me to support', toolBlock(FAIL_OUTPUT)],
+});
+assert.equal(dispFailed.handoffRequests[0].notHappenedReason, 'freshchat_failed');
+assert.equal(dispFailed.disposition.notHappenedReason, 'freshchat_failed');
+
+const dispLeft = makeChat({
+  parts: ['User: connect me to support', toolBlock('Request sent')],
+  humanTranscript: human([
+    ['06:00:00', 'agent_handoff.requested'],
+    ['06:00:20', 'agent_handoff.closed'],
+  ]),
+});
+assert.equal(dispLeft.handoffRequests[0].result, 'employer_left');
+assert.equal(dispLeft.handoffRequests[0].notHappenedReason, 'closed_before_agent');
+assert.equal(dispLeft.disposition.notHappenedReason, 'closed_before_agent');
+
+const dispNotSent = makeChat({
+  parts: ['User: connect me to support', toolBlock('Request sent')],
+});
+assert.equal(dispNotSent.handoffRequests[0].result, 'not_sent');
+assert.equal(dispNotSent.handoffRequests[0].notHappenedReason, 'notice_not_accepted');
+assert.equal(dispNotSent.disposition.notHappenedReason, 'notice_not_accepted');
+
+const dispWaiting = makeChat({
+  parts: ['User: connect me to support', toolBlock('Request sent')],
+  humanTranscript: human([
+    ['06:00:00', 'agent_handoff.requested'],
+    ['06:00:05', 'agent_handoff.waiting'],
+  ]),
+});
+assert.equal(dispWaiting.handoffRequests[0].result, 'waiting');
+assert.equal(dispWaiting.handoffRequests[0].notHappenedReason, 'still_waiting');
+assert.equal(dispWaiting.disposition.notHappenedReason, 'still_waiting');
+
+const dispOther = makeChat({
+  parts: ['User: connect me to support', toolBlock('Request sent')],
+  humanTranscript: human([
+    ['06:00:00', 'agent_handoff.requested'],
+    ['06:00:10', 'agent_handoff.reassigned'],
+  ]),
+});
+assert.equal(dispOther.handoffRequests[0].notHappenedReason, 'still_waiting');
+
+const dispClosedCorrect = makeChat({
+  parts: ['User: connect me to support', toolBlock(CLOSED_OUTPUT), GATE],
+});
+assert.equal(dispClosedCorrect.handoffRequests[0].oooHandling, 'correct');
+assert.equal(dispClosedCorrect.disposition.oooHandling, 'correct');
+
+const dispClosedWrongLang = makeChat({
+  parts: ['User: connect me to support', toolBlock(CLOSED_OUTPUT), HINGLISH_CLOSED_LINE],
+});
+assert.equal(dispClosedWrongLang.handoffRequests[0].oooHandling, 'wrong_language');
+assert.equal(dispClosedWrongLang.disposition.oooHandling, 'wrong_language');
+
+const dispClosedRaw = makeChat({
+  parts: ['User: connect me to support', toolBlock(CLOSED_OUTPUT), RAW_CLOSED_LINE],
+});
+assert.equal(dispClosedRaw.handoffRequests[0].oooHandling, 'raw_platform_text');
+assert.equal(dispClosedRaw.disposition.oooHandling, 'raw_platform_text');
+
+const dispClosedJoin = makeChat({
+  parts: ['User: connect me to support', toolBlock(CLOSED_OUTPUT), HOLD_LINE],
+});
+assert.equal(dispClosedJoin.handoffRequests[0].oooHandling, 'join_line_instead');
+assert.equal(dispClosedJoin.disposition.oooHandling, 'join_line_instead');
+
+const dispOooNoCall = makeChat({
+  parts: ['User: How many credits do I have?', GATE],
+});
+assert.equal(dispOooNoCall.disposition.oooHandling, 'ooo_message_without_call');
+assert.equal(dispOooNoCall.disposition.neededWhileClosed, true);
+
+assert.equal(csatNoNeverTyped.handoffRequests[0].source, 'csat_no');
+assert.equal(csatNoNeverTyped.handoffRequests[0].oooHandling, null);
+assert.equal(csatNoNeverTyped.disposition.oooHandling, null);
+assert.equal(csatNoNeverTyped.disposition.neededWhileClosed, true);
+
+const dispMissed = makeChat({
+  parts: ['User: my job is stuck in review', 'AI agent: Please wait a moment.'],
+  evaluationTurns: [{
+    turn: 1,
+    user_input: 'my job is stuck in review',
+    bot_output: 'Please wait a moment.',
+    tags: ['MISSED_HANDOFF'],
+  }],
+});
+assert.equal(dispMissed.disposition.requested, 'needed_not_requested');
+assert.equal(dispMissed.disposition.notHappenedReason, 'needed_not_requested');
+assert.equal(dispMissed.disposition.missedCount, 1);
+
+const dispUnneeded = makeChat({
+  parts: ['User: connect me to support', toolBlock('Request sent')],
+  evaluationTurns: [{
+    turn: 1,
+    user_input: 'connect me to support',
+    bot_output: null,
+    tags: ['UNNEEDED_HANDOFF'],
+    tool_calls: [{ tool: 'agent_handoff' }],
+  }],
+});
+assert.equal(dispUnneeded.handoffRequests[0].needed, false);
+assert.equal(dispUnneeded.disposition.unneededRequests, 1);
+
+const dispThreeThenJoin = makeChat({
+  parts: [
+    'User: connect me to support',
+    toolBlock(FAIL_OUTPUT),
+    'User: still waiting please',
+    toolBlock(FAIL_OUTPUT),
+    'User: please try again',
+    toolBlock(FAIL_OUTPUT),
+    'User: once more',
+    toolBlock('Request sent'),
+  ],
+  humanTranscript: [
+    '[2026-10-15T06:01:00.000Z] agent_handoff.requested',
+    '[2026-10-15T06:01:02.000Z] agent_handoff.human_active',
+    '[2026-10-15T06:01:03.000Z] Priya (Agent): Hello, how can I help?',
+  ].join('\n'),
+});
+assert.equal(dispThreeThenJoin.handoffRequests.length, 4);
+assert.equal(dispThreeThenJoin.disposition.happened, true);
+assert.equal(dispThreeThenJoin.disposition.notHappenedReason, null);
+
 console.log('All synthetic handoff, flow-rule and agent CSAT tests passed.');

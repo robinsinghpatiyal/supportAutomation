@@ -7,6 +7,7 @@ import {
   ATTACHMENT_ONLY, SALES_YES, TEAM_SALUTATION, RULES_LIVE_FROM, PLATFORM_LINES, BOLD_MARKUP,
 } from './config.js';
 import { onOrAfter } from './versions.js';
+import { buildDisposition } from './handoffs.js';
 
 const escapeRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 function termRegex(terms) {
@@ -225,6 +226,16 @@ const employerIsHinglish = (text) => hasDevanagari(text) || wordsIn(text).some((
 const botIsHinglish = (text) => hasDevanagari(text) || new Set(wordsIn(text).filter((word) => BOT_HINDI_SET.has(word))).size >= 2;
 // "ok", "ye", "haan ji", "?", an emoji, a number or an attachment: keeps the language of the bot's previous reply
 const isShortReply = (text) => ATTACHMENT_ONLY.test(text) || EMOJI_ONLY.test(text) || wordsIn(text).length <= 2;
+
+// Language of a closed-hours bot line vs the employer message it answers.
+// A short employer reply (≤ 2 words) keeps the language of the bot's previous reply.
+export function closedMessageLanguageOk(employerText, closedText, previousBotText) {
+  const expected = isShortReply(employerText)
+    ? (previousBotText ? (botIsHinglish(previousBotText) ? 'hinglish' : 'english') : 'english')
+    : (employerIsHinglish(employerText) ? 'hinglish' : 'english');
+  const got = botIsHinglish(closedText) ? 'hinglish' : 'english';
+  return expected === got;
+}
 const asksForLanguage = (text) => /\b(hindi|english|angrezi)\b/i.test(String(text || ''));
 // Lines that are not the bot answering in a language of its choice
 const isAutomaticLine = (text) => BOT_LINES.welcome.test(text) || BOT_LINES.handback.test(text);
@@ -808,6 +819,7 @@ export function runAudit(conversations, escalations = {}) {
     }
     c.categories = Object.keys(c.audit);
     c.alerts = Object.values(c.audit).map((r) => r.alert).filter(Boolean);
+    c.disposition = buildDisposition(c);
   }
   return conversations;
 }

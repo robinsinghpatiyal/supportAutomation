@@ -4,7 +4,10 @@
 import { parseExport, parseBlueMachinesExport, mergeConversations } from './data.js';
 import { runAudit, explicitlyResolved, turnForUserMessage } from './audit.js';
 import { summarize, daily, topIntents, topTags, dashboardKpis, DASHBOARD_FIELDS, DASHBOARD_GROUPS } from './metrics.js';
-import { CATEGORIES, THRESHOLDS, HANDOFF_REASONS, HANDOFF_RESULT_LABEL, HANDOFF_SOURCE_LABEL, RULES_LIVE_FROM } from './config.js';
+import {
+  CATEGORIES, THRESHOLDS, HANDOFF_REASONS, HANDOFF_RESULT_LABEL, HANDOFF_SOURCE_LABEL, RULES_LIVE_FROM,
+  DISPOSITION_NEEDED, DISPOSITION_REQUESTED, NOT_HAPPENED_LABEL, TRIGGER_LABEL, OOO_HANDLING_LABEL,
+} from './config.js';
 import { dailyChart } from './chart.js';
 import { agentSummary, csatCounts, csatDaily, csatShareLabel, OUTCOME_LABEL, ANSWER_LABEL, NO_AGENT } from './agents.js';
 import { csatDisplay, CSAT_FILTERS, matchesCsatFilter } from './csat.js';
@@ -925,7 +928,10 @@ function exportCSV(rows) {
   const head = ['conversation_id', 'date_ist', 'time_ist', 'conversation_seconds', 'employer_name', 'employer_number', 'apna_employer_id', 'company_name', 'entry_page', 'primary_intent',
     'employer_messages', 'bot_replies', 'handoff', 'handoff_detail', 'handoff_wait_seconds', 'outcome', 'explicitly_resolved', 'bot_score_pct', 'helpfulness_10',
     'bot_csat', 'bot_csat_trigger', 'bot_csat_after_closed', 'agent_csat', 'handoff_requests', 'handoff_happened', 'handoff_results', 'handoff_reasons', 'anger_flag',
-    'support_agents', 'csat_asked', 'audit_queues', 'needs_check', 'reasons', 'escalation_note', 'summary', 'transcript'];
+    'support_agents', 'csat_asked', 'audit_queues', 'needs_check', 'reasons', 'escalation_note', 'summary', 'transcript',
+    'disp_needed', 'disp_requested', 'disp_happened', 'disp_why', 'disp_not_happened', 'disp_ooo_handling',
+    'disp_missed_count', 'disp_unneeded_requests'];
+  const dash = (v) => (v === null || v === undefined || v === '' ? '—' : v);
   const data = rows.map((c) => [
     c.id, c.dateIST, c.timeIST, c.durationSeconds, c.userName, c.phoneNumber, c.apnaEmployerId, c.companyName, c.entryPage, c.primaryIntent,
     c.userMessages, c.botReplies, c.handoffStatus, c.handoffDetail, c.handoffWaitSeconds, c.outcome, explicitlyResolved(c) ? 'yes' : 'no', c.botScorePct, c.helpfulness10,
@@ -939,6 +945,16 @@ function exportCSV(rows) {
     c.categories.map((k) => `${SHORT[k]}: ${c.audit[k].reasons.join(' ')}`).join(' | '),
     state.escalations[c.id]?.note || '', c.summary,
     compactTranscript(c),
+    dash(DISPOSITION_NEEDED[(c.disposition || {}).needed]),
+    dash(DISPOSITION_REQUESTED[(c.disposition || {}).requested]),
+    (c.disposition || {}).happened ? 'Yes' : 'No',
+    ((c.disposition || {}).whyRequested || []).length
+      ? c.disposition.whyRequested.map((w) => `${w.topic} (${TRIGGER_LABEL[w.trigger] || w.trigger})`).join('; ')
+      : '—',
+    dash(NOT_HAPPENED_LABEL[(c.disposition || {}).notHappenedReason]),
+    dash(OOO_HANDLING_LABEL[(c.disposition || {}).oooHandling]),
+    (c.disposition || {}).missedCount || 0,
+    (c.disposition || {}).unneededRequests || 0,
   ]);
   const cat = state.filters.cat ? `-${state.filters.cat}` : '';
   download(`apna-expert-audit${cat}-${istToday()}.csv`, toCSV([head, ...data]));

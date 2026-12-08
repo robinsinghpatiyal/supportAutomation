@@ -4,7 +4,7 @@
 import {
   BOT_LINES, SALES_YES, HANDOFF_REASONS, HANDOFF_REASON_RES, HANDOFF_TOPIC_LABEL, PLATFORM_LINES,
 } from './config.js';
-import { frustrationWords, turnForUserMessage } from './audit.js';
+import { frustrationWords, turnForUserMessage, closedMessageLanguageOk } from './audit.js';
 
 const REASON_KEYS = new Set(HANDOFF_REASONS.map((r) => r.key));
 
@@ -246,6 +246,46 @@ export function reasonFor(c, req, prior = []) {
   return 'not_clear';
 }
 
+const NOT_HAPPENED_FROM_RESULT = {
+  support_closed: 'support_closed',
+  no_agent: 'no_agent_in_hours',
+  freshchat_failed: 'freshchat_failed',
+  employer_left: 'closed_before_agent',
+  not_sent: 'notice_not_accepted',
+  waiting: 'still_waiting',
+  other: 'other',
+};
+
+const TRIGGER_FROM_REASON = {
+  asked_for_person: 'asked_for_person',
+  csat_no: 'csat_no',
+  anger: 'anger',
+  bot_no_answer: 'bot_no_answer',
+  answer_not_help: 'answer_not_help',
+  not_clear: 'not_clear',
+};
+
+const OOO_EVAL_MAP = {
+  correct: 'correct',
+  raw_platform_text: 'raw_platform_text',
+  wrong_language: 'wrong_language',
+  offline_instead_of_hours: 'other_reply',
+  missing: 'missing_message',
+  join_line_instead: 'join_line_instead',
+};
+
+const OOO_WORST = [
+  'missing_message', 'ooo_message_without_call', 'join_line_instead', 'raw_platform_text',
+  'offered_support_out_of_hours', 'wrong_language', 'other_reply', 'correct',
+];
+
+const MISSED_ALERTS = [
+  'Request for a human was not handed off',
+  'Not passed to support',
+  'Delayed review not handed off',
+  'File with a job under review not handed off',
+];
+
 function resultOf(toolResult, session) {
   if (toolResult === 'closed') return 'support_closed';
   if (toolResult === 'failed') return 'freshchat_failed';
@@ -332,6 +372,51 @@ function isAfterOwnCsat(c, raw) {
   return (c.resolveAnswers || []).some((a) => a.answer === 'no' && a.index === raw.messageIndex);
 }
 
+function tagList(turn) {
+  return (turn && turn.tags ? turn.tags : []).map((t) => String(t).toUpperCase());
+}
+
+function messageIndexForTurn(c, turn) {
+  const msgs = c.messages || [];
+  for (let i = 0; i < msgs.length; i++) {
+    if (msgs[i].speaker !== 'User') continue;
+    const t = turnForUserMessage(c, i);
+    if (t && (t === turn || t.no === turn.no)) return i;
+  }
+  return -1;
+}
+
+function callAtIndex(c, index) {
+  return (c.toolCalls || []).some((call) => call.tool === 'agent_handoff' && call.messageIndex === index);
+}
+
+function neededFor(c, req, evalReq) {
+  if (evalReq && evalReq.needed !== undefined && evalReq.needed !== null && evalReq.needed !== '') {
+    const v = evalReq.needed;
+    if (v === true || v === 'yes' || v === 'true') return true;
+    if (v === false || v === 'no' || v === 'false') return false;
+  }
+  const turn = Number.isInteger(req.messageIndex) ? turnForUserMessage(c, req.messageIndex) : null;
+  if (turn && tagList(turn).includes('UNNEEDED_HANDOFF')) return false;
+  return true;
+}
+
+function oooHandlingFor(c, req, evalReq) {
+  if (req.source !== 'bot' || req.notHappenedReason !== 'support_closed') return null;
+  const evalOoo = evalReq && evalReq.ooo_message;
+  if (evalOoo) return OOO_EVAL_MAP[evalOoo] || (OOO_WORST.includes(evalOoo) ? evalOoo : 'other_reply');
+  const bots = botsAfter(c.messages, req.messageIndex);
+  if (!bots.length) return 'missing_message';
+  if (bots.some((m) => BOT_LINES.hold.test(m.text || '') || BOT_LINES.holdLong.test(m.text || ''))) return 'join_line_instead';
+  if (bots.some((m) => PLATFORM_LINES.closedAfterCsat.test(m.text || ''))) return 'raw_platform_text';
+  const closed = bots.find((m) => BOT_LINES.supportClosed.test(m.text || ''));
+  if (closed) {
+    const prev = lastBotBefore(c.messages, req.messageIndex);
+    return closedMessageLanguageOk(req.employerText, closed.text, prev && prev.text) ? 'correct' : 'wrong_language';
+  }
+  return 'other_reply';
+}
+
 function finishRequest(c, raw, session, no, prior = []) {
   const employerText = employerTextAt(c, raw.messageIndex);
   const prevEmployer = prevEmployerTexts(c.messages, raw.messageIndex, 2);
@@ -361,6 +446,13 @@ function finishRequest(c, raw, session, no, prior = []) {
   req.reason = reasonFor(c, req, prior);
   req.reasonLabel = (HANDOFF_REASONS.find((r) => r.key === req.reason) || {}).label || req.reason;
   req.topic = topicFor(evalReq, req.reason);
+  req.happened = !!(session && (session.humanActiveAt || session.agentMessages > 0 || session.outcome === 'resolved'));
+  req.notHappenedReason = (req.happened || req.result === 'agent_joined')
+    ? null
+    : (NOT_HAPPENED_FROM_RESULT[req.result] || 'other');
+  req.trigger = TRIGGER_FROM_REASON[req.reason] || 'bot_rule';
+  req.needed = neededFor(c, req, evalReq);
+  req.oooHandling = oooHandlingFor(c, req, evalReq);
   return req;
 }
 
@@ -410,4 +502,113 @@ export function deriveHandoffStatus(c, fallback) {
   if (c.handoff) return { status: 'requested' };
   if (fallback.lineHandoff) return { status: 'said_only' };
   return { status: 'none' };
+}
+
+function missedTurnsOf(c) {
+  const listed = Array.isArray(c.missedHandoffs) ? c.missedHandoffs : [];
+  if (listed.length) return listed.map((x) => ({ turn: x.turn, ooo: !!x.ooo }));
+  const fromTags = [];
+  for (const turn of c.turns || []) {
+    if (!tagList(turn).includes('MISSED_HANDOFF')) continue;
+    const idx = messageIndexForTurn(c, turn);
+    if (idx >= 0 && callAtIndex(c, idx)) continue;
+    fromTags.push({ turn: turn.no, ooo: false });
+  }
+  if (c.hasEval) return fromTags;
+  const alerts = c.alerts || [];
+  return MISSED_ALERTS.filter((a) => alerts.includes(a)).map(() => ({ turn: null, ooo: false }));
+}
+
+function saidOnlyOf(c) {
+  if (c.handoffStatus === 'said_only') return true;
+  return (c.turns || []).some((turn) => {
+    if (!tagList(turn).includes('CONNECT_WITHOUT_HANDOFF')) return false;
+    const idx = messageIndexForTurn(c, turn);
+    const rawCall = idx >= 0 && callAtIndex(c, idx);
+    const turnCall = (turn.tools || []).some((t) => t.tool === 'agent_handoff');
+    return !rawCall && !turnCall;
+  });
+}
+
+function oooWithoutCallOf(c) {
+  const found = [];
+  const msgs = c.messages || [];
+  msgs.forEach((m, i) => {
+    if (m.speaker !== 'Bot' || !BOT_LINES.supportClosed.test(m.text || '')) return;
+    const userIdx = lastUserIndex(msgs, i);
+    const from = userIdx >= 0 ? userIdx : 0;
+    const until = nextEmployerIndex(msgs, from);
+    const hasCall = (c.toolCalls || []).some((call) => call.tool === 'agent_handoff'
+      && call.messageIndex >= from && call.messageIndex < until);
+    if (!hasCall) found.push('ooo_message_without_call');
+  });
+  return found;
+}
+
+function oooOffersOf(c) {
+  const out = [];
+  for (const turn of c.turns || []) {
+    if (!tagList(turn).includes('AFTER_HOURS_WRONG')) continue;
+    if (BOT_LINES.supportClosed.test(turn.botOutput || '')) continue;
+    const offer = turn.ooo_offer || turn.oooOffer;
+    out.push(offer ? (OOO_EVAL_MAP[offer] || offer) : 'offered_support_out_of_hours');
+  }
+  return out;
+}
+
+function worstOoo(values) {
+  const set = new Set(values.filter(Boolean));
+  return OOO_WORST.find((k) => set.has(k)) || null;
+}
+
+export function buildDisposition(c) {
+  const reqs = c.handoffRequests || [];
+  const missedTurns = missedTurnsOf(c);
+  const saidOnly = saidOnlyOf(c);
+  let requested;
+  if (reqs.some((r) => r.source === 'bot')) requested = 'bot';
+  else if (reqs.some((r) => r.source === 'csat_no')) requested = 'platform_csat_no';
+  else if (reqs.some((r) => r.source === 'session_only')) requested = 'session_only';
+  else if (saidOnly) requested = 'said_connecting_only';
+  else if (missedTurns.length) requested = 'needed_not_requested';
+  else requested = 'not_needed';
+
+  const agentRequestCat = !!(c.audit && c.audit.agent_request);
+  let needed;
+  if (reqs.some((r) => r.trigger === 'asked_for_person' || r.trigger === 'csat_no') || agentRequestCat) {
+    needed = 'employer_asked';
+  } else if (reqs.some((r) => r.needed) || missedTurns.length || saidOnly) {
+    needed = 'rule_required';
+  } else {
+    needed = 'not_needed';
+  }
+
+  const happened = reqs.some((r) => r.happened);
+  const whyRequested = reqs.map((r) => ({ topic: r.topic, trigger: r.trigger, anger: !!r.anger }));
+  let notHappenedReason = null;
+  if (!happened) {
+    if (requested === 'needed_not_requested') notHappenedReason = 'needed_not_requested';
+    else if (requested === 'said_connecting_only') notHappenedReason = 'said_connecting_only';
+    else if (reqs.length) notHappenedReason = reqs[reqs.length - 1].notHappenedReason;
+  }
+
+  const oooFromReqs = reqs.filter((r) => r.source === 'bot').map((r) => r.oooHandling);
+  const oooGuessed = oooWithoutCallOf(c);
+  const oooOffers = oooOffersOf(c);
+  const oooHandling = worstOoo([...oooFromReqs, ...oooGuessed, ...oooOffers]);
+  const neededWhileClosed = reqs.some((r) => r.notHappenedReason === 'support_closed')
+    || oooGuessed.length > 0
+    || oooOffers.length > 0;
+
+  return {
+    needed,
+    requested,
+    happened,
+    whyRequested,
+    notHappenedReason,
+    oooHandling,
+    neededWhileClosed,
+    unneededRequests: reqs.filter((r) => r.needed === false).length,
+    missedCount: missedTurns.length,
+  };
 }

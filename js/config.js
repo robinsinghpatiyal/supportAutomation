@@ -249,6 +249,54 @@ export const HANDOFF_SOURCE_LABEL = {
   session_only: 'Session only',
 };
 
+export const DISPOSITION_NEEDED = {
+  employer_asked: 'Employer asked for a person',
+  rule_required: 'Needed by a rule',
+  not_needed: 'Not needed',
+};
+
+export const DISPOSITION_REQUESTED = {
+  bot: 'Bot requested',
+  platform_csat_no: 'Platform requested (CSAT No)',
+  session_only: 'Agent session only',
+  said_connecting_only: 'Bot said \'connecting\' but didn\'t request',
+  needed_not_requested: 'Needed, not requested',
+  not_needed: 'Not requested',
+};
+
+export const NOT_HAPPENED_LABEL = {
+  support_closed: 'Support closed (out of hours)',
+  no_agent_in_hours: 'No agent picked up (support hours)',
+  freshchat_failed: 'Freshchat failed',
+  closed_before_agent: 'Chat closed before an agent joined',
+  notice_not_accepted: 'Handoff notice not accepted',
+  still_waiting: 'Still waiting at export',
+  needed_not_requested: 'Needed, but the bot didn\'t request it',
+  said_connecting_only: 'Bot said \'connecting\' but didn\'t request it',
+  other: 'Other',
+};
+
+export const TRIGGER_LABEL = {
+  asked_for_person: 'Employer asked for a person',
+  csat_no: 'Said No to \'Was your query resolved?\'',
+  anger: 'Anger or threat',
+  bot_no_answer: 'Bot couldn\'t answer',
+  answer_not_help: 'Answer didn\'t help',
+  not_clear: 'Not clear',
+  bot_rule: 'Bot rule (e.g. refund, delayed review)',
+};
+
+export const OOO_HANDLING_LABEL = {
+  correct: 'Correct out-of-hours message',
+  raw_platform_text: 'Sent the raw platform text',
+  wrong_language: 'Out-of-hours message in the wrong language',
+  missing_message: 'No message after support was closed',
+  join_line_instead: 'Said an agent will join',
+  ooo_message_without_call: 'Out-of-hours message without a handoff call',
+  offered_support_out_of_hours: 'Offered support out of hours',
+  other_reply: 'Other reply after support was closed',
+};
+
 // An employer's agreement to the Sales Team question
 export const SALES_YES = /^\s*(yes|yeah|yep|yup|haan|han|ha|haa|ji|ji haan|ok|okay|okk|sure|please|go ahead|theek hai|thik hai|call me)\b/i;
 

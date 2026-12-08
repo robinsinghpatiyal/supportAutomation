@@ -624,6 +624,7 @@ function fromRaw(rec) {
     resolutionFeedback: rf,
     evalCsat: csatFrom(ev && ev.csat, bm.csat),
     evalHandoffRequests: Array.isArray(hh.requests) ? hh.requests : [],
+    missedHandoffs: Array.isArray(ev && ev.missed_handoffs) ? ev.missed_handoffs : [],
     jobCount: (() => { const n = Number(variables.jobCount); return Number.isFinite(n) ? n : null; })(),
     preloadAccounts: preloadedJobs(variables.accounts),
     summary: str(ev && ev.summary),
@@ -712,6 +713,7 @@ function fromFlat(rec) {
     resolutionFeedback: (meta.resolution_feedback && typeof meta.resolution_feedback === 'object') ? meta.resolution_feedback : {},
     evalCsat: csatFrom(meta.csat, rec.csat),
     evalHandoffRequests: Array.isArray((meta.human_handoff || {}).requests) ? meta.human_handoff.requests : [],
+    missedHandoffs: Array.isArray(meta.missed_handoffs) ? meta.missed_handoffs : [],
     jobCount: num(rec.job_count),
     preloadAccounts: [],
     summary: str(rec.summary),
@@ -778,6 +780,7 @@ function enrich(c) {
   c.preloadJobs = Array.isArray(c.preloadJobs) ? c.preloadJobs : [];
   c.preloadAccounts = Array.isArray(c.preloadAccounts) ? c.preloadAccounts : [];
   c.evalHandoffRequests = Array.isArray(c.evalHandoffRequests) ? c.evalHandoffRequests : [];
+  c.missedHandoffs = Array.isArray(c.missedHandoffs) ? c.missedHandoffs : [];
   // A credits result in the chat can show the subscription too
   c.onUnlimited = !!c.onUnlimited || c.toolCalls.some((call) => /plan_type\\?"\s*:\s*\\?"apna Unlimited/i.test(String(call.output || '')));
   const { date, time } = toIST(c.createdAt);
