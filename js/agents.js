@@ -8,10 +8,11 @@
 //   feedback_prompt                                   -> the CSAT question was sent
 //   ai_resumed                                        -> the chat went back to the bot
 // The CSAT answer is the first exact "Yes"/"No" button click after feedback_prompt,
-// before the next human_active. Any other employer text is a typed reply, not an answer.
+// before the next human_active. If there is no button, a short typed yes/no still counts.
 
-import { SUPPORT_HOURS_IST, THRESHOLDS, AGENT_CSAT_BUTTONS, CSAT_YES, CSAT_NO, AGENT_YES_REQUEST, BOT_LINES } from './config.js';
+import { SUPPORT_HOURS_IST, THRESHOLDS, AGENT_CSAT_BUTTONS, AGENT_YES_REQUEST, BOT_LINES } from './config.js';
 import { frustrationWords } from './audit.js';
+import { classifyTypedCsat } from './csat.js';
 
 export const NO_AGENT = 'No agent joined';
 
@@ -28,10 +29,15 @@ export const OUTCOME_LABEL = {
 export const ANSWER_LABEL = {
   yes: 'Yes',
   no: 'No',
-  other: 'Other reply',
-  no_answer: 'No answer',
+  other: 'Asked, employer asked something else',
+  no_answer: 'Asked, no answer',
   not_asked: 'Not asked',
 };
+
+// Handback (after the agent returns the chat) keeps the original whole-message lists,
+// so typed "ok" / "thanks" there is still "other", not Yes.
+const HANDBACK_YES = /^\s*(?:yes|y|yess|yes sir|yes mam|yes resolved|resolved|haan|han|ha|haa|ji|ji haan|👍)\s*[.!]*\s*$/iu;
+const HANDBACK_NO = /^\s*(?:no|n|nope|nahi|nahin|nhi|na|not resolved|nahi hua|nhi hua)\s*[.!]*\s*$/i;
 
 const EVENT_TEXT = {
   requested: 'Handoff requested',
@@ -45,6 +51,7 @@ const EVENT_TEXT = {
   failed: 'Handoff failed',
   feedback_prompt: 'CSAT question sent',
   ai_resumed: 'Back to the bot',
+  external_data: 'Back to the bot (handed back by the agent)',
 };
 
 // Agent messages can carry HTML (<b>, <br>): keep the words only
@@ -65,9 +72,8 @@ function istParts(iso) {
 
 export function csatAnswer(text) {
   if (text === null || text === undefined) return null;
-  if (CSAT_YES.test(text)) return 'yes';
-  if (CSAT_NO.test(text)) return 'no';
-  return 'other';
+  if (!HANDBACK_YES.test(text) && !HANDBACK_NO.test(text)) return 'other';
+  return classifyTypedCsat(text) || 'other';
 }
 
 export function agentCsatButton(text) {
@@ -224,7 +230,32 @@ export function agentSessions(c) {
     const { date, time } = istParts(startAt || (c.createdAt instanceof Date ? c.createdAt.toISOString() : ''));
     const asked = x.feedbackAt.length;
     const button = x.answerText !== null ? agentCsatButton(x.answerText) : null;
-    const answer = button || (asked ? 'no_answer' : 'not_asked');
+    let answer;
+    let csatAnswerSource = null;
+    let csatAnswerText = null;
+    let csatAnswerAt = null;
+    let csatAnswerSeconds = null;
+    if (button) {
+      answer = button;
+      csatAnswerSource = 'button';
+      csatAnswerText = x.answerText;
+      csatAnswerAt = x.answerAt;
+      csatAnswerSeconds = asked ? seconds(x.feedbackAt[0], x.answerAt) : null;
+    } else if (asked && x.typedReply != null && String(x.typedReply).trim()) {
+      const classified = classifyTypedCsat(x.typedReply);
+      if (classified === 'yes' || classified === 'no') {
+        answer = classified;
+        csatAnswerSource = 'typed';
+      } else {
+        answer = 'other';
+      }
+      csatAnswerText = classified === 'yes' || classified === 'no' ? x.typedReply : null;
+      csatAnswerAt = classified === 'yes' || classified === 'no' ? x.typedReplyAt : null;
+      csatAnswerSeconds = (classified === 'yes' || classified === 'no') && asked
+        ? seconds(x.feedbackAt[0], x.typedReplyAt) : null;
+    } else {
+      answer = asked ? 'no_answer' : 'not_asked';
+    }
     const quietSeconds = asked && x.lastCustomerAt ? seconds(x.lastCustomerAt, x.feedbackAt[0]) : null;
 
     let wroteToBotAfter = null;
@@ -271,9 +302,10 @@ export function agentSessions(c) {
       lastEmployerMessageUnanswered: unansweredAtEnd === 1,
       csatAsked: asked,
       csatAnswer: answer,
-      csatAnswerText: button ? x.answerText : null,
-      csatAnswerAt: button ? x.answerAt : null,
-      csatAnswerSeconds: button && asked ? seconds(x.feedbackAt[0], x.answerAt) : null,
+      csatAnswerSource,
+      csatAnswerText,
+      csatAnswerAt,
+      csatAnswerSeconds,
       csatTypedText: x.typedReply,
       csatTypedAt: x.typedReplyAt,
       quietBeforeQuestionSeconds: quietSeconds,
@@ -294,6 +326,30 @@ export function agentSessions(c) {
 export function chatCsat(sessions) {
   const given = sessions.filter((s) => s.csatAnswer === 'yes' || s.csatAnswer === 'no');
   return given.length ? given[given.length - 1].csatAnswer : null;
+}
+
+export function chatCsatSource(sessions) {
+  const given = sessions.filter((s) => s.csatAnswer === 'yes' || s.csatAnswer === 'no');
+  return given.length ? given[given.length - 1].csatAnswerSource || null : null;
+}
+
+export function chatCsatState(sessions) {
+  if (!sessions.length) return 'not_asked';
+  const last = [...sessions].reverse().find((s) => s.csatAnswer === 'yes' || s.csatAnswer === 'no');
+  if (last) return last.csatAnswer;
+  if (sessions.some((s) => s.csatAnswer === 'other')) return 'other';
+  if (sessions.some((s) => s.csatAnswer === 'no_answer')) return 'no_answer';
+  return 'not_asked';
+}
+
+export function chatCsatTypedText(sessions) {
+  const given = sessions.filter((s) => s.csatAnswer === 'yes' || s.csatAnswer === 'no');
+  if (given.length) {
+    const last = given[given.length - 1];
+    return last.csatAnswerSource === 'typed' ? (last.csatAnswerText || last.csatTypedText) : null;
+  }
+  const other = [...sessions].reverse().find((s) => s.csatAnswer === 'other');
+  return other ? other.csatTypedText : null;
 }
 
 const pct = (n, d) => (d ? (100 * n) / d : null);
@@ -336,7 +392,8 @@ export function csatCounts(sessions) {
     answered: answers,
     yes,
     no,
-    typed: n((s) => !!s.csatTypedText),
+    typed: n((s) => s.csatAnswer === 'other'),
+    typedAnswers: n((s) => s.csatAnswerSource === 'typed' && (s.csatAnswer === 'yes' || s.csatAnswer === 'no')),
     noAnswer: n((s) => s.csatAnswer === 'no_answer'),
     notAsked: notAsked.length,
     notAskedClosed: notAsked.filter((s) => s.outcome === 'closed').length,

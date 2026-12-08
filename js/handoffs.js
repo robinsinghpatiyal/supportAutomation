@@ -2,9 +2,9 @@
 // and what happened after that.
 
 import {
-  BOT_LINES, SALES_YES, HANDOFF_REASONS, HANDOFF_REASON_RES,
+  BOT_LINES, SALES_YES, HANDOFF_REASONS, HANDOFF_REASON_RES, HANDOFF_TOPIC_LABEL, PLATFORM_LINES,
 } from './config.js';
-import { frustrationWords, turnForUserMessage } from './audit.js';
+import { frustrationWords, turnForUserMessage, closedMessageLanguageOk } from './audit.js';
 
 const REASON_KEYS = new Set(HANDOFF_REASONS.map((r) => r.key));
 
@@ -80,6 +80,16 @@ function lastUserIndex(messages, index) {
 
 function botsAfter(messages, index) {
   return messages.slice(index + 1, nextEmployerIndex(messages, index)).filter((m) => m.speaker === 'Bot');
+}
+
+function botsRightAfter(messages, index) {
+  const out = [];
+  for (let i = index + 1; i < messages.length; i++) {
+    const speaker = messages[i].speaker;
+    if (speaker === 'User' || speaker === 'Platform') break;
+    if (speaker === 'Bot') out.push(messages[i]);
+  }
+  return out;
 }
 
 function queriesInTurn(c, index) {
@@ -186,10 +196,102 @@ function reasonFromMessage({ text, prevEmployer, prevBotText, botText, queries }
   return 'not_clear';
 }
 
+function evalRequestFor(c, req, prior = []) {
+  if (req.source === 'session_only') return null;
+  const evalReqs = (c.evalHandoffRequests || []).filter(Boolean);
+  if (req.source === 'csat_no') {
+    const evalCsat = evalReqs.filter((r) => {
+      const src = String(r.source || '').toLowerCase();
+      return src === 'csat_no' || src === 'platform_csat_no' || src.includes('csat');
+    });
+    return evalCsat[prior.filter((p) => p.source === 'csat_no').length] || null;
+  }
+  const idx = req.messageIndex;
+  if (!Number.isInteger(idx) || idx < 0 || idx >= (c.messages || []).length) return null;
+  const turn = turnForUserMessage(c, idx)?.no;
+  if (turn == null) return null;
+  return evalReqs.find((r) => Number(r.turn) === Number(turn)) || null;
+}
+
+const TOPIC_KEYS = new Set([
+  'job_review', 'refund_payment', 'verification', 'candidates', 'plans', 'account', 'not_working', 'file',
+]);
+
+const INTENT_TO_TOPIC = {
+  job_status: 'job_review',
+  job_not_live_payment: 'job_review',
+  refund: 'refund_payment',
+  payment_failed: 'refund_payment',
+  invoice_gst: 'refund_payment',
+  verification_documents: 'verification',
+  kyc_otp: 'verification',
+  applications_or_performance: 'candidates',
+  database_unlock: 'candidates',
+  plans_pricing: 'plans',
+  credits_balance: 'plans',
+  account_or_profile: 'account',
+  account_suspended: 'account',
+  job_posting: 'job_posting',
+  job_edit_or_manage: 'job_posting',
+};
+
+function topicLabel(key) {
+  if (!key) return 'Other';
+  return HANDOFF_TOPIC_LABEL[key] || HANDOFF_TOPIC_LABEL[String(key).toLowerCase().replace(/\s+/g, '_')] || 'Other';
+}
+
+function topicKeyFromEmployerText(text) {
+  if (!text) return null;
+  if (HANDOFF_REASON_RES.refundPayment.test(text)) return 'refund_payment';
+  if (HANDOFF_REASON_RES.account.test(text)) return 'account';
+  if (HANDOFF_REASON_RES.verification.test(text)) return 'verification';
+  if (HANDOFF_REASON_RES.jobReviewText.test(text)) return 'job_review';
+  if (HANDOFF_REASON_RES.jobReviewFollowup.test(text) && /live|review|post|activat/i.test(text)) return 'job_review';
+  if (HANDOFF_REASON_RES.candidateWords.test(text)) return 'candidates';
+  if (HANDOFF_REASON_RES.attachedFile.test(text)) return 'file';
+  if (HANDOFF_REASON_RES.notWorking.test(text) || HANDOFF_REASON_RES.activateDatabase.test(text)) return 'not_working';
+  if (HANDOFF_REASON_RES.plans.test(text)) return 'plans';
+  return null;
+}
+
+function topicFromConversation(c, req) {
+  const own = topicKeyFromEmployerText(req.employerText || '');
+  if (own) return own;
+  for (const text of prevEmployerTexts(c.messages, req.messageIndex, 2)) {
+    const key = topicKeyFromEmployerText(text);
+    if (key) return key;
+  }
+  const ctx = reasonFromContext(
+    lastBotBefore(c.messages, req.messageIndex)?.text || '',
+    lastLookupIntent(c, req.messageIndex),
+  );
+  return TOPIC_KEYS.has(ctx) ? ctx : null;
+}
+
+function resolveTopic(c, req, evalReq) {
+  const raw = evalReq && evalReq.topic;
+  if (raw) {
+    const key = String(raw).trim();
+    if (key && key.toLowerCase() !== 'other') {
+      const label = topicLabel(key);
+      if (label !== 'Other') return { topic: label, source: 'evaluator' };
+    }
+  }
+  if (req.trigger === 'bot_rule') {
+    const label = topicLabel(req.reason);
+    return { topic: label, source: label === 'Other' ? 'none' : 'conversation' };
+  }
+  const fromConv = topicFromConversation(c, req);
+  if (fromConv) return { topic: topicLabel(fromConv), source: 'conversation' };
+  const fromIntent = INTENT_TO_TOPIC[String(c.primaryIntent || '').toLowerCase()];
+  if (fromIntent) return { topic: topicLabel(fromIntent), source: 'intent' };
+  const unstated = req.trigger === 'asked_for_person' || req.trigger === 'csat_no' || req.trigger === 'anger';
+  return { topic: unstated ? 'Not stated' : 'Other', source: 'none' };
+}
+
 export function reasonFor(c, req, prior = []) {
   if (req.source === 'csat_no') return 'csat_no';
-  const known = (c.evalHandoffRequests || [])[req.no - 1]?.reason
-    || (c.evalHandoffRequests || []).find((r) => r && r.messageIndex === req.messageIndex)?.reason;
+  const known = evalRequestFor(c, req, prior)?.reason;
   if (known && REASON_KEYS.has(known)) return known;
 
   const snap = snapshotAt(c, req.messageIndex, req.employerText || '');
@@ -220,6 +322,46 @@ export function reasonFor(c, req, prior = []) {
   }
   return 'not_clear';
 }
+
+const NOT_HAPPENED_FROM_RESULT = {
+  support_closed: 'support_closed',
+  no_agent: 'no_agent_in_hours',
+  freshchat_failed: 'freshchat_failed',
+  employer_left: 'closed_before_agent',
+  not_sent: 'notice_not_accepted',
+  waiting: 'still_waiting',
+  other: 'other',
+};
+
+const TRIGGER_FROM_REASON = {
+  asked_for_person: 'asked_for_person',
+  csat_no: 'csat_no',
+  anger: 'anger',
+  bot_no_answer: 'bot_no_answer',
+  answer_not_help: 'answer_not_help',
+  not_clear: 'not_clear',
+};
+
+const OOO_EVAL_MAP = {
+  correct: 'correct',
+  raw_platform_text: 'raw_platform_text',
+  wrong_language: 'wrong_language',
+  offline_instead_of_hours: 'other_reply',
+  missing: 'missing_message',
+  join_line_instead: 'join_line_instead',
+};
+
+const OOO_WORST = [
+  'missing_message', 'ooo_message_without_call', 'join_line_instead', 'raw_platform_text',
+  'offered_support_out_of_hours', 'wrong_language', 'other_reply', 'correct',
+];
+
+const MISSED_ALERTS = [
+  'Request for a human was not handed off',
+  'Not passed to support',
+  'Delayed review not handed off',
+  'File with a job under review not handed off',
+];
 
 function resultOf(toolResult, session) {
   if (toolResult === 'closed') return 'support_closed';
@@ -283,7 +425,12 @@ function csatNoRequests(c) {
     const hasCall = (c.toolCalls || []).some((call) => call.tool === 'agent_handoff'
       && call.messageIndex >= ev.index && call.messageIndex < until);
     if (hasCall) continue;
-    const closed = (c.platformEvents || []).some((e) => e.kind === 'closed_after_csat' && e.index > ev.index && e.index < until);
+    const closed = (c.platformEvents || []).some((e) => e.kind === 'closed_after_csat' && e.index > ev.index && e.index < until)
+      || (c.messages || []).slice(ev.index + 1, until).some((m) => {
+        if (m.speaker !== 'Bot' && m.speaker !== 'Platform') return false;
+        const text = m.text || '';
+        return PLATFORM_LINES.closedAfterCsat.test(text) || BOT_LINES.supportClosed.test(text);
+      });
     out.push({
       messageIndex: ev.index,
       source: 'csat_no',
@@ -302,6 +449,51 @@ function isAfterOwnCsat(c, raw) {
   return (c.resolveAnswers || []).some((a) => a.answer === 'no' && a.index === raw.messageIndex);
 }
 
+function tagList(turn) {
+  return (turn && turn.tags ? turn.tags : []).map((t) => String(t).toUpperCase());
+}
+
+function messageIndexForTurn(c, turn) {
+  const msgs = c.messages || [];
+  for (let i = 0; i < msgs.length; i++) {
+    if (msgs[i].speaker !== 'User') continue;
+    const t = turnForUserMessage(c, i);
+    if (t && (t === turn || t.no === turn.no)) return i;
+  }
+  return -1;
+}
+
+function callAtIndex(c, index) {
+  return (c.toolCalls || []).some((call) => call.tool === 'agent_handoff' && call.messageIndex === index);
+}
+
+function neededFor(c, req, evalReq) {
+  if (evalReq && evalReq.needed !== undefined && evalReq.needed !== null && evalReq.needed !== '') {
+    const v = evalReq.needed;
+    if (v === true || v === 'yes' || v === 'true') return true;
+    if (v === false || v === 'no' || v === 'false') return false;
+  }
+  const turn = Number.isInteger(req.messageIndex) ? turnForUserMessage(c, req.messageIndex) : null;
+  if (turn && tagList(turn).includes('UNNEEDED_HANDOFF')) return false;
+  return true;
+}
+
+function oooHandlingFor(c, req, evalReq) {
+  if (req.source !== 'bot' || req.notHappenedReason !== 'support_closed') return null;
+  const evalOoo = evalReq && evalReq.ooo_message;
+  if (evalOoo) return OOO_EVAL_MAP[evalOoo] || (OOO_WORST.includes(evalOoo) ? evalOoo : 'other_reply');
+  const bots = botsRightAfter(c.messages, req.messageIndex);
+  if (!bots.length) return 'missing_message';
+  if (bots.some((m) => BOT_LINES.hold.test(m.text || '') || BOT_LINES.holdLong.test(m.text || ''))) return 'join_line_instead';
+  if (bots.some((m) => PLATFORM_LINES.closedAfterCsat.test(m.text || ''))) return 'raw_platform_text';
+  const closed = bots.find((m) => BOT_LINES.supportClosed.test(m.text || ''));
+  if (closed) {
+    const prev = lastBotBefore(c.messages, req.messageIndex);
+    return closedMessageLanguageOk(req.employerText, closed.text, prev && prev.text) ? 'correct' : 'wrong_language';
+  }
+  return 'other_reply';
+}
+
 function finishRequest(c, raw, session, no, prior = []) {
   const employerText = employerTextAt(c, raw.messageIndex);
   const prevEmployer = prevEmployerTexts(c.messages, raw.messageIndex, 2);
@@ -313,6 +505,7 @@ function finishRequest(c, raw, session, no, prior = []) {
     employerText,
     reason: null,
     reasonLabel: null,
+    topic: null,
     fromContext: false,
     afterOwnCsat: isAfterOwnCsat(c, raw),
     anger: angerMatch(employerText, prevEmployer),
@@ -324,9 +517,32 @@ function finishRequest(c, raw, session, no, prior = []) {
       : (Number.isFinite(raw.latencyMs) ? Math.round(raw.latencyMs / 1000) : null),
     agents: session ? session.agents : [],
   };
+  const evalReq = evalRequestFor(c, req, prior);
+  if (evalReq && evalReq.anger) req.anger = true;
+  if (evalReq && evalReq.after_own_csat) req.afterOwnCsat = true;
   req.reason = reasonFor(c, req, prior);
   req.reasonLabel = (HANDOFF_REASONS.find((r) => r.key === req.reason) || {}).label || req.reason;
+  req.trigger = TRIGGER_FROM_REASON[req.reason] || 'bot_rule';
+  const topic = resolveTopic(c, req, evalReq);
+  req.topic = topic.topic;
+  req.topicSource = topic.source;
+  req.happened = !!(session && (session.humanActiveAt || session.agentMessages > 0 || session.outcome === 'resolved'))
+    || req.result === 'agent_joined';
+  req.notHappenedReason = (req.happened || req.result === 'agent_joined')
+    ? null
+    : (NOT_HAPPENED_FROM_RESULT[req.result] || 'other');
+  req.needed = neededFor(c, req, evalReq);
+  req.oooHandling = oooHandlingFor(c, req, evalReq);
   return req;
+}
+
+function sessionAgentJoined(session) {
+  return !!(session && (session.humanActiveAt || session.agentMessages > 0 || session.outcome === 'resolved'));
+}
+
+function nextUnusedSession(sessions, used) {
+  const i = sessions.findIndex((_, idx) => !used.has(idx));
+  return i < 0 ? { i: -1, session: null } : { i, session: sessions[i] };
 }
 
 export function handoffRequests(c) {
@@ -336,10 +552,18 @@ export function handoffRequests(c) {
   const sessions = [...(c.agentSessions || [])];
   const used = new Set();
   const paired = raw.map((req) => {
+    const next = nextUnusedSession(sessions, used);
+    if (req.toolResult === 'failed') {
+      const s = next.session;
+      if (s && s.outcome === 'failed' && !sessionAgentJoined(s)) {
+        used.add(next.i);
+        return { raw: req, session: s };
+      }
+      return { raw: req, session: null };
+    }
     if (req.toolResult !== 'sent') return { raw: req, session: null };
-    const session = sessions.find((s, i) => !used.has(i));
-    if (session) used.add(sessions.indexOf(session));
-    return { raw: req, session: session || null };
+    if (next.session) used.add(next.i);
+    return { raw: req, session: next.session };
   });
   sessions.forEach((session, i) => {
     if (used.has(i)) return;
@@ -375,4 +599,129 @@ export function deriveHandoffStatus(c, fallback) {
   if (c.handoff) return { status: 'requested' };
   if (fallback.lineHandoff) return { status: 'said_only' };
   return { status: 'none' };
+}
+
+function missedTurnsOf(c) {
+  const listed = Array.isArray(c.missedHandoffs) ? c.missedHandoffs : [];
+  if (listed.length) return listed.map((x) => ({ turn: x.turn, ooo: !!x.ooo }));
+  const fromTags = [];
+  for (const turn of c.turns || []) {
+    if (!tagList(turn).includes('MISSED_HANDOFF')) continue;
+    const idx = messageIndexForTurn(c, turn);
+    if (idx >= 0 && callAtIndex(c, idx)) continue;
+    fromTags.push({ turn: turn.no, ooo: false });
+  }
+  if (c.hasEval) return fromTags;
+  const alerts = c.alerts || [];
+  return MISSED_ALERTS.filter((a) => alerts.includes(a)).map(() => ({ turn: null, ooo: false }));
+}
+
+function saidOnlyOf(c) {
+  if (c.handoffStatus === 'said_only') return true;
+  return (c.turns || []).some((turn) => {
+    if (!tagList(turn).includes('CONNECT_WITHOUT_HANDOFF')) return false;
+    const idx = messageIndexForTurn(c, turn);
+    const rawCall = idx >= 0 && callAtIndex(c, idx);
+    const turnCall = (turn.tools || []).some((t) => t.tool === 'agent_handoff');
+    return !rawCall && !turnCall;
+  });
+}
+
+function oooWithoutCallOf(c) {
+  const found = [];
+  const msgs = c.messages || [];
+  msgs.forEach((m, i) => {
+    if (m.speaker !== 'Bot' || !BOT_LINES.supportClosed.test(m.text || '')) return;
+    const userIdx = lastUserIndex(msgs, i);
+    const from = userIdx >= 0 ? userIdx : 0;
+    const until = nextEmployerIndex(msgs, from);
+    const hasCall = (c.toolCalls || []).some((call) => call.tool === 'agent_handoff'
+      && call.messageIndex >= from && call.messageIndex < until);
+    if (!hasCall) found.push('ooo_message_without_call');
+  });
+  return found;
+}
+
+function oooOffersOf(c) {
+  const out = [];
+  for (const turn of c.turns || []) {
+    if (!tagList(turn).includes('AFTER_HOURS_WRONG')) continue;
+    if (BOT_LINES.supportClosed.test(turn.botOutput || '')) continue;
+    const offer = turn.ooo_offer || turn.oooOffer;
+    out.push(offer ? (OOO_EVAL_MAP[offer] || offer) : 'offered_support_out_of_hours');
+  }
+  return out;
+}
+
+function worstOoo(values) {
+  const set = new Set(values.filter(Boolean));
+  return OOO_WORST.find((k) => set.has(k)) || null;
+}
+
+export function buildDisposition(c) {
+  const reqs = c.handoffRequests || [];
+  const missedTurns = missedTurnsOf(c);
+  const saidOnly = saidOnlyOf(c);
+  let requested;
+  if (reqs.some((r) => r.source === 'bot')) requested = 'bot';
+  else if (reqs.some((r) => r.source === 'csat_no')) requested = 'platform_csat_no';
+  else if (reqs.some((r) => r.source === 'session_only')) requested = 'session_only';
+  else if (saidOnly) requested = 'said_connecting_only';
+  else if (missedTurns.length) requested = 'needed_not_requested';
+  else requested = 'not_needed';
+
+  const agentRequestCat = !c.hasEval && !!(c.audit && c.audit.agent_request);
+  let needed;
+  if (reqs.some((r) => r.trigger === 'asked_for_person' || r.trigger === 'csat_no') || agentRequestCat) {
+    needed = 'employer_asked';
+  } else if (reqs.some((r) => r.needed) || missedTurns.length || saidOnly) {
+    needed = 'rule_required';
+  } else {
+    needed = 'not_needed';
+  }
+
+  const happened = reqs.some((r) => r.happened) || (!reqs.length && c.handoffStatus === 'agent_joined');
+  const whyRequested = reqs.map((r) => ({ topic: r.topic, trigger: r.trigger, anger: !!r.anger }));
+  let notHappenedReason = null;
+  if (!happened) {
+    if (requested === 'needed_not_requested') notHappenedReason = 'needed_not_requested';
+    else if (requested === 'said_connecting_only') notHappenedReason = 'said_connecting_only';
+    else if (reqs.length) notHappenedReason = reqs[reqs.length - 1].notHappenedReason;
+    else if (needed !== 'not_needed') notHappenedReason = 'needed_not_requested';
+  }
+
+  const oooFromReqs = reqs.filter((r) => r.source === 'bot').map((r) => r.oooHandling);
+  const oooGuessed = oooWithoutCallOf(c);
+  const oooOffers = oooOffersOf(c);
+  const oooHandling = worstOoo([...oooFromReqs, ...oooGuessed, ...oooOffers]);
+  const neededWhileClosed = reqs.some((r) => r.notHappenedReason === 'support_closed')
+    || oooGuessed.length > 0
+    || oooOffers.length > 0;
+
+  return {
+    needed,
+    requested,
+    happened,
+    whyRequested,
+    notHappenedReason,
+    oooHandling,
+    neededWhileClosed,
+    unneededRequests: reqs.filter((r) => r.needed === false).length,
+    missedCount: missedTurns.length,
+    missedTurns,
+  };
+}
+
+export function outcomeLabel(c) {
+  if (c && c.disposition && c.disposition.happened) return 'Agent joined';
+  if (!c || !c.hasEval) return 'Not evaluated';
+  const outcome = String(c.outcome || '').toLowerCase();
+  if (outcome === 'resolved') return 'Resolved by bot';
+  if (outcome === 'partially_resolved') return 'Partly resolved by bot';
+  if (outcome === 'no_query') return 'No query';
+  if (outcome === 'unresolved') return 'Not resolved';
+  if (outcome === 'handed_off' || outcome === 'handoff_closed_hours') {
+    return 'Not resolved: handoff didn\'t happen';
+  }
+  return 'Not evaluated';
 }

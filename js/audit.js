@@ -5,8 +5,10 @@ import {
   THRESHOLDS, FRUSTRATION_TERMS, AGENT_REQUEST_TERMS, BOT_LINES, LOOP_TAGS, CATEGORIES,
   ACKNOWLEDGEMENT, NO_REPLY_AFTER_CLOSING, EMOJI_ONLY, GREETING_ONLY, EMPLOYER_HINDI_WORDS, BOT_HINDI_WORDS,
   ATTACHMENT_ONLY, SALES_YES, TEAM_SALUTATION, RULES_LIVE_FROM, PLATFORM_LINES, BOLD_MARKUP,
+  FAILURE_TAG_LABEL, plainLabel,
 } from './config.js';
 import { onOrAfter } from './versions.js';
+import { buildDisposition } from './handoffs.js';
 
 const escapeRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 function termRegex(terms) {
@@ -87,6 +89,7 @@ const isHandoffMsg = (m) => m.speaker === 'Agent' || (m.speaker === 'Bot' && BOT
 
 // the evaluator's turn that answers the employer's message at transcript index i
 export function turnForUserMessage(c, i) {
+  if (!Number.isInteger(i) || i < 0 || i >= (c.messages || []).length || !c.messages[i]) return null;
   const userIdx = c.messages.slice(0, i + 1).filter((m) => m.speaker === 'User').length; // 1-based
   const text = normalizeText(c.messages[i].text);
   const numbered = c.turns.find((t) => t.no === userIdx);
@@ -220,10 +223,20 @@ const wordsIn = (text) => String(text || '').toLowerCase().match(/[a-z]+/g) || [
 const hasDevanagari = (text) => /[ऀ-ॿ]/.test(String(text || ''));
 const onlyNumberLinkOrId = (text) => /^\s*(?:\d+|https?:\/\/\S+|www\.\S+|[a-f\d]{12,}|[a-z]*\d[\w-]*)\s*$/i.test(text);
 // Same reading as the bot prompt: Devanagari or a clear Hindi word makes an employer message Hinglish
-const employerIsHinglish = (text) => hasDevanagari(text) || wordsIn(text).some((word) => EMPLOYER_HINDI_SET.has(word));
+export const employerIsHinglish = (text) => hasDevanagari(text) || wordsIn(text).some((word) => EMPLOYER_HINDI_SET.has(word));
 const botIsHinglish = (text) => hasDevanagari(text) || new Set(wordsIn(text).filter((word) => BOT_HINDI_SET.has(word))).size >= 2;
 // "ok", "ye", "haan ji", "?", an emoji, a number or an attachment: keeps the language of the bot's previous reply
 const isShortReply = (text) => ATTACHMENT_ONLY.test(text) || EMOJI_ONLY.test(text) || wordsIn(text).length <= 2;
+
+// Language of a closed-hours bot line vs the employer message it answers.
+// A short employer reply (≤ 2 words) keeps the language of the bot's previous reply.
+export function closedMessageLanguageOk(employerText, closedText, previousBotText) {
+  const expected = isShortReply(employerText)
+    ? (previousBotText ? (botIsHinglish(previousBotText) ? 'hinglish' : 'english') : 'english')
+    : (employerIsHinglish(employerText) ? 'hinglish' : 'english');
+  const got = botIsHinglish(closedText) ? 'hinglish' : 'english';
+  return expected === got;
+}
 const asksForLanguage = (text) => /\b(hindi|english|angrezi)\b/i.test(String(text || ''));
 // Lines that are not the bot answering in a language of its choice
 const isAutomaticLine = (text) => BOT_LINES.welcome.test(text) || BOT_LINES.handback.test(text);
@@ -261,10 +274,10 @@ const RULES = {
     const lowChat = c.score5 !== null && c.score5 <= THRESHOLDS.lowScore;
     if (!c.flagForReview && !low.length && !lowChat) return null;
     const reasons = [];
-    if (c.flagForReview) reasons.push('Evaluator set flag_for_review.');
+    if (c.flagForReview) reasons.push('Evaluator flagged this chat for review.');
     if (lowChat) reasons.push(`Chat score ${c.score5}/5.`);
     low.forEach((t) => reasons.push(`Turn ${t.no} scored ${t.score}/5${t.whatWentWrong ? `: ${snip(t.whatWentWrong, 140)}` : ''}`));
-    if (c.failureTags.length) reasons.push(`Tags: ${c.failureTags.join(', ')}`);
+    if (c.failureTags.length) reasons.push(`Tags: ${c.failureTags.map((t) => plainLabel(t, FAILURE_TAG_LABEL)).join(', ')}`);
     return { reasons };
   },
 
@@ -302,7 +315,7 @@ const RULES = {
       }
     }
     const tags = c.failureTags.filter((t) => LOOP_TAGS.includes(t));
-    if (tags.length) reasons.push(`Evaluator tagged ${tags.join(', ')}.`);
+    if (tags.length) reasons.push(`Evaluator tagged ${tags.map((t) => plainLabel(t, FAILURE_TAG_LABEL)).join(', ')}.`);
     const chk = c.checks && c.checks.no_loop_or_repeat;
     if (chk && chk.result === 'fail') reasons.push(`Loop check failed${chk.evidence ? `: ${snip(chk.evidence, 140)}` : '.'}`);
     return reasons.length ? { reasons } : null;
@@ -470,7 +483,9 @@ const RULES = {
       alert = 'No reply after the handoff call';
     });
 
-    if (c.handoffStatus === 'requested' && !c.agentMessages && c.inSupportHours) {
+    if ((c.handoffRequests || []).some((r) => r.notHappenedReason === 'no_agent_in_hours'
+      || r.notHappenedReason === 'freshchat_failed'
+      || r.notHappenedReason === 'closed_before_agent')) {
       reasons.push(`Handoff requested, no agent joined${c.handoffDetail ? `: ${c.handoffDetail}` : ''}.`);
       alert ||= 'Handoff requested, no agent joined';
     }
@@ -578,11 +593,18 @@ const RULES = {
     });
 
     // Outside support hours the bot never offers to connect to support: it drops the offer
-    // and asks nothing. Judged by the chat's start time in IST.
-    if (c.timeIST && !c.inSupportHours) {
+    // and asks nothing. Evaluated chats use AFTER_HOURS_WRONG; others use the chat-start clock.
+    if (c.hasEval) {
+      for (const turn of c.turns || []) {
+        const tags = (turn.tags || []).map((t) => String(t).toUpperCase());
+        if (!tags.includes('AFTER_HOURS_WRONG')) continue;
+        reasons.push(`Out-of-hours rule broken (evaluator): "${snip(turn.botOutput || '')}"`);
+        alert ||= 'Out-of-hours rule broken';
+      }
+    } else if (c.timeIST && !c.inSupportHours) {
       c.messages.forEach((m) => {
         if (m.speaker !== 'Bot' || !BOT_LINES.supportOffer.test(m.text)) return;
-        reasons.push(`Support offer outside support hours (chat started ${c.timeIST} IST): "${snip(m.text)}"`);
+        reasons.push(`Support offer outside support hours (chat started out of hours): "${snip(m.text)}"`);
         alert ||= 'Support offer outside support hours';
       });
     }
@@ -807,6 +829,7 @@ export function runAudit(conversations, escalations = {}) {
     }
     c.categories = Object.keys(c.audit);
     c.alerts = Object.values(c.audit).map((r) => r.alert).filter(Boolean);
+    c.disposition = buildDisposition(c);
   }
   return conversations;
 }

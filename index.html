@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en">
+<html lang="en-IN">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -9,25 +9,36 @@
   <link rel="stylesheet" href="styles.css">
 </head>
 <body>
-  <header class="topbar">
-    <div class="brand">Apna Expert Audit <span>support bot QA</span></div>
-    <nav class="nav">
-      <a href="#/">Overview</a>
-      <a href="#/dashboard">Dashboard</a>
-      <a href="#/list">Conversations</a>
-      <a href="#/agents">Agent CSAT</a>
-      <a href="#/transcripts">Transcript generator</a>
-      <a href="#/rules">How it works</a>
-    </nav>
-    <div class="spacer"></div>
-    <span class="data-status" id="data-status">No data loaded</span>
-    <button class="btn" id="btn-upload">Add export files</button>
-    <button class="btn danger" id="btn-clear" data-needs-data disabled>Clear</button>
-  </header>
+  <div class="chrome">
+    <header class="topbar">
+      <div class="brand">Apna Expert Audit <span>support bot QA</span></div>
+      <nav class="nav">
+        <a href="#/">Overview</a>
+        <a href="#/dashboard">Reports</a>
+        <a href="#/list">Review</a>
+        <a href="#/agents">Agents</a>
+        <a href="#/rules">Help</a>
+      </nav>
+      <div class="spacer"></div>
+      <span class="data-status" id="data-status">No data loaded</span>
+      <button class="btn" id="btn-upload">Add export files</button>
+      <div class="more">
+        <button class="btn" id="btn-more" aria-haspopup="true" aria-expanded="false" title="More">⋯</button>
+        <div class="more-menu hidden" id="more-menu">
+          <button class="btn" id="btn-import-reviews" data-needs-data disabled>Import reviews</button>
+          <button class="btn" id="btn-export-reviews" data-needs-data disabled>Export reviews</button>
+          <button class="btn danger" id="btn-clear" data-needs-data disabled>Clear loaded chats</button>
+        </div>
+      </div>
+    </header>
+    <div id="shared-filters" class="shared-filters hidden"></div>
+  </div>
   <main id="app"></main>
+  <footer class="page-foot muted small" id="build-stamp"></footer>
   <div class="drop-overlay">Drop one or more conversation exports (.json/.csv) or an escalations CSV</div>
   <input type="file" id="file-input" accept=".json,.ndjson,.txt,.csv,application/json" multiple hidden>
   <input type="file" id="esc-input" accept=".csv,text/csv" hidden>
+  <input type="file" id="review-input" accept=".csv,text/csv" hidden>
   <script type="module" src="js/main.js"></script>
 </body>
 </html>

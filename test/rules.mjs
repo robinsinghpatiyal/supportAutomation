@@ -6,11 +6,22 @@ const syntax = spawnSync(process.execPath, [join(dirname(fileURLToPath(import.me
 if (syntax.status !== 0) process.exit(syntax.status ?? 1);
 
 const { default: assert } = await import('node:assert/strict');
-const { parseBlueMachinesExport, mergeConversations } = await import('../js/data.js');
-const { runAudit } = await import('../js/audit.js');
-const { ANSWER_NO, TEST_USER_IDS, BOT_LINES } = await import('../js/config.js');
+const { parseBlueMachinesExport, mergeConversations, normalize } = await import('../js/data.js');
+const { runAudit, employerIsHinglish } = await import('../js/audit.js');
+const {
+  ANSWER_NO, TEST_USER_IDS, BOT_LINES, EVALUATOR_TAGS, EVALUATOR_INTENTS,
+  FAILURE_TAG_LABEL, INTENT_LABEL, EVALUATOR_CHECK_LABEL, CATEGORIES,
+  lookupLabel, LANGUAGE_LABEL, plainLabel, plainEvaluatorText, ATTACHMENT_ONLY,
+} = await import('../js/config.js');
 const { agentSummary, csatCounts, csatDaily, csatShareLabel } = await import('../js/agents.js');
-const { summarize, dashboardKpis, DASHBOARD_FIELDS } = await import('../js/metrics.js');
+const { classifyTypedCsat, csatDisplay, matchesCsatFilter } = await import('../js/csat.js');
+const { summarize, dashboardKpis, DASHBOARD_FIELDS, DASHBOARD_GROUPS, METRICS, botQuality } = await import('../js/metrics.js');
+const { handoffRequests, outcomeLabel } = await import('../js/handoffs.js');
+const { agentCsatReason, cleanTranscript, displayPlatformLine, auditRows, AUDIT_HEADERS } = await import('../js/exports.js');
+const {
+  setReview, getReview, importReviews, auditorFields, matchesView, allReviews,
+  REVIEW_RESULTS, REVIEW_OWNERS,
+} = await import('../js/reviews.js');
 
 const csvCell = (value) => `"${String(value ?? '').replace(/"/g, '""')}"`;
 let sequence = 0;
@@ -45,18 +56,21 @@ function exportRecords({
   parts, humanTranscript = '', variables = {}, externalUserId = '9000000000',
   agentName = 'Apna Expert', interactionEnvironment = 'LIVE', evaluationTurns = null,
   interactionDate = '2026-10-15T06:00:00.000Z', handoffAgentName = '', id = null,
-  evalVersion = null,
+  evalVersion = null, summary = '', whatWentWrong = '', fixSuggestion = '',
 }) {
   sequence++;
+  const hasEval = !!(evaluationTurns || evalVersion || summary || whatWentWrong || fixSuggestion);
   const headers = [
     'conversationId', 'interactionDate', 'userDisplayName', 'externalUserId',
     'agentName', 'interactionEnvironment', 'callAnalysisStatus', 'humanTranscript', 'transcript',
     'evaluation.eval_version', 'evaluation.turn_by_turn', 'handoffAgentName',
+    'evaluation.summary', 'evaluation.what_went_wrong', 'evaluation.fix_suggestion',
   ];
   const row = [
     id || `synthetic-${sequence}`, interactionDate, 'Synthetic employer', externalUserId,
-    agentName, interactionEnvironment, (evaluationTurns || evalVersion) ? 'OK' : 'PENDING', humanTranscript, transcript(parts, variables),
-    evalVersion || (evaluationTurns ? 'synthetic-v1' : ''), evaluationTurns ? JSON.stringify(evaluationTurns) : '', handoffAgentName,
+    agentName, interactionEnvironment, hasEval ? 'OK' : 'PENDING', humanTranscript, transcript(parts, variables),
+    evalVersion || (evaluationTurns || hasEval ? 'synthetic-v1' : ''), evaluationTurns ? JSON.stringify(evaluationTurns) : '', handoffAgentName,
+    summary, whatWentWrong, fixSuggestion,
   ];
   const csv = `${headers.map(csvCell).join(',')}\n${row.map(csvCell).join(',')}\n`;
   return parseBlueMachinesExport(csv);
@@ -379,7 +393,7 @@ const offerAfterHours = makeChat({
   parts: ['User: can i login using my mail id', `${S88} Would you like to connect with our support team?`],
 });
 assert.equal(offerAfterHours.inSupportHours, false);
-assert.match(offerAfterHours.audit.flow_checks.reasons.join(' '), /Support offer outside support hours \(chat started 19:50 IST\)/);
+assert.match(offerAfterHours.audit.flow_checks.reasons.join(' '), /Support offer outside support hours \(chat started out of hours\)/);
 assert.equal(offerAfterHours.audit.flow_checks.alert, 'Support offer outside support hours');
 const offerInHours = makeChat({
   parts: ['User: can i login using my mail id', `${S88} Would you like to connect with our support team?`],
@@ -400,6 +414,62 @@ const linkAfterHours = makeChat({
   parts: ['User: my accountant job is not live', "AI agent: I couldn't find your Accountant job. Could you please share its link?\n\nOpen the job on your dashboard and copy the link from your browser's address bar.\n\nIf you prefer, I can connect you with our support team instead. Would you like that?"],
 });
 assert.match(linkAfterHours.audit.flow_checks.reasons.join(' '), /Support offer outside support hours/);
+
+const evalOfferTagged = makeChat({
+  parts: ['User: can i login using my mail id', `${S88} Would you like to connect with our support team?`],
+  evaluationTurns: [{
+    turn: 1,
+    user_input: 'can i login using my mail id',
+    bot_output: `${S88} Would you like to connect with our support team?`.replace(/^AI agent: /, ''),
+    tags: ['AFTER_HOURS_WRONG'],
+  }],
+});
+assert.match(evalOfferTagged.audit.flow_checks.reasons.join(' '), /Out-of-hours rule broken \(evaluator\)/);
+assert.equal(evalOfferTagged.audit.flow_checks.alert, 'Out-of-hours rule broken');
+const evalOfferOooNoTag = makeChat({
+  interactionDate: EVENING,
+  parts: ['User: can i login using my mail id', `${S88} Would you like to connect with our support team?`],
+  evaluationTurns: [{
+    turn: 1,
+    user_input: 'can i login using my mail id',
+    bot_output: `${S88} Would you like to connect with our support team?`.replace(/^AI agent: /, ''),
+    tags: [],
+  }],
+});
+assert.doesNotMatch(evalOfferOooNoTag.audit.flow_checks?.reasons.join(' ') || '', /Support offer outside support hours/);
+
+const evalPlansCallback = makeChat({
+  parts: [
+    'User: please call me about the premium plan',
+    'AI agent: Thank you! Our sales team will reach out to you within 24 hours.',
+  ],
+  evaluationTurns: [{
+    turn: 1,
+    user_input: 'please call me about the premium plan',
+    bot_output: 'Thank you! Our sales team will reach out to you within 24 hours.',
+    tags: [],
+  }],
+});
+assert.ok(evalPlansCallback.hasEval);
+assert.ok(evalPlansCallback.audit.agent_request);
+assert.equal(evalPlansCallback.disposition.needed, 'not_needed');
+assert.equal(evalPlansCallback.disposition.happened, false);
+assert.equal(evalPlansCallback.disposition.notHappenedReason, null);
+
+const evalCustomerCare = makeChat({
+  parts: [
+    'User: how do I contact customer care',
+    'AI agent: You can email us at employersupport@apna.co and the team will get back to you.',
+  ],
+  evaluationTurns: [{
+    turn: 1,
+    user_input: 'how do I contact customer care',
+    bot_output: 'You can email us at employersupport@apna.co and the team will get back to you.',
+    tags: [],
+  }],
+});
+assert.ok(evalCustomerCare.audit.agent_request);
+assert.equal(evalCustomerCare.disposition.needed, 'not_needed');
 
 // "please call me" right after the Sales line gets the Sales call answer: a lead, not a missed handoff
 const salesCallQuestion = makeChat({
@@ -590,7 +660,7 @@ assert.equal(second.customerMessages, 1);
 assert.equal(csatTwice.agentCsat, null);
 assert.equal(csatTwice.csatAsked, 1);
 
-// The button click is exactly "Yes" or "No". Any other text is a typed reply, not an answer.
+// The button click is exactly "Yes" or "No". Typed yes/no (including "ok") also counts.
 const answerOf = (text) => makeChat({
   parts: ['User: connect me to support', toolBlock('Request sent')],
   humanTranscript: human([
@@ -602,14 +672,20 @@ const answerOf = (text) => makeChat({
   ]),
 }).agentSessions[0];
 assert.equal(answerOf('No').csatAnswer, 'no');
+assert.equal(answerOf('No').csatAnswerSource, 'button');
 assert.equal(answerOf('Yes').csatAnswer, 'yes');
-assert.equal(answerOf('yes').csatAnswer, 'no_answer');
+assert.equal(answerOf('Yes').csatAnswerSource, 'button');
+assert.equal(answerOf('yes').csatAnswer, 'yes');
+assert.equal(answerOf('yes').csatAnswerSource, 'typed');
 assert.equal(answerOf('yes').csatTypedText, 'yes');
-assert.equal(answerOf('Not resolved').csatAnswer, 'no_answer');
+assert.equal(answerOf('yes').csatAnswerText, 'yes');
+assert.equal(answerOf('Not resolved').csatAnswer, 'no');
+assert.equal(answerOf('Not resolved').csatAnswerSource, 'typed');
 assert.equal(answerOf('Not resolved').csatTypedText, 'Not resolved');
-assert.equal(answerOf('ok thanks').csatAnswer, 'no_answer');
+assert.equal(answerOf('ok thanks').csatAnswer, 'yes');
+assert.equal(answerOf('ok thanks').csatAnswerSource, 'typed');
 assert.equal(answerOf('ok thanks').csatTypedText, 'ok thanks');
-assert.equal(answerOf('ok thanks').csatAnswerText, null);
+assert.equal(answerOf('ok thanks').csatAnswerText, 'ok thanks');
 
 const typedThenYes = makeChat({
   parts: ['User: connect me to support', toolBlock('Request sent')],
@@ -973,6 +1049,11 @@ assert.deepEqual(Object.fromEntries(DASHBOARD_FIELDS.map((f) => [f.key, f.short]
   csatNo: 'No',
   csatNoInactive: 'No inactive',
   csatNoOnResolved: 'No resolved',
+  handoffNeeded: 'Needed',
+  handoffNeededNotRequested: 'Missed',
+  handoffNoAgentInHours: 'No agent',
+  handoffSupportClosed: 'Closed',
+  oooHandledCorrectly: 'OOO ok',
 });
 
 const csatNoThenAgent = v124({
@@ -1263,5 +1344,794 @@ assert.doesNotMatch(flowReasons(s52Alone), /Handoff requested/);
 
 assert.equal(BOT_LINES.jobTips.test(S45), false);
 assert.equal(BOT_LINES.jobTips.test(S149), false);
+
+const sessionOnlyNoCall = makeChat({
+  parts: ['User: hello', 'AI agent: Hi there.'],
+  humanTranscript: [
+    '[2026-10-15T06:01:00.000Z] agent_handoff.requested',
+    '[2026-10-15T06:01:02.000Z] agent_handoff.human_active',
+    '[2026-10-15T06:01:03.000Z] Priya (Agent): Hello',
+  ].join('\n'),
+});
+assert.equal(sessionOnlyNoCall.handoffRequests.length, 1);
+assert.equal(sessionOnlyNoCall.handoffRequests[0].source, 'session_only');
+
+const callBeforeEmployer = makeChat({
+  parts: [toolBlock('Request sent', 2000)],
+});
+assert.ok(callBeforeEmployer);
+assert.equal(callBeforeEmployer.toolCalls[0].messageIndex, -1);
+assert.ok(Array.isArray(callBeforeEmployer.handoffRequests));
+
+const topicChat = makeChat({
+  parts: ['User: I need a refund', toolBlock('Request sent', 2000)],
+  evaluationTurns: [{ turn: 1, user_input: 'I need a refund', bot_output: null, tool_calls: [{ tool: 'agent_handoff' }] }],
+});
+topicChat.evalHandoffRequests = [{ turn: 1, source: 'bot', reason: 'refund_payment', topic: 'payment' }];
+assert.equal(handoffRequests(topicChat)[0].topic, 'Payment or refund');
+topicChat.evalHandoffRequests = [{ turn: 1, source: 'bot', reason: 'asked_for_person', topic: 'job_posting' }];
+assert.equal(handoffRequests(topicChat)[0].topic, 'Job posting');
+
+// ---------- Phase 2: CSAT from button or typed reply ----------
+const botCsatParts = (afterQuestion) => [
+  'User: How many credits do I have?',
+  'AI agent: You have 10 job posting credits.',
+  'AI agent: Was your query resolved?',
+  'User: CSAT question asked: Was your query resolved?',
+  ...afterQuestion,
+];
+
+const botTypedYes = v124({ parts: botCsatParts(['User: yes']) });
+assert.equal(botTypedYes.botCsat, 'yes');
+assert.equal(botTypedYes.botCsatSource, 'typed');
+assert.equal(botTypedYes.botCsatState, 'yes');
+assert.equal(botTypedYes.botCsatTypedText, 'yes');
+
+const botTypedOk = v124({ parts: botCsatParts(['User: Ok']) });
+assert.equal(botTypedOk.botCsat, 'yes');
+assert.equal(botTypedOk.botCsatSource, 'typed');
+assert.equal(botTypedOk.botCsatState, 'yes');
+
+const botTypedNo = v124({ parts: botCsatParts(['User: no']) });
+assert.equal(botTypedNo.botCsat, 'no');
+assert.equal(botTypedNo.botCsatSource, 'typed');
+assert.equal(botTypedNo.botCsatState, 'no');
+
+const botTypedOther = v124({ parts: botCsatParts(['User: I need refund status?']) });
+assert.equal(botTypedOther.botCsat, null);
+assert.equal(botTypedOther.botCsatState, 'other');
+assert.equal(botTypedOther.botCsatTypedText, 'I need refund status?');
+
+const botTypedHinglish = v124({ parts: botCsatParts(['User: Company profile mujhe change Krna h']) });
+assert.equal(botTypedHinglish.botCsat, null);
+assert.equal(botTypedHinglish.botCsatState, 'other');
+
+const botButtonWins = v124({
+  parts: botCsatParts([
+    'User: Yes',
+    'User: CSAT answered: YES (POSITIVE)',
+    'User: YES',
+  ]),
+});
+assert.equal(botButtonWins.botCsat, 'yes');
+assert.equal(botButtonWins.botCsatSource, 'button');
+assert.equal(botButtonWins.botCsatState, 'yes');
+
+const botNoAnswer = v124({ parts: botCsatParts([]) });
+assert.equal(botNoAnswer.botCsat, null);
+assert.equal(botNoAnswer.botCsatState, 'no_answer');
+
+const botNotAsked = v124({ parts: ['User: hello', 'AI agent: Hi there.'] });
+assert.equal(botNotAsked.botCsat, null);
+assert.equal(botNotAsked.botCsatState, 'not_asked');
+
+const botLastWins = v124({
+  parts: [
+    'User: How many credits do I have?',
+    'AI agent: You have 10 job posting credits.',
+    'AI agent: Was your query resolved?',
+    'User: CSAT question asked: Was your query resolved?',
+    'User: no',
+    'AI agent: Was your query resolved?',
+    'User: CSAT question asked: Was your query resolved?',
+    'User: Yes',
+    'User: CSAT answered: YES (POSITIVE)',
+  ],
+});
+assert.equal(botLastWins.botCsat, 'yes');
+assert.equal(botLastWins.botCsatSource, 'button');
+assert.equal(botLastWins.botCsatState, 'yes');
+
+const agentTypedNo = makeChat({
+  parts: ['User: connect me to support', toolBlock('Request sent')],
+  humanTranscript: human([
+    ['06:00:00', 'agent_handoff.requested'],
+    ['06:00:30', 'Gul Khan EXT (Agent): Done from our side.'],
+    ['06:01:00', 'agent_handoff.resolved'],
+    ['06:01:00', 'agent_handoff.feedback_prompt'],
+    ['06:01:10', 'Customer: refund not done yet'],
+  ]),
+}).agentSessions[0];
+assert.equal(agentTypedNo.csatAnswer, 'no');
+assert.equal(agentTypedNo.csatAnswerSource, 'typed');
+assert.equal(agentTypedNo.csatAnswerText, 'refund not done yet');
+assert.equal(agentTypedNo.csatAnswerSeconds, 10);
+
+const agentButtonYes = makeChat({
+  parts: ['User: connect me to support', toolBlock('Request sent')],
+  humanTranscript: human([
+    ['06:00:00', 'agent_handoff.requested'],
+    ['06:00:30', 'Gul Khan EXT (Agent): Done from our side.'],
+    ['06:01:00', 'agent_handoff.resolved'],
+    ['06:01:00', 'agent_handoff.feedback_prompt'],
+    ['06:01:10', 'Customer: Yes'],
+  ]),
+}).agentSessions[0];
+assert.equal(agentButtonYes.csatAnswer, 'yes');
+assert.equal(agentButtonYes.csatAnswerSource, 'button');
+
+const agentTypedOther = makeChat({
+  parts: ['User: connect me to support', toolBlock('Request sent')],
+  humanTranscript: human([
+    ['06:00:00', 'agent_handoff.requested'],
+    ['06:00:30', 'Gul Khan EXT (Agent): Done from our side.'],
+    ['06:01:00', 'agent_handoff.resolved'],
+    ['06:01:00', 'agent_handoff.feedback_prompt'],
+    ['06:01:10', 'Customer: can you call me'],
+  ]),
+}).agentSessions[0];
+assert.equal(agentTypedOther.csatAnswer, 'other');
+assert.equal(agentTypedOther.csatTypedText, 'can you call me');
+
+const agentReceiptOnly = makeChat({
+  parts: ['User: connect me to support', toolBlock('Request sent')],
+  humanTranscript: human([
+    ['06:00:00', 'agent_handoff.requested'],
+    ['06:00:30', 'Gul Khan EXT (Agent): Done from our side.'],
+    ['06:01:00', 'agent_handoff.resolved'],
+    ['06:01:00', 'agent_handoff.feedback_prompt'],
+    ['06:01:10', 'Customer: {delivery=ACCEPTED, policy=ALLOW, source=RELAY}'],
+  ]),
+}).agentSessions[0];
+assert.equal(agentReceiptOnly.csatAnswer, 'no_answer');
+assert.equal(agentReceiptOnly.csatTypedText, null);
+
+const typedYes = [
+  'yes', 'Yes', 'YES', 'Ok', 'ok', 'Yess', 'Resolved', 'Ok sure', 'Okay sir',
+  'Ok thank you,madam', 'Yes , Thank you .', 'Thank you madam', 'Thanks for your help.',
+  'ok Thanks', 'Yes now live', 'yes please', '👍', 'thnks for your support for now',
+];
+const typedNo = [
+  'no', 'No', 'nahi', 'refund not done yet', 'still not activatyed',
+  'Yes not happening', 'nahi hua',
+  'The portal is not working', 'Still under review', "It's not working",
+];
+const typedNull = [
+  'OK I NEED A CALL', 'ok kindly connect', 'Ok llz send nmb asap', 'Ok let me check',
+  'Okay do it', 'yes want to post telecaller job', 'yes can you share your number',
+  'Yes check category I paid', 'done Gst', 'No thanks', 'no thank you',
+  'no more question', 'No need', 'No just arrange call', 'no body called',
+  'No free trail', 'I need refund status?', 'Company profile mujhe change Krna h',
+  'what time my job post will get approved',
+  'Ok sir. Please help', 'Why my job post is still under review?',
+  'My job posting is still pending?', 'why ad is still under review',
+];
+for (const text of typedYes) assert.equal(classifyTypedCsat(text), 'yes', text);
+for (const text of typedNo) assert.equal(classifyTypedCsat(text), 'no', text);
+for (const text of typedNull) assert.equal(classifyTypedCsat(text), null, text);
+
+assert.equal(csatDisplay('yes', 'button'), 'Yes');
+assert.equal(csatDisplay('yes', 'typed'), 'Yes (typed)');
+assert.equal(csatDisplay('no', 'button'), 'No');
+assert.equal(csatDisplay('no', 'typed'), 'No (typed)');
+assert.equal(csatDisplay('no_answer', null), 'Asked, no answer');
+assert.equal(csatDisplay('other', 'typed'), 'Asked, employer asked something else');
+assert.equal(csatDisplay('not_asked', null), 'Not asked');
+
+// ---------- Phase 3: handoff disposition ----------
+const CLOSED_OUTPUT = 'Human support is closed right now and reopens at 9:00 AM';
+const FAIL_OUTPUT = 'Support service is temporarily unavailable.';
+const HOLD_LINE = 'AI agent: Our support team will join this chat shortly.';
+const RAW_CLOSED_LINE = 'AI agent: Human support is closed right now and reopens at 9:00 AM';
+const HINGLISH_CLOSED_LINE = 'AI agent: Hamari chat support team subah 9:00 AM se shaam 7:00 PM IST tak available hai. Abhi offline hai.';
+
+const dispClosed = makeChat({
+  parts: ['User: connect me to support', toolBlock(CLOSED_OUTPUT)],
+});
+assert.equal(dispClosed.handoffRequests[0].notHappenedReason, 'support_closed');
+assert.equal(dispClosed.handoffRequests[0].happened, false);
+assert.equal(dispClosed.handoffRequests[0].oooHandling, 'missing_message');
+assert.equal(dispClosed.disposition.notHappenedReason, 'support_closed');
+assert.equal(dispClosed.disposition.oooHandling, 'missing_message');
+assert.equal(dispClosed.disposition.happened, false);
+
+const dispNoAgent = makeChat({
+  parts: ['User: connect me to support', toolBlock('Human support could not be reached.')],
+});
+assert.equal(dispNoAgent.handoffRequests[0].notHappenedReason, 'no_agent_in_hours');
+assert.equal(dispNoAgent.disposition.notHappenedReason, 'no_agent_in_hours');
+
+const dispFailed = makeChat({
+  parts: ['User: connect me to support', toolBlock(FAIL_OUTPUT)],
+});
+assert.equal(dispFailed.handoffRequests[0].notHappenedReason, 'freshchat_failed');
+assert.equal(dispFailed.disposition.notHappenedReason, 'freshchat_failed');
+
+const dispLeft = makeChat({
+  parts: ['User: connect me to support', toolBlock('Request sent')],
+  humanTranscript: human([
+    ['06:00:00', 'agent_handoff.requested'],
+    ['06:00:20', 'agent_handoff.closed'],
+  ]),
+});
+assert.equal(dispLeft.handoffRequests[0].result, 'employer_left');
+assert.equal(dispLeft.handoffRequests[0].notHappenedReason, 'closed_before_agent');
+assert.equal(dispLeft.disposition.notHappenedReason, 'closed_before_agent');
+assert.match(dispLeft.audit.flow_checks.reasons.join(' '), /Handoff requested, no agent joined/);
+
+const dispNotSent = makeChat({
+  parts: ['User: connect me to support', toolBlock('Request sent')],
+});
+assert.equal(dispNotSent.handoffRequests[0].result, 'not_sent');
+assert.equal(dispNotSent.handoffRequests[0].notHappenedReason, 'notice_not_accepted');
+assert.equal(dispNotSent.disposition.notHappenedReason, 'notice_not_accepted');
+
+const dispWaiting = makeChat({
+  parts: ['User: connect me to support', toolBlock('Request sent')],
+  humanTranscript: human([
+    ['06:00:00', 'agent_handoff.requested'],
+    ['06:00:05', 'agent_handoff.waiting'],
+  ]),
+});
+assert.equal(dispWaiting.handoffRequests[0].result, 'waiting');
+assert.equal(dispWaiting.handoffRequests[0].notHappenedReason, 'still_waiting');
+assert.equal(dispWaiting.disposition.notHappenedReason, 'still_waiting');
+
+const dispOther = makeChat({
+  parts: ['User: connect me to support', toolBlock('Request sent')],
+  humanTranscript: human([
+    ['06:00:00', 'agent_handoff.requested'],
+    ['06:00:10', 'agent_handoff.reassigned'],
+  ]),
+});
+assert.equal(dispOther.handoffRequests[0].notHappenedReason, 'still_waiting');
+
+const dispClosedCorrect = makeChat({
+  parts: ['User: connect me to support', toolBlock(CLOSED_OUTPUT), GATE],
+});
+assert.equal(dispClosedCorrect.handoffRequests[0].oooHandling, 'correct');
+assert.equal(dispClosedCorrect.disposition.oooHandling, 'correct');
+
+const dispClosedWrongLang = makeChat({
+  parts: ['User: connect me to support', toolBlock(CLOSED_OUTPUT), HINGLISH_CLOSED_LINE],
+});
+assert.equal(dispClosedWrongLang.handoffRequests[0].oooHandling, 'wrong_language');
+assert.equal(dispClosedWrongLang.disposition.oooHandling, 'wrong_language');
+
+const dispClosedRaw = makeChat({
+  parts: ['User: connect me to support', toolBlock(CLOSED_OUTPUT), RAW_CLOSED_LINE],
+});
+assert.equal(dispClosedRaw.handoffRequests[0].oooHandling, 'raw_platform_text');
+assert.equal(dispClosedRaw.disposition.oooHandling, 'raw_platform_text');
+
+const dispClosedJoin = makeChat({
+  parts: ['User: connect me to support', toolBlock(CLOSED_OUTPUT), HOLD_LINE],
+});
+assert.equal(dispClosedJoin.handoffRequests[0].oooHandling, 'join_line_instead');
+assert.equal(dispClosedJoin.disposition.oooHandling, 'join_line_instead');
+
+const dispOooNoCall = makeChat({
+  parts: ['User: How many credits do I have?', GATE],
+});
+assert.equal(dispOooNoCall.disposition.oooHandling, 'ooo_message_without_call');
+assert.equal(dispOooNoCall.disposition.neededWhileClosed, true);
+
+assert.equal(csatNoNeverTyped.handoffRequests[0].source, 'csat_no');
+assert.equal(csatNoNeverTyped.handoffRequests[0].oooHandling, null);
+assert.equal(csatNoNeverTyped.disposition.oooHandling, null);
+assert.equal(csatNoNeverTyped.disposition.neededWhileClosed, true);
+
+const dispMissed = makeChat({
+  parts: ['User: my job is stuck in review', 'AI agent: Please wait a moment.'],
+  evaluationTurns: [{
+    turn: 1,
+    user_input: 'my job is stuck in review',
+    bot_output: 'Please wait a moment.',
+    tags: ['MISSED_HANDOFF'],
+  }],
+});
+assert.equal(dispMissed.disposition.requested, 'needed_not_requested');
+assert.equal(dispMissed.disposition.notHappenedReason, 'needed_not_requested');
+assert.equal(dispMissed.disposition.missedCount, 1);
+
+const dispUnneeded = makeChat({
+  parts: ['User: connect me to support', toolBlock('Request sent')],
+  evaluationTurns: [{
+    turn: 1,
+    user_input: 'connect me to support',
+    bot_output: null,
+    tags: ['UNNEEDED_HANDOFF'],
+    tool_calls: [{ tool: 'agent_handoff' }],
+  }],
+});
+assert.equal(dispUnneeded.handoffRequests[0].needed, false);
+assert.equal(dispUnneeded.disposition.unneededRequests, 1);
+
+const dispThreeThenJoin = makeChat({
+  parts: [
+    'User: connect me to support',
+    toolBlock(FAIL_OUTPUT),
+    'User: still waiting please',
+    toolBlock(FAIL_OUTPUT),
+    'User: please try again',
+    toolBlock(FAIL_OUTPUT),
+    'User: once more',
+    toolBlock('Request sent'),
+  ],
+  humanTranscript: [
+    '[2026-10-15T06:01:00.000Z] agent_handoff.requested',
+    '[2026-10-15T06:01:02.000Z] agent_handoff.human_active',
+    '[2026-10-15T06:01:03.000Z] Priya (Agent): Hello, how can I help?',
+  ].join('\n'),
+});
+assert.equal(dispThreeThenJoin.handoffRequests.length, 4);
+assert.equal(dispThreeThenJoin.disposition.happened, true);
+assert.equal(dispThreeThenJoin.disposition.notHappenedReason, null);
+
+// ---------- Phase 3.1: OOO window, Hinglish, topic fallback, happened without sessions ----------
+const oooWindowStopsAtPlatform = makeChat({
+  parts: [
+    'User: connect me to support',
+    toolBlock(CLOSED_OUTPUT),
+    GATE,
+    'User: Inactivity timer: CSAT_QUESTION after 300s of silence',
+    'AI agent: Was your query resolved?',
+    'User: CSAT question asked: Was your query resolved?',
+    'User: No',
+    'User: CSAT answered: NO (NEGATIVE)',
+    'AI agent: Sorry about that. Let me connect you with our support team.',
+    'AI agent: Human support is closed right now and reopens at 9:00 AM',
+  ],
+});
+assert.equal(oooWindowStopsAtPlatform.handoffRequests.find((r) => r.source === 'bot').oooHandling, 'correct');
+
+assert.equal(employerIsHinglish('Name v hata do'), true);
+assert.equal(employerIsHinglish('this issue by you i edit'), false);
+
+const angerJobReviewTopic = makeChat({
+  parts: ['User: ABHI TAK LIVE KYU NAHI HUI POST', toolBlock('Request sent')],
+});
+assert.equal(angerJobReviewTopic.handoffRequests[0].reason, 'anger');
+assert.equal(angerJobReviewTopic.handoffRequests[0].topic, 'Job review');
+assert.equal(angerJobReviewTopic.handoffRequests[0].topicSource, 'conversation');
+
+const callMeNoTopic = makeChat({
+  parts: ['User: call me', toolBlock('Request sent')],
+});
+callMeNoTopic.primaryIntent = 'talk_to_human';
+const callMeReq = handoffRequests(callMeNoTopic)[0];
+assert.equal(callMeReq.topic, 'Not stated');
+assert.equal(callMeReq.topicSource, 'none');
+
+const angerNoTopic = makeChat({
+  parts: ['User: this is useless', toolBlock('Request sent')],
+});
+assert.equal(angerNoTopic.handoffRequests[0].reason, 'anger');
+assert.equal(angerNoTopic.handoffRequests[0].topic, 'Not stated');
+
+const csatNoVerificationTopic = v124({
+  parts: [
+    'User: hello',
+    'AI agent: Please complete your verification documents on the dashboard.',
+    'User: Inactivity timer: CSAT_QUESTION after 300s of silence',
+    'AI agent: Was your query resolved?',
+    'User: CSAT question asked: Was your query resolved?',
+    'User: No',
+    'User: CSAT answered: NO (NEGATIVE)',
+    'AI agent: Thanks for your feedback!',
+  ],
+});
+const csatNoVerReq = csatNoVerificationTopic.handoffRequests.find((r) => r.source === 'csat_no');
+assert.ok(csatNoVerReq);
+assert.equal(csatNoVerReq.topic, 'Verification');
+assert.equal(csatNoVerReq.topicSource, 'conversation');
+
+const flatJoined = [normalize({
+  conversation_id: 'flat-agent-joined',
+  agent_joined: true,
+  transcript_json: [
+    { speaker: 'User', text: 'hello', seq: 1 },
+    { speaker: 'Bot', text: 'Hi there.', seq: 2 },
+  ],
+})];
+runAudit(flatJoined);
+assert.equal(flatJoined[0].handoffRequests.length, 0);
+assert.equal(flatJoined[0].handoffStatus, 'agent_joined');
+assert.equal(flatJoined[0].disposition.happened, true);
+
+// ---------- Phase 4: disposition screens and metrics ----------
+const funnelSet = [
+  joined, dispClosed, dispNoAgent, dispFailed, dispMissed, dispUnneeded,
+  dispThreeThenJoin, csatNoNeverTyped, supportOffer, offerAfterHours,
+];
+const funnelSum = summarize(funnelSet);
+assert.ok(funnelSum.funnel.agentJoined <= funnelSum.funnel.requested);
+assert.ok(funnelSum.funnel.requested <= funnelSum.funnel.needed + funnelSum.funnel.unneededRequestedChats);
+assert.equal(funnelSum.funnel.didntHappen, funnelSum.funnel.neededOrRequested - funnelSum.funnel.agentJoined);
+assert.equal(
+  funnelSum.funnel.didntHappenRows.reduce((n, r) => n + r.chats, 0),
+  funnelSum.funnel.neededOrRequested - funnelSum.funnel.agentJoined,
+);
+const dashHappened = dashboardKpis(funnelSet);
+assert.equal(dashHappened.agentHandoff, funnelSet.filter((c) => c.disposition && c.disposition.happened).length);
+
+assert.equal(outcomeLabel({ hasEval: true, outcome: 'resolved', disposition: { happened: true } }), 'Agent joined');
+assert.equal(outcomeLabel({ hasEval: true, outcome: 'resolved', disposition: { happened: false } }), 'Resolved by bot');
+assert.equal(outcomeLabel({ hasEval: true, outcome: 'partially_resolved', disposition: { happened: false } }), 'Partly resolved by bot');
+assert.equal(outcomeLabel({ hasEval: true, outcome: 'no_query', disposition: { happened: false } }), 'No query');
+assert.equal(outcomeLabel({ hasEval: true, outcome: 'unresolved', disposition: { happened: false } }), 'Not resolved');
+assert.equal(outcomeLabel({ hasEval: true, outcome: 'handed_off', disposition: { happened: false } }), 'Not resolved: handoff didn\'t happen');
+assert.equal(outcomeLabel({ hasEval: true, outcome: 'handoff_closed_hours', disposition: { happened: false } }), 'Not resolved: handoff didn\'t happen');
+assert.equal(outcomeLabel({ hasEval: false, outcome: 'handed_off', disposition: { happened: false } }), 'Not evaluated');
+
+for (const c of [...funnelSet, evalPlansCallback, evalCustomerCare, evalOfferTagged, dispLeft, dispNotSent, dispWaiting]) {
+  const d = c.disposition || {};
+  if (d.needed && d.needed !== 'not_needed' && !d.happened) {
+    assert.ok(d.notHappenedReason, `needed and not happened with no notHappenedReason (${c.id})`);
+  }
+}
+
+const agentOtherReply = makeChat({
+  parts: ['User: connect me to support', toolBlock('Request sent')],
+  humanTranscript: human([
+    ['06:00:00', 'agent_handoff.requested'],
+    ['06:00:30', 'Gul Khan EXT (Agent): Done from our side.'],
+    ['06:01:00', 'agent_handoff.resolved'],
+    ['06:01:00', 'agent_handoff.feedback_prompt'],
+    ['06:01:10', 'Customer: can you call me'],
+  ]),
+});
+assert.match(agentCsatReason(agentOtherReply), /Employer wrote something else: "can you call me"/);
+assert.match(cleanTranscript(agentOtherReply), /\[reply to the CSAT question, not counted\]/);
+assert.equal(agentCsatReason({ agentSessions: [] }), '—');
+assert.match(agentCsatReason(csatYes), /Clicked Yes/);
+assert.match(agentCsatReason(csatYes), /agent asked for a Yes/);
+assert.match(cleanTranscript(csatYes), /\[CSAT answer: Yes \(button\)\]/);
+
+const failedThenJoin = makeChat({
+  parts: [
+    'User: connect me to support',
+    toolBlock('Human support is temporarily unavailable.', 800),
+    'User: still waiting please connect',
+    toolBlock('Request sent', 1500),
+    'AI agent: Let me connect you with our support team.',
+  ],
+  humanTranscript: [
+    '[2026-12-05T06:01:00.000Z] agent_handoff.requested',
+    '[2026-12-05T06:01:01.000Z] agent_handoff.failed',
+    '[2026-12-05T06:02:00.000Z] agent_handoff.requested',
+    '[2026-12-05T06:02:02.000Z] agent_handoff.human_active',
+    '[2026-12-05T06:02:03.000Z] Amit (Agent): Hello.',
+  ].join('\n'),
+});
+assert.equal(failedThenJoin.handoffRequests.length, 2);
+assert.equal(failedThenJoin.handoffRequests.filter((r) => r.source === 'session_only').length, 0);
+assert.equal(failedThenJoin.handoffRequests[0].result, 'freshchat_failed');
+assert.equal(failedThenJoin.handoffRequests[1].happened, true);
+assert.match(cleanTranscript(failedThenJoin), /\[Handoff requested · Freshchat failed\][\s\S]*\[Handoff requested · Agent joined\]/);
+
+const handedBack = makeChat({
+  parts: [
+    'User: connect me to support',
+    toolBlock('Request sent', 1500),
+    'AI agent: Let me connect you with our support team.',
+  ],
+  humanTranscript: [
+    '[2026-12-05T06:01:00.000Z] agent_handoff.requested',
+    '[2026-12-05T06:02:00.000Z] agent_handoff.human_active',
+    '[2026-12-05T06:02:03.000Z] Amit (Agent): Hello.',
+    '[2026-12-05T06:03:00.000Z] agent_handoff.external_data',
+  ].join('\n'),
+  handoffAgentName: 'Amit',
+});
+assert.match(handedBack.agentSessions[0].transcript, /Back to the bot \(handed back by the agent\)/);
+assert.doesNotMatch(handedBack.agentSessions[0].transcript, /external_data/);
+assert.match(cleanTranscript(handedBack), /Back to the bot \(handed back by the agent\)/);
+assert.doesNotMatch(cleanTranscript(handedBack), /external_data/);
+
+const externalBlock = JSON.stringify({
+  type: 'external_data',
+  message: 'Chat handed back from Priya',
+  turn_index: 4,
+});
+const externalDataChat = makeChat({
+  parts: [
+    'User: connect me to support',
+    toolBlock('Request sent', 1500),
+    'AI agent: Let me connect you with our support team.',
+    HANDBACK,
+    '[External Data]',
+    externalBlock,
+    'User: Not resolved',
+  ],
+  humanTranscript: [
+    '[2026-12-05T06:01:00.000Z] agent_handoff.requested',
+    '[2026-12-05T06:02:00.000Z] agent_handoff.human_active',
+    '[2026-12-05T06:02:03.000Z] Priya (Agent): Hello.',
+    '[2026-12-05T06:03:00.000Z] agent_handoff.external_data',
+    '[2026-12-05T06:03:01.000Z] agent_handoff.ai_resumed',
+  ].join('\n'),
+  handoffAgentName: 'Priya',
+});
+const botTexts = externalDataChat.messages.filter((m) => m.speaker === 'Bot').map((m) => m.text).join('\n');
+assert.doesNotMatch(botTexts, /\{/);
+assert.doesNotMatch(botTexts, /turn_index/);
+assert.doesNotMatch(botTexts, /External Data/i);
+assert.ok(externalDataChat.messages.some((m) => m.speaker === 'Platform' && /Back to the bot \(handed back by Priya\)/.test(m.text)));
+assert.match(cleanTranscript(externalDataChat), /\[Back to the bot \(handed back by Priya\)\]/);
+assert.doesNotMatch(cleanTranscript(externalDataChat), /turn_index/);
+assert.doesNotMatch(cleanTranscript(externalDataChat), /external_data/);
+assert.equal(externalDataChat.agentSessions[0].wroteToBotAfter, 'Not resolved');
+assert.equal(externalDataChat.agentSessions[0].handbackReply, 'no');
+assert.equal(externalDataChat.agentSessions[0].askedForSupportAgain, false);
+
+const afterHandbackHandoff = makeChat({
+  parts: [
+    'User: connect me',
+    toolBlock('Request sent', 1500),
+    '[External Data]',
+    JSON.stringify({ type: 'external_data', message: 'Chat handed back from Priya' }),
+    HANDBACK,
+    'User: Connect with an agent',
+    toolBlock('Request sent', 1500),
+    'AI agent: Let me connect you with our support team.',
+  ],
+});
+const afterReqs = afterHandbackHandoff.handoffRequests.filter((r) => r.source === 'bot');
+assert.equal(afterReqs.length, 2);
+assert.equal(afterReqs[1].employerText, 'Connect with an agent');
+assert.equal(afterHandbackHandoff.messages[afterReqs[1].messageIndex].speaker, 'User');
+assert.equal(afterHandbackHandoff.messages[afterReqs[1].messageIndex].text, 'Connect with an agent');
+assert.doesNotMatch(afterHandbackHandoff.audit.flow_checks?.reasons.join(' ') || '', /No reply/);
+
+const drChat = makeChat({
+  parts: [
+    'User: Accounts Receivable',
+    '[DR fallback]',
+    JSON.stringify({
+      type: 'dr_fallback',
+      details: {
+        Layer: 'chat',
+        'Failed provider': 'provider-a',
+        Model: 'model-x',
+        'Fell back to': 'provider-b',
+        Event: 'timeout',
+      },
+    }),
+    'AI agent: Here is the invoice help.',
+  ],
+});
+assert.equal(drChat.messages.find((m) => m.speaker === 'User').text, 'Accounts Receivable');
+assert.doesNotMatch(drChat.messages.find((m) => m.speaker === 'User').text, /\{/);
+assert.equal(drChat.messages.filter((m) => m.speaker === 'Platform').length, 1);
+assert.ok(drChat.messages.some((m) => m.speaker === 'Platform' && m.text === 'AI model unavailable; switched to the backup model'));
+assert.match(cleanTranscript(drChat), /\[AI model unavailable: switched to the backup model\]/);
+assert.doesNotMatch(cleanTranscript(drChat), /dr_fallback|Failed provider|provider-a|\{/);
+assert.ok(drChat.systemIssues.some((s) => s.text === 'AI model fallback: provider-a → provider-b'));
+
+const platformNote = makeChat({
+  parts: [
+    'User: hello',
+    '[Mystery Event]',
+    JSON.stringify({ type: 'mystery_event', details: { foo: 'bar' } }),
+    'AI agent: Hi there.',
+  ],
+});
+assert.equal(platformNote.messages.find((m) => m.speaker === 'User').text, 'hello');
+assert.ok(platformNote.messages.some((m) => m.speaker === 'Platform' && m.text === '[Platform note: Mystery Event]'));
+assert.match(cleanTranscript(platformNote), /\[Platform note: Mystery Event\]/);
+assert.doesNotMatch(cleanTranscript(platformNote), /mystery_event|"foo"/);
+
+const attachedWithHandoff = makeChat({
+  parts: [
+    'User: KINDLY ACTIVE MY ACCOUNT',
+    '[Attached image: s.png (93 KB)]',
+    toolBlock('Request sent', 1500),
+    'AI agent: Let me connect you with our support team.',
+    '[External Data]',
+    JSON.stringify({ type: 'external_data', message: 'Chat handed back from Priya' }),
+  ],
+});
+const attachedEmployer = attachedWithHandoff.messages.find((m) => m.speaker === 'User');
+assert.match(attachedEmployer.text, /KINDLY ACTIVE MY ACCOUNT/);
+assert.match(attachedEmployer.text, /\[Attached image: s\.png \(93 KB\)\]/);
+assert.equal(attachedWithHandoff.handoffRequests.find((r) => r.source === 'bot')?.reason, 'file');
+assert.equal(attachedWithHandoff.handoffRequests.find((r) => r.source === 'bot')?.reasonLabel, 'File or screenshot');
+assert.match(cleanTranscript(attachedWithHandoff), /\[Attached image: s\.png \(93 KB\)\]/);
+assert.equal(ATTACHMENT_ONLY.test('[Attached image: s.png (93 KB)]'), true);
+assert.equal(ATTACHMENT_ONLY.test('[Attached file: y.pdf (288 KB)]'), true);
+const imageOnly = makeChat({
+  parts: ['User: [Attached image: s.png (93 KB)]', 'AI agent: How can I help?'],
+});
+assert.equal(ATTACHMENT_ONLY.test(imageOnly.messages.find((m) => m.speaker === 'User').text), true);
+
+assert.equal(plainEvaluatorText('CREATE_LEAD failed after GET_JOB_STATUS; WRONG_ANSWER'), 'a sales lead failed after a job status lookup; Wrong answer');
+assert.equal(plainEvaluatorText('Tried agent_handoff then apna_chat_query and request_csat'), 'Tried a handoff then a lookup and the CSAT request');
+assert.match(plainEvaluatorText('GET_VERIFICATION GET_CREDITS JOB_LEVEL_INSIGHTS'), /a verification lookup/);
+assert.match(plainEvaluatorText('GET_VERIFICATION GET_CREDITS JOB_LEVEL_INSIGHTS'), /a credits lookup/);
+assert.match(plainEvaluatorText('GET_VERIFICATION GET_CREDITS JOB_LEVEL_INSIGHTS'), /a job insights lookup/);
+
+const evalCodes = makeChat({
+  parts: ['User: make a lead', 'AI agent: Done.'],
+  summary: 'Bot called CREATE_LEAD then agent_handoff.',
+  whatWentWrong: 'GET_JOB_STATUS returned WRONG_ANSWER',
+  fixSuggestion: 'Retry GET_VERIFICATION before request_csat',
+  evaluationTurns: [{
+    turn: 1,
+    user_input: 'make a lead',
+    bot_output: 'Done.',
+    what_went_wrong: 'CREATE_LEAD then TOOL_ERROR',
+    tags: ['TOOL_ERROR'],
+    turn_score: 2,
+  }],
+});
+assert.equal(evalCodes.summary, 'Bot called a sales lead then a handoff.');
+assert.equal(evalCodes.whatWentWrong, 'a job status lookup returned Wrong answer');
+assert.equal(evalCodes.fixSuggestion, 'Retry a verification lookup before the CSAT request');
+assert.equal(evalCodes.turns[0].whatWentWrong, 'a sales lead then Lookup failed');
+const evalAudit = auditRows([evalCodes], {});
+const summaryCol = AUDIT_HEADERS.indexOf('summary');
+assert.equal(evalAudit[1][summaryCol], 'Bot called a sales lead then a handoff.');
+assert.doesNotMatch(evalAudit[1].join(' '), /CREATE_LEAD|GET_JOB_STATUS|WRONG_ANSWER|agent_handoff|request_csat/);
+
+assert.equal(METRICS.askedForAYes.base, 'of agent chats');
+assert.equal(displayPlatformLine({
+  speaker: 'Platform',
+  kind: 'agent_handback',
+  text: 'Back to the bot (handed back by Priya)',
+}, {}), '[Back to the bot (handed back by Priya)]');
+
+for (const tag of EVALUATOR_TAGS) {
+  assert.ok(FAILURE_TAG_LABEL[tag], `missing label for tag ${tag}`);
+  assert.doesNotMatch(FAILURE_TAG_LABEL[tag], /_/);
+  assert.equal(plainLabel(tag, FAILURE_TAG_LABEL), FAILURE_TAG_LABEL[tag]);
+}
+for (const intent of EVALUATOR_INTENTS) {
+  assert.ok(INTENT_LABEL[intent], `missing label for intent ${intent}`);
+  assert.doesNotMatch(INTENT_LABEL[intent], /_/);
+  assert.equal(plainLabel(intent, INTENT_LABEL), INTENT_LABEL[intent]);
+}
+for (const [key, text] of Object.entries(EVALUATOR_CHECK_LABEL)) {
+  assert.doesNotMatch(text, /_/);
+  assert.equal(plainLabel(key, EVALUATOR_CHECK_LABEL), text);
+}
+assert.doesNotMatch(plainLabel('UNKNOWN_SNAKE_TAG'), /_/);
+assert.equal(plainLabel('UNKNOWN_SNAKE_TAG'), 'Unknown snake tag');
+assert.doesNotMatch(plainLabel('job_status'), /_/);
+assert.doesNotMatch(plainLabel(''), /_/);
+assert.equal(METRICS.botCsat.label, 'Bot CSAT');
+assert.equal(METRICS.medianChatLength.label, 'Median chat length');
+assert.equal(METRICS.csatYes.label, 'Bot CSAT (no agent) · Yes');
+assert.equal(METRICS.csatYesInactive.label, 'Bot CSAT (no agent) · Yes · after inactivity');
+assert.equal(METRICS.csatYesOnResolved.label, 'Bot CSAT (no agent) · Yes · after acknowledgement');
+assert.equal(METRICS.csatSent.label, 'Bot CSAT (no agent) · Sent');
+assert.equal(DASHBOARD_GROUPS.find((g) => g.id === 'yes').title, 'Bot CSAT (no agent) · Yes');
+assert.equal(DASHBOARD_FIELDS.find((f) => f.key === 'csatYes').csv, 'bot_resolved_csat_yes_total');
+assert.match(METRICS.medianChatLength.help, /BlueMachines duration; includes waiting for an agent and idle time/);
+assert.equal(METRICS.inAuditQueue.base, 'of engaged chats');
+assert.equal(METRICS.overviewAgentCsat.label, 'Agent CSAT');
+assert.equal(METRICS.agentCsatYes.label, 'Agent CSAT');
+assert.equal(METRICS.totalResolved.label, 'Chats handled');
+assert.equal(METRICS.handoffDidntHappen.label, "Handoff didn't happen");
+assert.equal(METRICS.needsCheck.label, 'Needs a check');
+assert.equal(matchesCsatFilter('yes', 'typed', 'asked'), true);
+assert.equal(matchesCsatFilter('not_asked', null, 'asked'), false);
+assert.equal(matchesCsatFilter('yes', 'typed', 'typed'), true);
+assert.equal(matchesCsatFilter('yes', 'button', 'typed'), false);
+{
+  const q = botQuality([
+    { engaged: true, hasEval: true, primaryIntent: 'job_status', botScorePct: 80, failureTags: ['WRONG_ANSWER'], disposition: { needed: 'employer_asked', happened: false }, outcome: 'unresolved', alerts: ['x'] },
+    { engaged: true, hasEval: true, primaryIntent: 'job_status', botScorePct: 60, failureTags: ['WRONG_ANSWER'], disposition: { needed: 'not_needed', happened: false }, outcome: 'resolved', alerts: [] },
+  ]);
+  assert.equal(q.topics[0].chats, 2);
+  assert.equal(q.topics[0].topFailure, 'WRONG_ANSWER');
+  assert.equal(q.tags[0].name, 'WRONG_ANSWER');
+  assert.equal(q.tags[0].count, 2);
+}
+assert.ok(!CATEGORIES.find((c) => c.key === 'flow_checks').rule.includes('AFTER_HOURS_WRONG'));
+assert.equal(lookupLabel('job_status'), 'Job status lookup');
+assert.equal(lookupLabel('verification'), 'Verification lookup');
+assert.equal(lookupLabel('credits'), 'Credits lookup');
+assert.equal(lookupLabel('performance'), 'Performance lookup');
+assert.equal(lookupLabel('lead'), 'Sales lead');
+assert.equal(lookupLabel('handoff'), 'Handoff');
+assert.equal(lookupLabel('CREATE_LEAD'), 'Sales lead created');
+assert.equal(lookupLabel('GET_JOB_STATUS'), 'Job status lookup');
+assert.equal(lookupLabel('GET_VERIFICATION'), 'Verification lookup');
+assert.equal(lookupLabel('GET_CREDITS'), 'Credits lookup');
+assert.equal(lookupLabel('JOB_LEVEL_INSIGHTS'), 'Job insights lookup');
+assert.doesNotMatch(lookupLabel('CREATE_LEAD'), /_/);
+assert.doesNotMatch(lookupLabel('job_status'), /_/);
+assert.equal(plainLabel('english', LANGUAGE_LABEL), 'English');
+assert.equal(plainLabel('hinglish', LANGUAGE_LABEL), 'Hinglish');
+assert.equal(plainLabel('hindi', LANGUAGE_LABEL), 'Hindi');
+assert.equal(displayPlatformLine({ speaker: 'Platform', kind: 'inactivity_message', text: 'Are you still there?' }, {}), '[Platform: Are you still there?]');
+assert.equal(displayPlatformLine({ speaker: 'Platform', kind: 'csat_question', text: 'Was your query resolved?' }, { botCsatTrigger: 'timer' }), '[Platform asked: Was your query resolved? (after inactivity)]');
+assert.equal(displayPlatformLine({ speaker: 'User', kind: 'csat_click', text: 'No' }, {}), '[Employer clicked No]');
+assert.equal(displayPlatformLine({ speaker: 'Platform', kind: 'idle_timeout', text: 'Chat idle timeout' }, {}), '[Chat closed after inactivity]');
+assert.equal(displayPlatformLine({ speaker: 'User', kind: 'inactivity_timer', text: 'Inactivity timer: INACTIVITY_MESSAGE after 180s of silence' }, {}), '');
+assert.equal(displayPlatformLine({ speaker: 'User', text: 'Inactivity timer: CSAT_QUESTION after 300s of silence' }, {}), '');
+assert.equal(displayPlatformLine({ speaker: 'User', text: 'hello' }, {}), null);
+
+const loopTagged = makeChat({
+  parts: ['User: hi', 'AI agent: Welcome to Apna Support.'],
+});
+loopTagged.failureTags = ['REPEATED_ANSWER'];
+loopTagged.hasEval = true;
+runAudit([loopTagged]);
+assert.match(loopTagged.audit.loop.reasons.join(' '), /Repeated answer/);
+assert.doesNotMatch(loopTagged.audit.loop.reasons.join(' '), /REPEATED_ANSWER/);
+assert.equal(summarize([
+  { engaged: true, durationSeconds: 10, categories: [], audit: {}, handoffRequests: [], disposition: {}, turns: [], resolveAnswers: [] },
+  { engaged: true, durationSeconds: 20, categories: [], audit: {}, handoffRequests: [], disposition: {}, turns: [], resolveAnswers: [] },
+  { engaged: true, durationSeconds: 100, categories: [], audit: {}, handoffRequests: [], disposition: {}, turns: [], resolveAnswers: [] },
+]).medianConversationSeconds, 20);
+
+const reviewId = 'ui2-review-chat';
+setReview(reviewId, {
+  result: 'pass', owner: 'agent', note: 'looks fine', by: 'Robin', at: '2026-12-08T10:00:00.000Z',
+});
+assert.equal(auditorFields(getReview(reviewId)).audit_result, 'Pass');
+assert.equal(auditorFields(getReview(reviewId)).issue_owner, 'Agent');
+assert.equal(auditorFields(null).audit_result, '');
+assert.equal(importReviews([
+  ['conversation_id', 'audit_result', 'issue_owner', 'auditor_notes', 'audited_by', 'audit_date'],
+  [reviewId, 'Critical', 'Bot prompt', 'old', 'Sam', '2026-12-01'],
+]), 0);
+assert.equal(getReview(reviewId).result, 'pass');
+assert.equal(importReviews([
+  ['conversation_id', 'audit_result', 'issue_owner', 'auditor_notes', 'audited_by', 'audit_date'],
+  [reviewId, 'Critical', 'Bot prompt', 'worse', 'Sam', '2026-12-09'],
+]), 1);
+assert.equal(getReview(reviewId).result, 'critical');
+assert.equal(auditorFields(getReview(reviewId)).audit_result, 'Critical');
+assert.equal(REVIEW_RESULTS.minor, 'Minor issue');
+assert.equal(REVIEW_OWNERS.handoff_routing, 'Handoff & routing');
+assert.equal(REVIEW_OWNERS.platform, 'Platform or system');
+assert.equal(REVIEW_OWNERS.policy, 'Policy or process');
+
+const flagged = makeChat({ parts: ['User: I need a human now', 'AI agent: Let me connect you.'] });
+flagged.alerts = ['not handed off'];
+flagged.botCsat = 'no';
+flagged.agentCsat = null;
+flagged.disposition = { needed: 'employer_asked', requested: 'bot', happened: false, oooHandling: 'missing_message' };
+assert.equal(matchesView(flagged, 'alerts', null), true);
+assert.equal(matchesView(flagged, 'unreviewed', null), true);
+assert.equal(matchesView(flagged, 'unreviewed', getReview(reviewId)), false);
+assert.equal(matchesView(flagged, 'no_handoff', null), true);
+assert.equal(matchesView(flagged, 'csat_no', null), true);
+assert.equal(matchesView(flagged, 'ooo', null), true);
+assert.equal(matchesView({ alerts: [], botCsat: 'yes', agentCsat: 'yes', disposition: { needed: 'not_needed', requested: 'not_needed', happened: false } }, 'no_handoff', null), false);
+assert.equal(matchesView({ alerts: [], disposition: { oooHandling: 'correct' } }, 'ooo', null), false);
+
+const reviewedChat = makeChat({ parts: ['User: hello', 'AI agent: Hi.'] });
+setReview(reviewedChat.id, {
+  result: 'major', owner: 'bot_prompt', note: 'wrong answer', by: 'Robin', at: '2026-12-08T12:00:00.000Z',
+});
+const filled = auditRows([reviewedChat], { reviews: allReviews() });
+const resultCol = AUDIT_HEADERS.indexOf('audit_result');
+const ownerCol = AUDIT_HEADERS.indexOf('issue_owner');
+const notesCol = AUDIT_HEADERS.indexOf('auditor_notes');
+assert.equal(filled[1][resultCol], 'Major issue');
+assert.equal(filled[1][ownerCol], 'Bot prompt');
+assert.equal(filled[1][notesCol], 'wrong answer');
+const blankAudit = auditRows([reviewedChat], {});
+assert.equal(blankAudit[1][resultCol], '');
+
+const exportCheck = spawnSync(process.execPath, [
+  join(dirname(fileURLToPath(import.meta.url)), 'export-check.mjs'),
+  join(dirname(fileURLToPath(import.meta.url)), 'fixtures', 'export-check.csv'),
+], { stdio: 'inherit' });
+if (exportCheck.status !== 0) process.exit(exportCheck.status ?? 1);
 
 console.log('All synthetic handoff, flow-rule and agent CSAT tests passed.');
