@@ -14,6 +14,7 @@ import {
 import { dailyChart } from './chart.js';
 import { agentSummary, csatCounts, csatDaily, csatShareLabel, OUTCOME_LABEL, ANSWER_LABEL, NO_AGENT } from './agents.js';
 import { csatDisplay, CSAT_FILTERS, matchesCsatFilter } from './csat.js';
+import { auditRows, fullRows, csvText } from './exports.js';
 import { esc, fmtPct, label, fmtDate, toast, download, toCSV, parseCSV } from './ui.js';
 
 const ESC_KEY = 'apnaExpertAudit.escalations.v2';
@@ -749,7 +750,12 @@ function renderListBody() {
   body.innerHTML = `
     <div class="pager" style="justify-content:space-between">
       <span class="muted">${rows.length} chats</span>
-      <button class="btn" id="export-csv" ${rows.length ? '' : 'disabled'}>${escalationExport ? 'Download escalations CSV' : 'Export these to CSV'}</button>
+      <div class="row-actions" style="margin-top:0">
+        ${escalationExport
+          ? `<button class="btn" id="export-esc" ${rows.length ? '' : 'disabled'}>Download escalations CSV</button>`
+          : `<button class="btn primary" id="export-audit" ${rows.length ? '' : 'disabled'}>Export for audit</button>
+             <button class="btn" id="export-full" ${rows.length ? '' : 'disabled'}>Full data export</button>`}
+      </div>
     </div>
     <div class="table-wrap"><table class="list">
       <thead><tr><th>When (IST)</th><th>Conversation time</th><th>Employer</th><th>Employer number</th><th>First message</th><th>Intent</th><th class="num">Msgs</th><th>Handoff</th><th>Outcome</th><th class="num">Bot score</th><th>Audit queues</th></tr></thead>
@@ -774,10 +780,9 @@ function renderListBody() {
     </table></div>
     ${pages > 1 ? `<div class="pager"><button class="btn" id="prev" ${state.page === 1 ? 'disabled' : ''}>Previous</button><span class="muted">Page ${state.page} of ${pages}</span><button class="btn" id="next" ${state.page === pages ? 'disabled' : ''}>Next</button></div>` : ''}`;
   body.querySelectorAll('tr.row').forEach((tr) => tr.addEventListener('click', () => { state.detailBack = null; location.hash = `#/c/${encodeURIComponent(tr.dataset.id)}`; }));
-  body.querySelector('#export-csv')?.addEventListener('click', () => {
-    if (escalationExport) exportEscalations(rows);
-    else exportCSV(rows);
-  });
+  body.querySelector('#export-esc')?.addEventListener('click', () => exportEscalations(rows));
+  body.querySelector('#export-audit')?.addEventListener('click', () => exportFiltered(rows, 'audit'));
+  body.querySelector('#export-full')?.addEventListener('click', () => exportFiltered(rows, 'full'));
   body.querySelector('#prev')?.addEventListener('click', () => { state.page--; renderListBody(); window.scrollTo(0, 0); });
   body.querySelector('#next')?.addEventListener('click', () => { state.page++; renderListBody(); window.scrollTo(0, 0); });
 }
@@ -798,13 +803,6 @@ function handoffCallText(c, call) {
   if (call.output) parts.push(`"${String(call.output).replace(/\s+/g, ' ').trim()}"`);
   if (Number.isFinite(Number(call.latencyMs))) parts.push(`waited ${Math.round(Number(call.latencyMs) / 1000)} s`);
   return parts.join(' · ');
-}
-
-function requestReasonDisplay(r) {
-  const bits = [r.reasonLabel || r.reason];
-  if (r.fromContext) bits.push('follow-up');
-  if (r.afterOwnCsat) bits.push('After the bot\'s own resolve question');
-  return bits.join(' · ');
 }
 
 function spokenTranscriptLines(c, renderMessage, renderCall) {
@@ -1030,43 +1028,12 @@ function exportEscalations(conversations = null) {
   ]));
 }
 
-function exportCSV(rows) {
-  const head = ['conversation_id', 'date_ist', 'time_ist', 'conversation_seconds', 'employer_name', 'employer_number', 'apna_employer_id', 'company_name', 'entry_page', 'primary_intent',
-    'employer_messages', 'bot_replies', 'handoff', 'handoff_detail', 'handoff_wait_seconds', 'outcome', 'explicitly_resolved', 'bot_score_pct', 'helpfulness_10',
-    'bot_csat', 'bot_csat_trigger', 'bot_csat_after_closed', 'agent_csat', 'handoff_requests', 'handoff_happened', 'handoff_results', 'handoff_reasons', 'anger_flag',
-    'support_agents', 'csat_asked', 'audit_queues', 'needs_check', 'reasons', 'escalation_note', 'summary', 'transcript',
-    'disp_needed', 'disp_requested', 'disp_happened', 'disp_why', 'disp_not_happened', 'disp_ooo_handling',
-    'disp_missed_count', 'disp_unneeded_requests', 'disp_topic_source'];
-  const dash = (v) => (v === null || v === undefined || v === '' ? '—' : v);
-  const data = rows.map((c) => [
-    c.id, c.dateIST, c.timeIST, c.durationSeconds, c.userName, c.phoneNumber, c.apnaEmployerId, c.companyName, c.entryPage, c.primaryIntent,
-    c.userMessages, c.botReplies, c.handoffStatus, c.handoffDetail, c.handoffWaitSeconds, outcomeLabel(c), explicitlyResolved(c) ? 'yes' : 'no', c.botScorePct, c.helpfulness10,
-    csatDisplay(c.botCsatState, c.botCsatSource), c.botCsatTrigger, c.botCsatAfterClosed ? 'yes' : 'no', csatDisplay(c.agentCsatState, c.agentCsatSource),
-    (c.handoffRequests || []).length,
-    (c.handoffRequests || []).some((r) => r.result === 'agent_joined') ? 'yes' : 'no',
-    (c.handoffRequests || []).map((r) => r.result).join('; '),
-    (c.handoffRequests || []).map((r) => requestReasonDisplay(r)).join('; '),
-    (c.handoffRequests || []).some((r) => r.anger) ? 'yes' : 'no',
-    (c.supportAgents || []).join('; '), c.csatAsked || 0, c.categories.map((k) => CATEGORIES.find((x) => x.key === k).name).join('; '), c.alerts.join('; '),
-    c.categories.map((k) => `${SHORT[k]}: ${c.audit[k].reasons.join(' ')}`).join(' | '),
-    state.escalations[c.id]?.note || '', c.summary,
-    compactTranscript(c),
-    dash(DISPOSITION_NEEDED[(c.disposition || {}).needed]),
-    dash(DISPOSITION_REQUESTED[(c.disposition || {}).requested]),
-    (c.disposition || {}).happened ? 'Yes' : 'No',
-    ((c.disposition || {}).whyRequested || []).length
-      ? c.disposition.whyRequested.map((w) => `${w.topic} (${TRIGGER_LABEL[w.trigger] || w.trigger})`).join('; ')
-      : '—',
-    dash(NOT_HAPPENED_LABEL[(c.disposition || {}).notHappenedReason]),
-    dash(OOO_HANDLING_LABEL[(c.disposition || {}).oooHandling]),
-    (c.disposition || {}).missedCount || 0,
-    (c.disposition || {}).unneededRequests || 0,
-    (c.handoffRequests || []).length
-      ? (c.handoffRequests || []).map((r) => r.topicSource || 'none').join('; ')
-      : '—',
-  ]);
-  const cat = state.filters.cat ? `-${state.filters.cat}` : '';
-  download(`apna-expert-audit${cat}-${istToday()}.csv`, toCSV([head, ...data]));
+function exportFiltered(rows, kind) {
+  const table = kind === 'audit'
+    ? auditRows(rows, { escalations: state.escalations })
+    : fullRows(rows, { escalations: state.escalations });
+  const cat = state.filters.cat ? `${state.filters.cat}-` : '';
+  download(`apna-expert-audit-${cat}${istToday()}-${kind}.csv`, csvText(table));
 }
 
 function renderDetail(id) {
@@ -1230,7 +1197,7 @@ function renderRules() {
         <dt>No agent joined</dt><dd>Engaged chats where a human agent did not join. The sub-line is how many needed a human but did not get one.</dd>
         <dt>Bot CSAT</dt><dd>Yes share of platform "Was your query resolved?" answers, whether the employer clicked the button or typed yes/no (typed "ok" counts as Yes), only with at least 20 answers; below that the tile shows the counts. A button click in the same question window always wins over a typed reply. Displayed as one of: Yes, Yes (typed), No, No (typed), Asked, no answer, Asked, employer asked something else, Not asked. Asked with no employer message is counted separately and not scored. Answer rate is split by trigger (after "ok" via request_csat, or the timer). Not sent: earlier CSAT unanswered is a BlueMachines skip. Answers after a closed-hours handoff are tagged "after support was closed". The bot's own "Did this resolve your query?" never counts as bot CSAT.</dd>
         <dt>Agent CSAT</dt><dd>Yes share of answers after agent_handoff.feedback_prompt: the first exact Yes/No button click, or if none, a typed yes/no (typed "ok" counts as Yes). A share is shown only with at least 20 answers; below that the tile shows the counts. Displayed the same seven ways as bot CSAT. Coverage is asked in N of M agent chats, then why the rest were not asked, the answer rate, Yes split by whether the agent asked for a Yes, and median quiet time from the employer's last message to the question.</dd>
-        <dt>Avg conversation time</dt><dd>Average BlueMachines interaction duration for chats where a duration is available.</dd>
+        <dt>Avg conversation time</dt><dd>Average BlueMachines interaction duration for chats where a duration is available. That duration includes waiting for an agent and idle time.</dd>
         <dt>Avg bot score</dt><dd>100 × sum of the evaluator's turn scores ÷ (5 × number of turns), averaged over evaluated chats.</dd>
       </dl>
       <h2 style="margin-top:24px">Handoff disposition</h2>
@@ -1256,6 +1223,15 @@ function renderRules() {
         <dt>Not resolved after handback</dt><dd>The employer's first message to the bot after the agent handed the chat back was a plain no or "not resolved".</dd>
         <dt>Came back</dt><dd>After the agent chat the employer asked for support again in the same chat or wrote to the bot.</dd>
         <dt>Timings</dt><dd>First reply: handoff request to the agent's first message. Handle time: agent joined to resolved (resolved chats). Active time: the agent's first to last message. Longest wait: the longest gap between an employer message and the next agent message, including a wait still open when the chat ended.</dd>
+      </dl>
+      <h2 style="margin-top:24px">Exports</h2>
+      <p class="muted">Conversations has two downloads for the currently filtered chats: <b>Export for audit</b> (the sheet auditors fill in) and <b>Full data export</b>. Both start with a UTF-8 BOM so Excel keeps the columns. Every value is a plain label; missing fields are —, except the five auditor columns which stay empty for you to fill.</p>
+      <dl>
+        <dt>conversation_seconds</dt><dd>BlueMachines duration, including time waiting for an agent and idle time. — when the export had no duration.</dd>
+        <dt>explicitly_resolved (audit and full export)</dt><dd>The platform "Was your query resolved?" answer: CSAT (Yes, clicked or typed), DSAT (No, clicked or typed), or Not captured (asked with no answer, the employer wrote something else, or never asked). If that platform question was never asked, the employer's answer to the bot's older "Did this resolve your query?" is used the same way. The Overview still uses the older combined "resolution" meaning (resolve yes, closing line, or CSAT yes).</dd>
+        <dt>audit_result</dt><dd>Pass · Minor issue · Major issue · Critical</dd>
+        <dt>issue_owner</dt><dd>Bot prompt · Handoff &amp; routing · Agent · Platform or system · Policy or process</dd>
+        <dt>auditor_notes, audited_by, audit_date</dt><dd>Free text for the auditor.</dd>
       </dl>
       <h2 style="margin-top:24px">Your escalations</h2>
       <p class="muted">${Object.keys(state.escalations).length} chats marked or imported in this browser.</p>

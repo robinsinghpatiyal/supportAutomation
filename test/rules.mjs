@@ -1762,4 +1762,10 @@ for (const c of [...funnelSet, evalPlansCallback, evalCustomerCare, evalOfferTag
   }
 }
 
+const exportCheck = spawnSync(process.execPath, [
+  join(dirname(fileURLToPath(import.meta.url)), 'export-check.mjs'),
+  join(dirname(fileURLToPath(import.meta.url)), 'fixtures', 'export-check.csv'),
+], { stdio: 'inherit' });
+if (exportCheck.status !== 0) process.exit(exportCheck.status ?? 1);
+
 console.log('All synthetic handoff, flow-rule and agent CSAT tests passed.');

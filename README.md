@@ -5,6 +5,7 @@ A small web app for the support team to audit Apna Expert (support bot) chats fr
 - Drop a MongoDB export (JSON/NDJSON) or a transcripts CSV downloaded from BlueMachines and it shows 9 audit queues, headline numbers, and every chat with its transcript and the evaluator's turn-by-turn notes.
 - The **Dashboard** tab is the reporting view: chats handled, agent joined, no agent joined, chats started out of hours (clock), no-agent chats where a handoff was requested, and bot CSAT sent/Yes/No split by inactivity timer vs after the query was addressed. Extra columns: handoff needed, needed but not requested, no agent in hours, support closed (platform), out-of-hours handled correctly. CSAT tiles include chats where a CSAT No then brought an agent. By-day table and CSV.
 - The **Transcript generator** tab lists every loaded chat with user/conversation filters, handoff and CSAT filters, sorting, a formatted transcript view, and individual or bulk plain-text downloads.
+- Conversations has two CSV downloads for the currently filtered chats: **Export for audit** (the sheet auditors fill in) and **Full data export**. Both use plain labels, a UTF-8 BOM for Excel, and a readable transcript. The five auditor columns (`audit_result`, `issue_owner`, `auditor_notes`, `audited_by`, `audit_date`) are left empty.
 - The **Agent CSAT** tab splits every BlueMachines human-support transcript into agent chats (one per handoff request) and shows, per agent and per day: chats credited and involved, outcomes, how often the feedback (CSAT) question was sent, Yes/No answers from the button or a typed reply (a Yes share only with at least 20 answers), coverage and not-asked reasons, chats where the agent asked for a Yes, quiet time before the question, employers who came back, and first-reply, handle and wait times. Typed replies that are not yes/no sit in their own column (Typed something else). Every agent chat is listed with the employer, agents, IST times and the answer text, with CSV downloads for the agent summary and the chat list. Click an agent's name to open their page with their numbers and every chat they were part of; each chat can show its agent messages in place.
 - **Data never leaves the browser.** Files are read locally. Nothing is uploaded or stored on a server, so the Vercel deployment holds no chat data. Refreshing the tab clears the loaded chats.
 - No build step, no dependencies: plain HTML, CSS and JavaScript modules.
@@ -41,6 +42,7 @@ Open http://localhost:8000. For quick testing, `http://localhost:8000/?file=my-e
 Check the rules against an export from the command line (Node 18+):
 ```bash
 node test/check.mjs path/to/supportPostChat.json
+node test/export-check.mjs path/to/bluemachines-export.csv
 ```
 
 ## Getting the data out of MongoDB
@@ -71,7 +73,9 @@ It understands both record shapes in the collection:
 | Support Team Escalations | Marked in the app (detail page) or imported from a CSV with a `conversation_id` column (optional `note`, `by`) | Issues reported by the support team |
 | Chat Flow & Handoff Checks | Missing replies, handoff calls with no reply, requested handoffs with no agent in hours or Freshchat failed, fake connect lines, premature closing, and language: a message with Devanagari or a clear Hindi word should get Hinglish and any other full message English (short words such as "ji" or "h" do not count), a short reply ("ok", "ye", "?", an attachment) keeps the chat's language, "speak in Hindi" or "English please" holds for the rest of the chat, and one reply never mixes both; Sales leads: "which plan should I take" makes the lead in the same turn, and a yes to the Sales Team question makes one unless it was made earlier. Support offers out of hours use the evaluator's AFTER_HOURS_WRONG tag, or the chat-start clock when there is no evaluation | Broken flow and operational handoff failures |
 
-"Resolution" means the employer answered the resolve question with yes (older chats), answered Yes to the platform CSAT, the closing line was sent, or agent/eval CSAT was yes.
+"Resolution" on the Overview (the older combined meaning) is: the employer answered the resolve question with yes (older chats), answered Yes to the platform CSAT, the closing line was sent, or agent/eval CSAT was yes.
+
+On the **audit and full exports**, `explicitly_resolved` is only the platform "Was your query resolved?" question: **CSAT** (Yes, clicked or typed), **DSAT** (No, clicked or typed), or **Not captured** (asked with no answer, the employer wrote something else, or never asked). If that platform question was never asked, the employer's answer to the bot's older "Did this resolve your query?" is used the same way.
 
 Handoff **requests** are built from `agent_handoff` tool calls, a platform CSAT No with no tool call, and leftover agent sessions. Screens, filters and overview metrics use the **disposition** on each chat: needed, requested, happened, why requested (topic + trigger), why it didn't happen, and out-of-hours handling. **Support closed** comes only from the platform's reply, because hours vary. Outcome on Conversations is Agent joined, Resolved by bot, Partly resolved by bot, No query, Not resolved, Not resolved: handoff didn't happen, or Not evaluated — never the raw evaluator values `handed_off` / `handoff_closed_hours`.
 
@@ -88,7 +92,7 @@ All thresholds, keyword lists and fixed bot lines are in **`js/config.js`**.
 | Out of hours | Chats that needed help while support was closed, how many got the correct out-of-hours message, and each issue type. Support closed is from the platform reply, not the clock |
 | Bot CSAT | Yes share of platform "Was your query resolved?" answers (button or typed), only when the view has at least 20 answers. Asked with no employer message is counted separately. Answer rate by trigger (after "ok" or timer), not sent because an earlier CSAT was unanswered, and answers after support was closed. The bot's own resolve question never counts |
 | Agent CSAT | Yes share of Yes/No answers after the feedback question (button or typed), only when the view has at least 20 answers. Coverage, not-asked reasons, Yes split by whether the agent asked for a Yes, and median quiet time before the question |
-| Avg conversation time | Average BlueMachines interaction duration where `durationSeconds` is available |
+| Avg conversation time | Average BlueMachines interaction duration where `durationSeconds` is available. That duration includes waiting for an agent and idle time |
 | Avg bot score | 100 × sum of turn scores ÷ (5 × turns), averaged over evaluated chats |
 
 Disposition labels — **needed:** Employer asked for a person; Needed by a rule; Not needed. **Requested:** Bot requested; Platform requested (CSAT No); Agent session only; Bot said 'connecting' but didn't request; Needed, not requested; Not requested. **Why it didn't happen:** Support closed (out of hours); No agent picked up (support hours); Freshchat failed; Chat closed before an agent joined; Handoff notice not accepted; Still waiting at export; Needed, but the bot didn't request it; Bot said 'connecting' but didn't request it; Other. **Out-of-hours handling:** Correct out-of-hours message; Sent the raw platform text; Out-of-hours message in the wrong language; No message after support was closed; Said an agent will join; Out-of-hours message without a handoff call; Offered support out of hours; Other reply after support was closed.
@@ -100,6 +104,22 @@ Bot CSAT is the platform "Was your query resolved?" question. Agent CSAT is the 
 - **Button wins.** If a Yes/No click is in the same question window, that is the answer even if they also typed.
 - **Typed "ok" = Yes.** Whole-message yes also includes ok, okay, okk, k, done, solved, ho gaya, hogaya, thanks, thank you, thankyou, yes it is, yes done, plus the existing yes/y/haan/👍 list. No adds not solved, not done, still not, abhi bhi nahi, nahi hua hai, plus the existing no/nahi/not resolved list. Short messages (≤ 6 words) that start with a yes/no term, or that contain "not resolved", "not done", "still not", "nahi hua" or "nhi hua", also count. No is checked before yes, so "ok but not resolved" is No. Anything else is not an answer (the employer asked something else).
 - **Seven display values:** Yes · Yes (typed) · No · No (typed) · Asked, no answer · Asked, employer asked something else · Not asked. Filters for Yes/No match both button and typed.
+
+## Audit export
+
+Conversations → **Export for audit** downloads the filtered chats as `apna-expert-audit-<queue>-<date>-audit.csv`. **Full data export** is the same chats with every column the tool already had, plus the disposition as plain labels (no `disp_` prefix) and the same readable transcript.
+
+`conversation_seconds` is the BlueMachines duration, including time waiting for an agent and idle time (`—` when missing). Every other missing field is `—`. Only the five auditor columns are left empty for filling in:
+
+| Column | Values |
+|---|---|
+| audit_result | Pass · Minor issue · Major issue · Critical |
+| issue_owner | Bot prompt · Handoff & routing · Agent · Platform or system · Policy or process |
+| auditor_notes | Free text |
+| audited_by | Free text |
+| audit_date | Free text |
+
+`handoff` is Yes when an agent joined, No when a human was needed or requested and none joined, otherwise Not needed. Check a BlueMachines or Mongo export with `node test/export-check.mjs <file.csv|file.json>`.
 
 ## Where things are (for editing in Cursor)
 
@@ -115,12 +135,14 @@ Bot CSAT is the platform "Was your query resolved?" question. Agent CSAT is the 
 | `js/handoffs.js` | Handoff requests, disposition and outcome labels |
 | `js/audit.js` | The 9 queue rules and the reasons shown for each chat |
 | `js/metrics.js` | Headline numbers, dashboard KPIs, daily volume, top intents and failure tags |
-| `js/main.js` | Screens (upload, overview, dashboard, conversations, transcript generator, chat detail, how it works), routing, exports, escalations |
+| `js/exports.js` | Audit and full CSV rows, plus the readable transcript (no DOM) |
+| `js/main.js` | Screens (upload, overview, dashboard, conversations, transcript generator, chat detail, how it works), routing, downloads, escalations |
 | `js/chart.js` | Daily stacked bar chart (SVG) |
 | `js/ui.js` | HTML escaping, CSV helpers, download, toast |
 | `test/check.mjs` | Command-line check of the rules against an export |
+| `test/export-check.mjs` | Identity check of the audit and full exports against an export |
 | `test/validate-dashboard.mjs` | Identity check of dashboard KPIs against an export |
-| `test/rules.mjs` | Synthetic BlueMachines regression tests for handoff and flow rules |
+| `test/rules.mjs` | Synthetic BlueMachines regression tests for handoff, flow rules and exports |
 
 ## Known limits
 

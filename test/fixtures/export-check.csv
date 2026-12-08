@@ -1,0 +1,82 @@
+"conversationId","interactionDate","userDisplayName","externalUserId","agentName","interactionEnvironment","callAnalysisStatus","humanTranscript","transcript","evaluation.eval_version","evaluation.turn_by_turn","handoffAgentName","durationSeconds"
+"fx-joined","2026-12-05T06:00:00.000Z","Synthetic Employer A","9000000001","Apna Expert","LIVE","OK","[2026-12-05T06:01:00.000Z] agent_handoff.requested
+[2026-12-05T06:01:02.000Z] agent_handoff.assigned
+[2026-12-05T06:01:03.000Z] agent_handoff.human_active
+[2026-12-05T06:01:04.000Z] Priya (Agent): Hello, how can I help?
+[2026-12-05T06:02:00.000Z] Customer: My job is not live
+[2026-12-05T06:05:00.000Z] Priya (Agent): I have published it.
+[2026-12-05T06:05:30.000Z] agent_handoff.resolved
+[2026-12-05T06:05:31.000Z] agent_handoff.feedback_prompt
+[2026-12-05T06:05:40.000Z] Customer: Yes","=== TRANSCRIPT ===
+[Variables]
+{""details"":{""Input Variables"":""{\""apnaEmployerId\"":\""10000001\"",\""apnaSupportPage\"":\""help\""}""}}
+User: connect me to support
+[Tool: agent_handoff]
+{""details"":{""Tool name"":""agent_handoff"",""Tool input"":""{}"",""Output"":""Request sent""},""metrics"":[""Latency: 2000ms""]}
+AI agent: Let me connect you with our support team.","v124","","Priya","180"
+"fx-csat-click","2026-12-05T06:00:00.000Z","Synthetic Employer B","9000000002","Apna Expert","LIVE","PENDING","","=== TRANSCRIPT ===
+[Variables]
+{""details"":{""Input Variables"":""{\""apnaEmployerId\"":\""10000002\"",\""apnaSupportPage\"":\""help\""}""}}
+User: How many credits do I have?
+AI agent: You have 10 job posting credits.
+User: Inactivity timer: INACTIVITY_MESSAGE after 180s of silence
+AI agent: Are you still there?
+User: Inactivity timer: CSAT_QUESTION after 300s of silence
+AI agent: Was your query resolved?
+User: CSAT question asked: Was your query resolved?
+User: Yes
+User: CSAT answered: YES (POSITIVE)
+AI agent: Thanks for your feedback!","","","","90"
+"fx-csat-typed","2026-12-05T06:00:00.000Z","Synthetic Employer C","9000000003","Apna Expert","LIVE","PENDING","","=== TRANSCRIPT ===
+[Variables]
+{""details"":{""Input Variables"":""{\""apnaEmployerId\"":\""10000003\"",\""apnaSupportPage\"":\""help\""}""}}
+User: How many credits do I have?
+AI agent: You have 10 job posting credits.
+[Tool: request_csat]
+{""details"":{""Tool name"":""request_csat"",""Tool input"":""{}"",""Output"":""""},""metrics"":[""Latency: 50ms""]}
+AI agent: Was your query resolved?
+User: CSAT question asked: Was your query resolved?
+User: Ok","","","","70"
+"fx-closed","2026-12-05T06:00:00.000Z","Synthetic Employer D","9000000004","Apna Expert","LIVE","PENDING","","=== TRANSCRIPT ===
+[Variables]
+{""details"":{""Input Variables"":""{\""apnaEmployerId\"":\""10000004\"",\""apnaSupportPage\"":\""help\""}""}}
+User: connect me to support
+[Tool: agent_handoff]
+{""details"":{""Tool name"":""agent_handoff"",""Tool input"":""{}"",""Output"":""Human support is closed right now and reopens at 9:00 AM""},""metrics"":[""Latency: 500ms""]}
+AI agent: Human support is closed right now and reopens at 9:00 AM on Monday (Asia/Kolkata).","","","","40"
+"fx-resolve-old","2026-10-15T06:00:00.000Z","Synthetic Employer E","9000000005","Apna Expert","LIVE","PENDING","","=== TRANSCRIPT ===
+[Variables]
+{""details"":{""Input Variables"":""{\""apnaEmployerId\"":\""10000005\"",\""apnaSupportPage\"":\""help\""}""}}
+User: how do I post a job
+AI agent: Open the Jobs tab and select Post a Job.
+
+Did this resolve your query?
+User: yes","","","","55"
+"fx-timed-out","2026-12-05T06:00:00.000Z","Synthetic Employer F","9000000006","Apna Expert","LIVE","PENDING","[2026-12-05T06:01:00.000Z] agent_handoff.requested
+[2026-12-05T06:20:00.000Z] agent_handoff.timed_out","=== TRANSCRIPT ===
+[Variables]
+{""details"":{""Input Variables"":""{\""apnaEmployerId\"":\""10000006\"",\""apnaSupportPage\"":\""help\""}""}}
+User: I need a human agent
+[Tool: agent_handoff]
+{""details"":{""Tool name"":""agent_handoff"",""Tool input"":""{}"",""Output"":""Request sent""},""metrics"":[""Latency: 100000ms""]}
+AI agent: Let me connect you with our support team.","","","","1200"
+"fx-not-sent","2026-12-05T06:00:00.000Z","Synthetic Employer G","9000000007","Apna Expert","LIVE","PENDING","","=== TRANSCRIPT ===
+[Variables]
+{""details"":{""Input Variables"":""{\""apnaEmployerId\"":\""10000007\"",\""apnaSupportPage\"":\""help\""}""}}
+User: How many credits do I have?
+AI agent: You have 10 job posting credits.
+User: Inactivity timer: CSAT_QUESTION not sent (earlier CSAT unanswered)","","","","30"
+"fx-failed-then-join","2026-12-05T06:00:00.000Z","Synthetic Employer H","9000000008","Apna Expert","LIVE","PENDING","[2026-12-05T06:01:00.000Z] agent_handoff.requested
+[2026-12-05T06:01:01.000Z] agent_handoff.failed
+[2026-12-05T06:02:00.000Z] agent_handoff.requested
+[2026-12-05T06:02:02.000Z] agent_handoff.human_active
+[2026-12-05T06:02:03.000Z] Amit (Agent): Hello.","=== TRANSCRIPT ===
+[Variables]
+{""details"":{""Input Variables"":""{\""apnaEmployerId\"":\""10000008\"",\""apnaSupportPage\"":\""help\""}""}}
+User: connect me to support
+[Tool: agent_handoff]
+{""details"":{""Tool name"":""agent_handoff"",""Tool input"":""{}"",""Output"":""Human support is temporarily unavailable.""},""metrics"":[""Latency: 800ms""]}
+User: still waiting please connect
+[Tool: agent_handoff]
+{""details"":{""Tool name"":""agent_handoff"",""Tool input"":""{}"",""Output"":""Request sent""},""metrics"":[""Latency: 1500ms""]}
+AI agent: Let me connect you with our support team.","","","Amit","240"

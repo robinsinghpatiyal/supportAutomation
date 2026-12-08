@@ -3,6 +3,8 @@
 !vercel.json
 *.ndjson
 *.csv
+!test/fixtures/
+!test/fixtures/**
 transcript-*.txt
 .local-*
 .debug-*
