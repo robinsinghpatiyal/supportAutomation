@@ -7,7 +7,7 @@
 //  2. Flattened rows (from 14 Oct 2026): { conversation_id, chat_date_ist, agent_handoff, turns: [...],
 //     transcript_json: [...], metadata: {...}, ... }
 
-import { BOT_LINES, TEST_CONVERSATION_PATTERNS, TEST_USER_IDS, ANSWER_NO, ANSWER_YES, SUPPORT_HOURS_IST, PLATFORM_LINES } from './config.js';
+import { BOT_LINES, TEST_CONVERSATION_PATTERNS, TEST_USER_IDS, ANSWER_NO, ANSWER_YES, SUPPORT_HOURS_IST, PLATFORM_LINES, plainEvaluatorText } from './config.js';
 import { parseCSV } from './csv.js';
 import { agentSessions, chatCsat, chatCsatSource, chatCsatState, chatCsatTypedText } from './agents.js';
 import { handoffRequests, deriveHandoffStatus } from './handoffs.js';
@@ -155,11 +155,18 @@ function blueMachinesToolCalls(raw) {
   return calls;
 }
 
+function handbackAgentFromExternalData(jsonText) {
+  const match = String(jsonText || '').match(/handed back from\s+([^"<\n]+)/i);
+  if (!match) return 'the agent';
+  return match[1].replace(/[.,;]+$/g, '').trim() || 'the agent';
+}
+
 // The BlueMachines transcript also contains variables, tool payloads and debugger output.
 // Keep only the lines visibly spoken by the AI, employer or human support agent.
 function blueMachinesTranscript(raw) {
   const body = blueMachinesBody(raw);
   const messages = [];
+  const lines = body.split(/\r?\n/);
   let current = null;
   const flush = () => {
     if (!current) return;
@@ -168,7 +175,20 @@ function blueMachinesTranscript(raw) {
     current = null;
   };
 
-  for (const line of body.split(/\r?\n/)) {
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    if (/^\s*\[External Data\]/i.test(line)) {
+      flush();
+      const rest = lines.slice(i).join('\n');
+      const object = jsonObjectAfter(rest, 0);
+      const who = handbackAgentFromExternalData(object?.text);
+      messages.push(`platform: Back to the bot (handed back by ${who})`);
+      if (object) {
+        const consumed = rest.slice(0, object.end).split(/\r?\n/).length;
+        i += Math.max(1, consumed) - 1;
+      }
+      continue;
+    }
     const spoken = line.match(/^(AI agent|Assistant|Bot|User|Employer|Human agent|Support agent|Agent|Platform):\s*(.*)$/i);
     if (spoken) {
       flush();
@@ -396,6 +416,11 @@ function str(v) {
   return v === null || v === undefined || v === '' ? null : String(v);
 }
 
+function evalText(v) {
+  const s = str(v);
+  return s == null ? null : plainEvaluatorText(s);
+}
+
 function list(v) {
   if (Array.isArray(v)) return v.filter(Boolean).map(String);
   if (typeof v === 'string' && v.trim()) return v.split(',').map((s) => s.trim()).filter(Boolean);
@@ -425,6 +450,7 @@ function platformKindFromText(text) {
   if (PLATFORM_LINES.csatThanks.test(text)) return { kind: 'csat_thanks' };
   if (PLATFORM_LINES.closedAfterCsat.test(text)) return { kind: 'closed_after_csat' };
   if (PLATFORM_LINES.csatClick.test(text)) return { kind: 'csat_click' };
+  if (/^Back to the bot \(handed back by /i.test(text)) return { kind: 'agent_handback' };
   return { kind: 'other' };
 }
 
@@ -504,6 +530,9 @@ export function markPlatform(messages) {
     if (m.speaker !== 'Bot' || !PLATFORM_LINES.closedAfterCsat.test(m.text)) continue;
     if (precededByCsatNoThanks(messages, i)) setPlatform(m, { kind: 'closed_after_csat' });
   }
+  for (const m of messages) {
+    if (m.speaker === 'Platform' && !m.kind) Object.assign(m, platformKindFromText(m.text));
+  }
   return messages;
 }
 
@@ -568,7 +597,7 @@ function fromRaw(rec) {
     botOutput: t.bot_output ?? null,
     replyType: t.reply_type || null,
     score: num(t.turn_score),
-    whatWentWrong: str(t.what_went_wrong),
+    whatWentWrong: evalText(t.what_went_wrong),
     tags: list(t.tags),
     tools: toolsFromCalls(t.tool_calls),
   })) : [];
@@ -627,9 +656,9 @@ function fromRaw(rec) {
     missedHandoffs: Array.isArray(ev && ev.missed_handoffs) ? ev.missed_handoffs : [],
     jobCount: (() => { const n = Number(variables.jobCount); return Number.isFinite(n) ? n : null; })(),
     preloadAccounts: preloadedJobs(variables.accounts),
-    summary: str(ev && ev.summary),
-    whatWentWrong: str(ev && ev.what_went_wrong),
-    fixSuggestion: str(ev && ev.fix_suggestion),
+    summary: evalText(ev && ev.summary),
+    whatWentWrong: evalText(ev && ev.what_went_wrong),
+    fixSuggestion: evalText(ev && ev.fix_suggestion),
     checks: (ev && ev.checks) || {},
     systemIssues: (ev && Array.isArray(ev.system_issues)) ? ev.system_issues : [],
     turns,
@@ -658,7 +687,7 @@ function fromFlat(rec) {
     botOutput: t.bot_output ?? null,
     replyType: t.reply_type || null,
     score: num(t.turn_score),
-    whatWentWrong: str(t.what_went_wrong),
+    whatWentWrong: evalText(t.what_went_wrong),
     tags: list(t.tags),
     tools: Array.isArray(t.tool_calls_json) && t.tool_calls_json.length ? toolsFromCalls(t.tool_calls_json) : toolsFromString(t.tools_used),
   }));
@@ -716,9 +745,9 @@ function fromFlat(rec) {
     missedHandoffs: Array.isArray(meta.missed_handoffs) ? meta.missed_handoffs : [],
     jobCount: num(rec.job_count),
     preloadAccounts: [],
-    summary: str(rec.summary),
-    whatWentWrong: str(rec.what_went_wrong),
-    fixSuggestion: str(rec.fix_suggestion),
+    summary: evalText(rec.summary),
+    whatWentWrong: evalText(rec.what_went_wrong),
+    fixSuggestion: evalText(rec.fix_suggestion),
     checks: meta.checks || {},
     systemIssues: Array.isArray(meta.system_issues) ? meta.system_issues : [],
     turns,

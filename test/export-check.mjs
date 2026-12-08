@@ -8,7 +8,7 @@ import { runAudit } from '../js/audit.js';
 import { dashboardKpis } from '../js/metrics.js';
 import { AUDIT_HEADERS, AUDITOR_COLUMNS, FULL_HEADERS, auditRows, fullRows } from '../js/exports.js';
 
-const RAW_CODE = /\b(agent_joined|support_closed|no_agent_in_hours|freshchat_failed|after_ack|handed_off|handoff_closed_hours|refund_payment|asked_for_person)\b/;
+const RAW_CODE = /\b(agent_joined|support_closed|no_agent_in_hours|freshchat_failed|after_ack|handed_off|handoff_closed_hours|refund_payment|asked_for_person|external_data|turn_index)\b/;
 const COUNT_COLS = [
   'outcome', 'handoff', 'explicitly_resolved', 'bot_csat',
   'agent_csat_response', 'agent_csat_reason', 'agent_csat_triggered',

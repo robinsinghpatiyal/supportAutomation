@@ -578,7 +578,7 @@ function csatPanelRows(bot, agent) {
     <tr>
       <td>Agent asked for a Yes</td>
       <td class="muted">–</td>
-      <td class="num"><a href="${listHref({ yesRequest: 'yes' })}">${agent.yesRequest}${pctOf(agent.yesRequest, agent.asked)}</a></td>
+      <td class="num"><a href="${listHref({ yesRequest: 'yes' })}">${agent.yesRequest}${pctOf(agent.yesRequest, agent.sessions)}</a></td>
     </tr></tbody>
   </table>`;
 }
@@ -619,15 +619,15 @@ function renderOverviewBody() {
       ${s.funnel.didntHappenRows.length ? `<h3 style="margin-top:14px">Why it didn't happen</h3>
         <div class="stack">${s.funnel.didntHappenRows.map((r) => {
           const w = Math.max(2, (100 * r.chats) / stackTotal);
-          return `<a href="${listHref({ notHappened: r.key })}" title="${esc(r.label)}: ${r.chats}" style="width:${w}%">${r.chats}</a>`;
+          return `<a class="nh nh-${esc(r.key)}" href="${listHref({ notHappened: r.key })}" title="${esc(r.label)}: ${r.chats}" style="width:${w}%">${r.chats}</a>`;
         }).join('')}</div>
-        <div class="stack-legend">${s.funnel.didntHappenRows.map((r) => `<a href="${listHref({ notHappened: r.key })}">${esc(r.label)} <span class="num">${r.chats}</span></a>`).join('')}</div>` : ''}
+        <div class="stack-legend">${s.funnel.didntHappenRows.map((r) => `<a href="${listHref({ notHappened: r.key })}"><span class="swatch nh nh-${esc(r.key)}"></span>${esc(r.label)} <span class="num">${r.chats}</span></a>`).join('')}</div>` : ''}
     </div>
     <div class="section card pad">
       <h2>CSAT</h2>
       ${csatPanelRows(
     { asked: s.botCsatAsked, answered: s.botCsatAnswered, yes: s.botCsatYes, no: s.botCsatNo, other: s.botCsatOther, noAnswer: s.botCsatNoAnswer, typed: s.botCsatTyped },
-    { asked: ag.csatAskedSessions || 0, answered: ag.answered || 0, yes: ag.yes || 0, no: ag.no || 0, other: ag.typed || 0, noAnswer: ag.noAnswer || 0, typed: ag.typedAnswers || 0, yesRequest: ag.yesRequestSessions || 0 },
+    { asked: ag.csatAskedSessions || 0, answered: ag.answered || 0, yes: ag.yes || 0, no: ag.no || 0, other: ag.typed || 0, noAnswer: ag.noAnswer || 0, typed: ag.typedAnswers || 0, yesRequest: ag.yesRequestSessions || 0, sessions: ag.sessions || 0 },
   )}
     </div>
     <div class="section">
@@ -1112,7 +1112,12 @@ function renderListBody() {
              <button class="btn" id="download-transcripts" ${rows.length ? '' : 'disabled'}>Download transcripts (.txt)</button>`}
       </div>
     </div>
-    <div class="table-wrap compact-wrap"><table class="list compact">
+    <div class="table-wrap compact-wrap"><table class="list compact review-list">
+      <colgroup>
+        <col class="col-when"><col class="col-employer"><col class="col-first"><col class="col-topic">
+        <col class="col-handoff"><col class="col-botcsat"><col class="col-agentcsat"><col class="col-outcome">
+        <col class="col-queues"><col class="col-review">
+      </colgroup>
       <thead><tr><th>When</th><th>Employer</th><th>First message</th><th>Topic</th><th>Handoff</th><th>Bot CSAT</th><th>Agent CSAT</th><th>Outcome</th><th>Queues</th><th>Review</th></tr></thead>
       <tbody>${slice.map((c) => {
         const first = c.messages.find((m) => m.speaker === 'User');
@@ -1661,7 +1666,7 @@ function agentTilesHTML(t) {
   const pt = prev ? csatCounts(prev) : null;
   const csat = csatValueAndBase(t.yes, t.no, t.csatAskedSessions);
   return `<div class="section tiles">
-      ${metricTile('agentChats', t.sessions, `${t.chats} chats`, countDelta(t.sessions, pt && pt.sessions))}
+      ${metricTile('agentChats', t.sessions, `handoff requests in ${t.chats} chats`, countDelta(t.sessions, pt && pt.sessions))}
       ${metricTile('agentCsatAsked', t.csatAskedSessions, `of ${t.sessions} agent chats`, countDelta(t.csatAskedSessions, pt && pt.csatAskedSessions))}
       ${metricTile('overviewAgentCsat', t.answered ? csat.value : '–', t.answered ? csat.base : 'none in this range', pctDelta(t.yesPctOfAnswers, pt && pt.yesPctOfAnswers))}
       ${metricTile('quietBeforeQuestion', fmtDuration(t.medianQuietAnsweredSeconds), 'answered questions', null)}
@@ -1839,7 +1844,7 @@ function renderAgentsBody() {
           const resolvedPct = r.sessions ? fmtPct((100 * r.resolved) / r.sessions) : '–';
           const askedPct = r.sessions ? fmtPct((100 * r.csatAskedSessions) / r.sessions) : '–';
           const answeredPct = fmtPct(r.responseRatePct);
-          const yesAskPct = r.csatAskedSessions ? fmtPct((100 * r.yesRequestSessions) / r.csatAskedSessions) : '–';
+          const yesAskPct = r.sessions ? fmtPct((100 * r.yesRequestSessions) / r.sessions) : '–';
           return `<tr class="row" data-agent="${esc(r.agent)}">
           <td class="nowrap"><a href="${agentHref(r.agent)}"><b>${esc(r.agent)}</b></a></td>
           <td class="num">${r.sessions}</td>

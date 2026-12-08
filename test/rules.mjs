@@ -11,7 +11,7 @@ const { runAudit, employerIsHinglish } = await import('../js/audit.js');
 const {
   ANSWER_NO, TEST_USER_IDS, BOT_LINES, EVALUATOR_TAGS, EVALUATOR_INTENTS,
   FAILURE_TAG_LABEL, INTENT_LABEL, EVALUATOR_CHECK_LABEL, CATEGORIES,
-  lookupLabel, LANGUAGE_LABEL, plainLabel,
+  lookupLabel, LANGUAGE_LABEL, plainLabel, plainEvaluatorText,
 } = await import('../js/config.js');
 const { agentSummary, csatCounts, csatDaily, csatShareLabel } = await import('../js/agents.js');
 const { classifyTypedCsat, csatDisplay, matchesCsatFilter } = await import('../js/csat.js');
@@ -56,18 +56,21 @@ function exportRecords({
   parts, humanTranscript = '', variables = {}, externalUserId = '9000000000',
   agentName = 'Apna Expert', interactionEnvironment = 'LIVE', evaluationTurns = null,
   interactionDate = '2026-10-15T06:00:00.000Z', handoffAgentName = '', id = null,
-  evalVersion = null,
+  evalVersion = null, summary = '', whatWentWrong = '', fixSuggestion = '',
 }) {
   sequence++;
+  const hasEval = !!(evaluationTurns || evalVersion || summary || whatWentWrong || fixSuggestion);
   const headers = [
     'conversationId', 'interactionDate', 'userDisplayName', 'externalUserId',
     'agentName', 'interactionEnvironment', 'callAnalysisStatus', 'humanTranscript', 'transcript',
     'evaluation.eval_version', 'evaluation.turn_by_turn', 'handoffAgentName',
+    'evaluation.summary', 'evaluation.what_went_wrong', 'evaluation.fix_suggestion',
   ];
   const row = [
     id || `synthetic-${sequence}`, interactionDate, 'Synthetic employer', externalUserId,
-    agentName, interactionEnvironment, (evaluationTurns || evalVersion) ? 'OK' : 'PENDING', humanTranscript, transcript(parts, variables),
-    evalVersion || (evaluationTurns ? 'synthetic-v1' : ''), evaluationTurns ? JSON.stringify(evaluationTurns) : '', handoffAgentName,
+    agentName, interactionEnvironment, hasEval ? 'OK' : 'PENDING', humanTranscript, transcript(parts, variables),
+    evalVersion || (evaluationTurns || hasEval ? 'synthetic-v1' : ''), evaluationTurns ? JSON.stringify(evaluationTurns) : '', handoffAgentName,
+    summary, whatWentWrong, fixSuggestion,
   ];
   const csv = `${headers.map(csvCell).join(',')}\n${row.map(csvCell).join(',')}\n`;
   return parseBlueMachinesExport(csv);
@@ -1835,6 +1838,77 @@ assert.match(handedBack.agentSessions[0].transcript, /Back to the bot \(handed b
 assert.doesNotMatch(handedBack.agentSessions[0].transcript, /external_data/);
 assert.match(cleanTranscript(handedBack), /Back to the bot \(handed back by the agent\)/);
 assert.doesNotMatch(cleanTranscript(handedBack), /external_data/);
+
+const externalBlock = JSON.stringify({
+  message: 'Chat handed back from Priya',
+  turn_index: 4,
+});
+const externalDataChat = makeChat({
+  parts: [
+    'User: connect me to support',
+    toolBlock('Request sent', 1500),
+    'AI agent: Let me connect you with our support team.',
+    HANDBACK,
+    '[External Data]',
+    externalBlock,
+    'User: Not resolved',
+  ],
+  humanTranscript: [
+    '[2026-12-05T06:01:00.000Z] agent_handoff.requested',
+    '[2026-12-05T06:02:00.000Z] agent_handoff.human_active',
+    '[2026-12-05T06:02:03.000Z] Priya (Agent): Hello.',
+    '[2026-12-05T06:03:00.000Z] agent_handoff.external_data',
+    '[2026-12-05T06:03:01.000Z] agent_handoff.ai_resumed',
+  ].join('\n'),
+  handoffAgentName: 'Priya',
+});
+const botTexts = externalDataChat.messages.filter((m) => m.speaker === 'Bot').map((m) => m.text).join('\n');
+assert.doesNotMatch(botTexts, /\{/);
+assert.doesNotMatch(botTexts, /turn_index/);
+assert.doesNotMatch(botTexts, /External Data/i);
+assert.ok(externalDataChat.messages.some((m) => m.speaker === 'Platform' && /Back to the bot \(handed back by Priya\)/.test(m.text)));
+assert.match(cleanTranscript(externalDataChat), /\[Back to the bot \(handed back by Priya\)\]/);
+assert.doesNotMatch(cleanTranscript(externalDataChat), /turn_index/);
+assert.doesNotMatch(cleanTranscript(externalDataChat), /external_data/);
+assert.equal(externalDataChat.agentSessions[0].wroteToBotAfter, 'Not resolved');
+assert.equal(externalDataChat.agentSessions[0].handbackReply, 'no');
+assert.equal(externalDataChat.agentSessions[0].askedForSupportAgain, false);
+
+assert.equal(plainEvaluatorText('CREATE_LEAD failed after GET_JOB_STATUS; WRONG_ANSWER'), 'a sales lead failed after a job status lookup; Wrong answer');
+assert.equal(plainEvaluatorText('Tried agent_handoff then apna_chat_query and request_csat'), 'Tried a handoff then a lookup and the CSAT request');
+assert.match(plainEvaluatorText('GET_VERIFICATION GET_CREDITS JOB_LEVEL_INSIGHTS'), /a verification lookup/);
+assert.match(plainEvaluatorText('GET_VERIFICATION GET_CREDITS JOB_LEVEL_INSIGHTS'), /a credits lookup/);
+assert.match(plainEvaluatorText('GET_VERIFICATION GET_CREDITS JOB_LEVEL_INSIGHTS'), /a job insights lookup/);
+
+const evalCodes = makeChat({
+  parts: ['User: make a lead', 'AI agent: Done.'],
+  summary: 'Bot called CREATE_LEAD then agent_handoff.',
+  whatWentWrong: 'GET_JOB_STATUS returned WRONG_ANSWER',
+  fixSuggestion: 'Retry GET_VERIFICATION before request_csat',
+  evaluationTurns: [{
+    turn: 1,
+    user_input: 'make a lead',
+    bot_output: 'Done.',
+    what_went_wrong: 'CREATE_LEAD then TOOL_ERROR',
+    tags: ['TOOL_ERROR'],
+    turn_score: 2,
+  }],
+});
+assert.equal(evalCodes.summary, 'Bot called a sales lead then a handoff.');
+assert.equal(evalCodes.whatWentWrong, 'a job status lookup returned Wrong answer');
+assert.equal(evalCodes.fixSuggestion, 'Retry a verification lookup before the CSAT request');
+assert.equal(evalCodes.turns[0].whatWentWrong, 'a sales lead then Lookup failed');
+const evalAudit = auditRows([evalCodes], {});
+const summaryCol = AUDIT_HEADERS.indexOf('summary');
+assert.equal(evalAudit[1][summaryCol], 'Bot called a sales lead then a handoff.');
+assert.doesNotMatch(evalAudit[1].join(' '), /CREATE_LEAD|GET_JOB_STATUS|WRONG_ANSWER|agent_handoff|request_csat/);
+
+assert.equal(METRICS.askedForAYes.base, 'of agent chats');
+assert.equal(displayPlatformLine({
+  speaker: 'Platform',
+  kind: 'agent_handback',
+  text: 'Back to the bot (handed back by Priya)',
+}, {}), '[Back to the bot (handed back by Priya)]');
 
 for (const tag of EVALUATOR_TAGS) {
   assert.ok(FAILURE_TAG_LABEL[tag], `missing label for tag ${tag}`);

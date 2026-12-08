@@ -108,7 +108,7 @@ export const METRICS = Object.fromEntries([
     'of N that needed help while closed'),
   metric('agentChats', 'Agent chats', 'Agent chats',
     'One row per handoff request in the human-support transcript. Dated by the handoff request.',
-    'chats'),
+    'handoff requests in N chats'),
   metric('agentCsatAsked', 'CSAT asked', 'Asked',
     'Agent chats where BlueMachines sent the feedback question (when the agent resolves the chat).',
     'of agent chats'),

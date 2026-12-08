@@ -503,6 +503,30 @@ export const LANGUAGE_LABEL = {
   hin: 'Hindi',
 };
 
+// Evaluator free text (summary, what went wrong, fix suggestion, turn notes).
+const EVALUATOR_TEXT_PHRASES = [
+  ['JOB_LEVEL_INSIGHTS', 'a job insights lookup'],
+  ['GET_VERIFICATION', 'a verification lookup'],
+  ['GET_JOB_STATUS', 'a job status lookup'],
+  ['GET_CREDITS', 'a credits lookup'],
+  ['CREATE_LEAD', 'a sales lead'],
+  ['apna_chat_query', 'a lookup'],
+  ['agent_handoff', 'a handoff'],
+  ['request_csat', 'the CSAT request'],
+];
+
+export function plainEvaluatorText(text) {
+  if (text == null || text === '') return text;
+  let out = String(text);
+  for (const [code, phrase] of EVALUATOR_TEXT_PHRASES) {
+    out = out.replace(new RegExp(`\\b${code}\\b`, 'g'), phrase);
+  }
+  for (const tag of Object.keys(FAILURE_TAG_LABEL).sort((a, b) => b.length - a.length)) {
+    out = out.replace(new RegExp(`\\b${tag}\\b`, 'g'), FAILURE_TAG_LABEL[tag]);
+  }
+  return out;
+}
+
 export function lookupLabel(code) {
   if (!code) return 'Lookup';
   const key = String(code).trim();

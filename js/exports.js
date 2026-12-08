@@ -325,11 +325,14 @@ function platformLine(m, c) {
   if (m.kind === 'closed_after_csat' || PLATFORM_LINES.closedAfterCsat.test(text)) {
     return `[Platform: ${clip(stripHtml(text), 80)}]`;
   }
+  if (m.kind === 'agent_handback' || /^Back to the bot \(handed back by /i.test(text)) {
+    return `[${stripHtml(text)}]`;
+  }
   return `[Platform: ${clip(stripHtml(text), 80)}]`;
 }
 
 const PLATFORM_SHOW = new Set([
-  'csat_question', 'csat_click', 'inactivity_message', 'idle_timeout', 'csat_not_sent', 'closed_after_csat',
+  'csat_question', 'csat_click', 'inactivity_message', 'idle_timeout', 'csat_not_sent', 'closed_after_csat', 'agent_handback',
 ]);
 
 // Shared with the chat transcript: skip technical timer/CSAT duplicates, else the plain event line.
