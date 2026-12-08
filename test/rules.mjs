@@ -2128,6 +2128,76 @@ assert.equal(filled[1][notesCol], 'wrong answer');
 const blankAudit = auditRows([reviewedChat], {});
 assert.equal(blankAudit[1][resultCol], '');
 
+// 8 Dec export (bm-transcripts-1x3fg8o) fixes
+// 1. BlueMachines' reply to a CSAT "No" is a platform line, never a bot connect line or raw closed text (6b18185203e86b0ba2d300af)
+const csatNoReply = v124({
+  parts: [
+    'User: i want to active house keeping job live',
+    'AI agent: Your Housekeeping Attendant job is under review.',
+    'User: ok',
+    csatBlock(),
+    'AI agent: Was your query resolved?',
+    'User: CSAT question asked: Was your query resolved?',
+    'User: No',
+    'User: CSAT answered: NO (NEGATIVE)',
+    'AI agent: Sorry about that. Let me connect you with our support team.',
+    'AI agent: Human support is closed right now and reopens at 9:00 AM on Wednesday (Asia/Kolkata).',
+  ],
+});
+const csatNoReplyReasons = csatNoReply.audit.flow_checks?.reasons.join(' ') || '';
+assert.doesNotMatch(csatNoReplyReasons, /Connect line without a real handoff/);
+assert.doesNotMatch(csatNoReplyReasons, /raw support-closed text/);
+assert.equal(csatNoReply.messages.find((m) => /^Sorry about that\./.test(m.text)).kind, 'csat_no_reply');
+assert.equal(csatNoReply.handoffRequests[0].source, 'csat_no');
+// The same words from the bot with anything else in the message stay a bot connect line
+assert.match('Sorry about that. Let me connect you with our support team so they can check.', BOT_LINES.handoff);
+
+// 2. Hinglish connect line with no handoff call (6b18013966b88575d12500b2)
+const hinglishConnect = makeChat({
+  parts: [
+    'User: mere 2 job credit minus ho gaye hai but job post nahi hui',
+    queryBlock('GET_CREDITS', 'mere 2 job credit minus ho gaye hai but job post nahi hui', JSON.stringify({ intent: 'GET_CREDITS', context: { accounts: [] } })),
+    'AI agent: Aapke account mein 6 job posting credits available hain.\n\nMain aapko support agent se connect kar raha hoon taaki woh is issue ko check kar sake.',
+  ],
+});
+assert.match(hinglishConnect.audit.flow_checks.reasons.join(' '), /Connect line without a real handoff/);
+assert.match('Main aapko support team se connect kar rahi hoon.', BOT_LINES.handoff);
+
+// 3. Composed or Hinglish 30-minute answer on a delayed review (6b17f60c2fcab359503cd3c2); "about 30 minutes" is not it
+const hinglishThirty = makeChat({
+  parts: [
+    'User: Job live kro yaar',
+    queryBlock('GET_JOB_STATUS', 'Job live kro yaar', reviewOutput('15 Oct 2026, 09:00 AM IST')),
+    'AI agent: Aapka Insurance Agent job abhi under review hai. Is process mein usually around 30 minutes lagte hain.',
+  ],
+});
+assert.match(hinglishThirty.audit.flow_checks.reasons.join(' '), /30-minute answer for a review under way for 2 hours/);
+assert.match('Isme lagbhag 30 minute lagte hain.', BOT_LINES.review30);
+assert.match('Is process mein 30 minutes lag sakte hain.', BOT_LINES.review30);
+assert.doesNotMatch('Edits send the job for a quick review (usually about 30 minutes).', BOT_LINES.review30);
+assert.doesNotMatch('Verification takes about 30 minutes after upload.', BOT_LINES.review30);
+
+// 4. A second CREATE_LEAD that only passes on a contact preference is allowed (v129)
+const leadPreference = makeChat({
+  parts: [
+    'User: yearly offer plan', queryBlock('CREATE_LEAD', 'yearly offer plan', leadOutput),
+    'AI agent: Our current offers are shown under View Plans on your dashboard.\n\nOur sales team will reach out to you within 24 hours.',
+    'User: Kindly arrange a callback from a Tamil-speaking representative',
+    queryBlock('CREATE_LEAD', 'Prefers a call in Tamil. Asked about the yearly offer plan.', leadOutput), LEAD_DONE,
+  ],
+});
+assert.doesNotMatch(leadPreference.audit.flow_checks?.reasons.join(' ') || '', /lead calls in one chat/);
+const leadWhatsapp = makeChat({
+  parts: [
+    'User: yearly offer plan', queryBlock('CREATE_LEAD', 'yearly offer plan', leadOutput),
+    'AI agent: Our current offers are shown under View Plans on your dashboard.\n\nOur sales team will reach out to you within 24 hours.',
+    'User: no call, send offers on whatsapp',
+    queryBlock('CREATE_LEAD', 'Prefers WhatsApp, no call. Asked about the yearly offer plan.', leadOutput), LEAD_DONE,
+    'User: also what about premium', queryBlock('CREATE_LEAD', 'also what about premium', leadOutput), LEAD_DONE,
+  ],
+});
+assert.match(leadWhatsapp.audit.flow_checks.reasons.join(' '), /2 lead calls in one chat/);
+
 const exportCheck = spawnSync(process.execPath, [
   join(dirname(fileURLToPath(import.meta.url)), 'export-check.mjs'),
   join(dirname(fileURLToPath(import.meta.url)), 'fixtures', 'export-check.csv'),

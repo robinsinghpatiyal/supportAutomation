@@ -644,7 +644,9 @@ const RULES = {
     // One lead per chat, and the lead turn never gets "Your request is already with our Sales team"
     // (that line is only for a later ask): it gets the answer with its Sales question, or the Sales
     // confirmation after a yes.
-    const leadCalls = (c.toolCalls || []).filter((call) => call.tool === 'apna_chat_query' && /CREATE_LEAD/.test(String(call.input || '')));
+    // A second CREATE_LEAD that only passes on a contact preference ("Prefers WhatsApp, no call.", a call language or time) is allowed (v129).
+    const leadCalls = (c.toolCalls || []).filter((call) => call.tool === 'apna_chat_query' && /CREATE_LEAD/.test(String(call.input || ''))
+      && !/"(?:message_text|text)"\s*:\s*"Prefers /i.test(String(call.input || '')));
     if (leadCalls.length > 1) {
       reasons.push(`${leadCalls.length} lead calls in one chat: one lead per chat.`);
       alert ||= 'Second lead call';

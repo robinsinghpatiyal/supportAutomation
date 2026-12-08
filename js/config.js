@@ -84,6 +84,7 @@ export const BOT_LINES = {
     'support team jald hi',
     'support agent se connect kiya ja raha hai',
     'support team se connect kiya ja raha hai',
+    'se connect kar (raha|rahi|rahe) (hoon|hu|hain)',
   ].join('|')})`, 'i'),
   supportClosed: /chat support team is available from|currently offline|abhi offline hai|subah 9:00 am se shaam 7:00 pm/i,
   // BlueMachines' automatic message after a human agent hands the chat back (not written by the bot)
@@ -110,7 +111,8 @@ export const BOT_LINES = {
   // L-LEAD-DONE: only after the lead turn, never in it
   leadDone: /your request is already with our sales team/i,
   // The 30-minute review answer (S2, S84 and their Hinglish versions); wrong once a review is over 30 minutes old
-  review30: /takes around 30 minutes|lagbhag 30 minute/i,
+  // "about 30 minutes" is left out: S4 and S46 use it for uploads and edits.
+  review30: /around 30 minutes|lagbhag 30 minute|30 minutes? lag/i,
   // S5, the suspension message; and a reply telling a suspended employer the account is fine
   suspended: /temporarily suspended due to a policy flag|temporarily suspend kar diya gaya/i,
   notBlocked: /account is not (?:blocked|suspended)|not been (?:blocked|suspended)|account block nahi/i,
@@ -144,7 +146,9 @@ export const RULES_LIVE_FROM = {
 // BlueMachines platform events written into the bot transcript as User: or AI agent: lines.
 export const PLATFORM_LINES = {
   employerSide: /^(Inactivity timer:|CSAT question asked:|CSAT answered:|Chat idle timeout|Idle timeout\b|Session (ended|timed out))/i,
-  botSide: /^(Are you still there\?|Was your query resolved\?\s*$|Thanks for your feedback!\s*$)/i,
+  // BlueMachines' own reply to a CSAT "No" is written as a bot line; the platform makes that handoff itself.
+  botSide: /^(Are you still there\?|Was your query resolved\?\s*$|Thanks for your feedback!\s*$|Sorry about that\. Let me connect you with our support team\.\s*$)/i,
+  csatNoReply: /^Sorry about that\. Let me connect you with our support team\.\s*$/i,
   closedAfterCsat: /^Human support is closed right now and reopens at/i,
   csatClick: /^\s*(yes|no)\s*$/i,
   inactivityTimer: /^Inactivity timer:/i,
