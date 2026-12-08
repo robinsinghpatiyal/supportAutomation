@@ -165,23 +165,25 @@ function reservedBracketTitle(title) {
   return /^(Variables|evaluation)$/i.test(title) || /^Tool:/i.test(title);
 }
 
-// "[Title]" + JSON with a "type" field (or [External Data]) is a platform block, not spoken text.
+// "[Title]" is a platform block only when the next non-empty line starts JSON with a "type" field.
 function bracketPlatformBlock(lines, i) {
   const line = lines[i];
   const titleMatch = String(line || '').match(/^\s*\[([^\]]+)\]\s*$/);
   if (!titleMatch) return null;
   const title = titleMatch[1].trim();
   if (reservedBracketTitle(title)) return null;
-  const rest = lines.slice(i).join('\n');
-  const object = jsonObjectAfter(rest, line.length);
+  let j = i + 1;
+  while (j < lines.length && !String(lines[j] || '').trim()) j++;
+  if (j >= lines.length) return null;
+  if (!/^\s*\{/.test(lines[j])) return null;
+  const rest = lines.slice(j).join('\n');
+  const object = jsonObjectAfter(rest, 0);
   if (!object) return null;
   let parsed = null;
   try { parsed = JSON.parse(object.text); } catch { return null; }
-  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
-  const type = parsed.type || (/^External Data$/i.test(title) ? 'external_data' : null);
-  if (!type) return null;
-  const consumed = rest.slice(0, object.end).split(/\r?\n/).length;
-  return { title, type, parsed, consumed: Math.max(1, consumed) };
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed) || !parsed.type) return null;
+  const jsonLines = rest.slice(0, object.end).split(/\r?\n/).length;
+  return { title, type: parsed.type, parsed, consumed: (j - i) + jsonLines };
 }
 
 function platformBlockSpeech(block) {

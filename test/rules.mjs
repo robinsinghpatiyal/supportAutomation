@@ -11,7 +11,7 @@ const { runAudit, employerIsHinglish } = await import('../js/audit.js');
 const {
   ANSWER_NO, TEST_USER_IDS, BOT_LINES, EVALUATOR_TAGS, EVALUATOR_INTENTS,
   FAILURE_TAG_LABEL, INTENT_LABEL, EVALUATOR_CHECK_LABEL, CATEGORIES,
-  lookupLabel, LANGUAGE_LABEL, plainLabel, plainEvaluatorText,
+  lookupLabel, LANGUAGE_LABEL, plainLabel, plainEvaluatorText, ATTACHMENT_ONLY,
 } = await import('../js/config.js');
 const { agentSummary, csatCounts, csatDaily, csatShareLabel } = await import('../js/agents.js');
 const { classifyTypedCsat, csatDisplay, matchesCsatFilter } = await import('../js/csat.js');
@@ -1840,6 +1840,7 @@ assert.match(cleanTranscript(handedBack), /Back to the bot \(handed back by the 
 assert.doesNotMatch(cleanTranscript(handedBack), /external_data/);
 
 const externalBlock = JSON.stringify({
+  type: 'external_data',
   message: 'Chat handed back from Priya',
   turn_index: 4,
 });
@@ -1930,6 +1931,29 @@ assert.equal(platformNote.messages.find((m) => m.speaker === 'User').text, 'hell
 assert.ok(platformNote.messages.some((m) => m.speaker === 'Platform' && m.text === '[Platform note: Mystery Event]'));
 assert.match(cleanTranscript(platformNote), /\[Platform note: Mystery Event\]/);
 assert.doesNotMatch(cleanTranscript(platformNote), /mystery_event|"foo"/);
+
+const attachedWithHandoff = makeChat({
+  parts: [
+    'User: KINDLY ACTIVE MY ACCOUNT',
+    '[Attached image: s.png (93 KB)]',
+    toolBlock('Request sent', 1500),
+    'AI agent: Let me connect you with our support team.',
+    '[External Data]',
+    JSON.stringify({ type: 'external_data', message: 'Chat handed back from Priya' }),
+  ],
+});
+const attachedEmployer = attachedWithHandoff.messages.find((m) => m.speaker === 'User');
+assert.match(attachedEmployer.text, /KINDLY ACTIVE MY ACCOUNT/);
+assert.match(attachedEmployer.text, /\[Attached image: s\.png \(93 KB\)\]/);
+assert.equal(attachedWithHandoff.handoffRequests.find((r) => r.source === 'bot')?.reason, 'file');
+assert.equal(attachedWithHandoff.handoffRequests.find((r) => r.source === 'bot')?.reasonLabel, 'File or screenshot');
+assert.match(cleanTranscript(attachedWithHandoff), /\[Attached image: s\.png \(93 KB\)\]/);
+assert.equal(ATTACHMENT_ONLY.test('[Attached image: s.png (93 KB)]'), true);
+assert.equal(ATTACHMENT_ONLY.test('[Attached file: y.pdf (288 KB)]'), true);
+const imageOnly = makeChat({
+  parts: ['User: [Attached image: s.png (93 KB)]', 'AI agent: How can I help?'],
+});
+assert.equal(ATTACHMENT_ONLY.test(imageOnly.messages.find((m) => m.speaker === 'User').text), true);
 
 assert.equal(plainEvaluatorText('CREATE_LEAD failed after GET_JOB_STATUS; WRONG_ANSWER'), 'a sales lead failed after a job status lookup; Wrong answer');
 assert.equal(plainEvaluatorText('Tried agent_handoff then apna_chat_query and request_csat'), 'Tried a handoff then a lookup and the CSAT request');
