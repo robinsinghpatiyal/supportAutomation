@@ -8,10 +8,13 @@ if (syntax.status !== 0) process.exit(syntax.status ?? 1);
 const { default: assert } = await import('node:assert/strict');
 const { parseBlueMachinesExport, mergeConversations, normalize } = await import('../js/data.js');
 const { runAudit, employerIsHinglish } = await import('../js/audit.js');
-const { ANSWER_NO, TEST_USER_IDS, BOT_LINES } = await import('../js/config.js');
+const {
+  ANSWER_NO, TEST_USER_IDS, BOT_LINES, EVALUATOR_TAGS, EVALUATOR_INTENTS,
+  FAILURE_TAG_LABEL, INTENT_LABEL, EVALUATOR_CHECK_LABEL, plainLabel,
+} = await import('../js/config.js');
 const { agentSummary, csatCounts, csatDaily, csatShareLabel } = await import('../js/agents.js');
 const { classifyTypedCsat, csatDisplay } = await import('../js/csat.js');
-const { summarize, dashboardKpis, DASHBOARD_FIELDS } = await import('../js/metrics.js');
+const { summarize, dashboardKpis, DASHBOARD_FIELDS, DASHBOARD_GROUPS, METRICS } = await import('../js/metrics.js');
 const { handoffRequests, outcomeLabel } = await import('../js/handoffs.js');
 const { agentCsatReason, cleanTranscript } = await import('../js/exports.js');
 
@@ -1808,6 +1811,39 @@ assert.equal(failedThenJoin.handoffRequests.filter((r) => r.source === 'session_
 assert.equal(failedThenJoin.handoffRequests[0].result, 'freshchat_failed');
 assert.equal(failedThenJoin.handoffRequests[1].happened, true);
 assert.match(cleanTranscript(failedThenJoin), /\[Handoff requested · Freshchat failed\][\s\S]*\[Handoff requested · Agent joined\]/);
+
+for (const tag of EVALUATOR_TAGS) {
+  assert.ok(FAILURE_TAG_LABEL[tag], `missing label for tag ${tag}`);
+  assert.doesNotMatch(FAILURE_TAG_LABEL[tag], /_/);
+  assert.equal(plainLabel(tag, FAILURE_TAG_LABEL), FAILURE_TAG_LABEL[tag]);
+}
+for (const intent of EVALUATOR_INTENTS) {
+  assert.ok(INTENT_LABEL[intent], `missing label for intent ${intent}`);
+  assert.doesNotMatch(INTENT_LABEL[intent], /_/);
+  assert.equal(plainLabel(intent, INTENT_LABEL), INTENT_LABEL[intent]);
+}
+for (const [key, text] of Object.entries(EVALUATOR_CHECK_LABEL)) {
+  assert.doesNotMatch(text, /_/);
+  assert.equal(plainLabel(key, EVALUATOR_CHECK_LABEL), text);
+}
+assert.doesNotMatch(plainLabel('UNKNOWN_SNAKE_TAG'), /_/);
+assert.equal(plainLabel('UNKNOWN_SNAKE_TAG'), 'Unknown snake tag');
+assert.doesNotMatch(plainLabel('job_status'), /_/);
+assert.doesNotMatch(plainLabel(''), /_/);
+assert.equal(METRICS.botCsat.label, 'Bot CSAT');
+assert.equal(METRICS.medianChatLength.label, 'Median chat length');
+assert.equal(METRICS.csatYes.label, 'Bot CSAT (no agent) · Yes');
+assert.equal(METRICS.csatYesInactive.label, 'Bot CSAT (no agent) · Yes · after inactivity');
+assert.equal(METRICS.csatYesOnResolved.label, 'Bot CSAT (no agent) · Yes · after acknowledgement');
+assert.equal(METRICS.csatSent.label, 'Bot CSAT (no agent) · Sent');
+assert.equal(DASHBOARD_GROUPS.find((g) => g.id === 'yes').title, 'Bot CSAT (no agent) · Yes');
+assert.equal(DASHBOARD_FIELDS.find((f) => f.key === 'csatYes').csv, 'bot_resolved_csat_yes_total');
+assert.match(METRICS.medianChatLength.help, /BlueMachines duration; includes waiting for an agent and idle time/);
+assert.equal(summarize([
+  { engaged: true, durationSeconds: 10, categories: [], audit: {}, handoffRequests: [], disposition: {}, turns: [], resolveAnswers: [] },
+  { engaged: true, durationSeconds: 20, categories: [], audit: {}, handoffRequests: [], disposition: {}, turns: [], resolveAnswers: [] },
+  { engaged: true, durationSeconds: 100, categories: [], audit: {}, handoffRequests: [], disposition: {}, turns: [], resolveAnswers: [] },
+]).medianConversationSeconds, 20);
 
 const exportCheck = spawnSync(process.execPath, [
   join(dirname(fileURLToPath(import.meta.url)), 'export-check.mjs'),

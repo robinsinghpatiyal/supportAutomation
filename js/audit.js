@@ -5,6 +5,7 @@ import {
   THRESHOLDS, FRUSTRATION_TERMS, AGENT_REQUEST_TERMS, BOT_LINES, LOOP_TAGS, CATEGORIES,
   ACKNOWLEDGEMENT, NO_REPLY_AFTER_CLOSING, EMOJI_ONLY, GREETING_ONLY, EMPLOYER_HINDI_WORDS, BOT_HINDI_WORDS,
   ATTACHMENT_ONLY, SALES_YES, TEAM_SALUTATION, RULES_LIVE_FROM, PLATFORM_LINES, BOLD_MARKUP,
+  FAILURE_TAG_LABEL, plainLabel,
 } from './config.js';
 import { onOrAfter } from './versions.js';
 import { buildDisposition } from './handoffs.js';
@@ -273,10 +274,10 @@ const RULES = {
     const lowChat = c.score5 !== null && c.score5 <= THRESHOLDS.lowScore;
     if (!c.flagForReview && !low.length && !lowChat) return null;
     const reasons = [];
-    if (c.flagForReview) reasons.push('Evaluator set flag_for_review.');
+    if (c.flagForReview) reasons.push('Evaluator flagged this chat for review.');
     if (lowChat) reasons.push(`Chat score ${c.score5}/5.`);
     low.forEach((t) => reasons.push(`Turn ${t.no} scored ${t.score}/5${t.whatWentWrong ? `: ${snip(t.whatWentWrong, 140)}` : ''}`));
-    if (c.failureTags.length) reasons.push(`Tags: ${c.failureTags.join(', ')}`);
+    if (c.failureTags.length) reasons.push(`Tags: ${c.failureTags.map((t) => plainLabel(t, FAILURE_TAG_LABEL)).join(', ')}`);
     return { reasons };
   },
 

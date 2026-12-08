@@ -3,19 +3,21 @@
 
 import { parseExport, parseBlueMachinesExport, mergeConversations } from './data.js';
 import { runAudit, explicitlyResolved, turnForUserMessage } from './audit.js';
-import { summarize, daily, topIntents, topTags, dashboardKpis, DASHBOARD_FIELDS, DASHBOARD_GROUPS } from './metrics.js';
+import { summarize, daily, topIntents, topTags, dashboardKpis, DASHBOARD_FIELDS, DASHBOARD_GROUPS, METRICS } from './metrics.js';
 import { outcomeLabel } from './handoffs.js';
 import { BUILD } from './version.js';
 import {
   CATEGORIES, THRESHOLDS, HANDOFF_SOURCE_LABEL, HANDOFF_TOPIC_LABEL, RULES_LIVE_FROM,
   DISPOSITION_NEEDED, DISPOSITION_REQUESTED, NOT_HAPPENED_LABEL, NOT_HAPPENED_CHIP, TRIGGER_LABEL,
-  OOO_HANDLING_LABEL, OUTCOME_DISPLAY,
+  OOO_HANDLING_LABEL, OUTCOME_DISPLAY, FAILURE_TAG_LABEL, INTENT_LABEL, EVALUATOR_CHECK_LABEL,
+  REPLY_TYPE_LABEL, TOOL_NAME_LABEL, TOOL_RESULT_LABEL, HANDOFF_PHASE_LABEL, HANDOFF_STATUS_LABEL,
+  plainLabel,
 } from './config.js';
 import { dailyChart } from './chart.js';
-import { agentSummary, csatCounts, csatDaily, csatShareLabel, OUTCOME_LABEL, ANSWER_LABEL, NO_AGENT } from './agents.js';
+import { agentSummary, csatCounts, csatDaily, OUTCOME_LABEL, ANSWER_LABEL, NO_AGENT } from './agents.js';
 import { csatDisplay, CSAT_FILTERS, matchesCsatFilter } from './csat.js';
 import { auditRows, fullRows, csvText, cleanTranscript } from './exports.js';
-import { esc, fmtPct, label, fmtDate, toast, download, toCSV, parseCSV } from './ui.js';
+import { esc, fmtPct, fmtDate, toast, download, toCSV, parseCSV } from './ui.js';
 
 const ESC_KEY = 'apnaExpertAudit.escalations.v2';
 const LEGACY_ESC_KEY = 'apnaExpertAudit.escalations.v1';
@@ -335,34 +337,81 @@ function promptVersions() {
   return [...new Set(state.convs.map((c) => c.evalVersion).filter(Boolean))].sort();
 }
 
+function addIstDays(iso, n) {
+  const [y, m, d] = iso.split('-').map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d + n));
+  return dt.toISOString().slice(0, 10);
+}
+
+function rangePreset() {
+  const f = state.filters;
+  const today = istToday();
+  const yest = daysAgo(1);
+  if (!f.from && !f.to) return 'all';
+  if (f.from === today && (!f.to || f.to === today)) return 'today';
+  if (f.from === yest && f.to === yest) return 'yesterday';
+  if (f.from === daysAgo(6) && (!f.to || f.to === today)) return '7';
+  if (f.from === daysAgo(29) && (!f.to || f.to === today)) return '30';
+  return '';
+}
+
+function formatRangeText(from, to) {
+  if (!from && !to) return '';
+  if (!to || from === to) return `${fmtDate(from)} ${from.slice(0, 4)}`;
+  const left = `${fmtDate(from)}${from.slice(0, 4) === to.slice(0, 4) ? '' : ` ${from.slice(0, 4)}`}`;
+  return `${left} – ${fmtDate(to)} ${to.slice(0, 4)}`;
+}
+
+function chosenRangeText() {
+  const f = state.filters;
+  const dates = state.convs.map((c) => c.dateIST).filter(Boolean).sort();
+  if (!f.from && !f.to) return dates.length ? formatRangeText(dates[0], dates[dates.length - 1]) : '';
+  return formatRangeText(f.from || dates[0] || f.to, f.to || istToday());
+}
+
 function dateFilters(opts = {}) {
   const f = state.filters;
-  const range = !f.from && !f.to ? 'all' : f.to === '' && f.from === istToday() ? 'today' : f.to === '' && f.from === daysAgo(6) ? '7' : f.to === '' && f.from === daysAgo(29) ? '30' : '';
+  const range = rangePreset();
   const versions = promptVersions();
+  const rangeText = chosenRangeText();
   return `
     <div class="field"><label>Range</label>
       <div class="seg" data-range>
-        <button data-r="all" class="${range === 'all' ? 'on' : ''}">All</button>
-        <button data-r="today" class="${range === 'today' ? 'on' : ''}">Today</button>
-        <button data-r="7" class="${range === '7' ? 'on' : ''}">7 days</button>
-        <button data-r="30" class="${range === '30' ? 'on' : ''}">30 days</button>
+        <button type="button" data-r="all" class="${range === 'all' ? 'on' : ''}">All</button>
+        <button type="button" data-r="today" class="${range === 'today' ? 'on' : ''}">Today</button>
+        <button type="button" data-r="yesterday" class="${range === 'yesterday' ? 'on' : ''}">Yesterday</button>
+        <button type="button" data-r="7" class="${range === '7' ? 'on' : ''}">7 days</button>
+        <button type="button" data-r="30" class="${range === '30' ? 'on' : ''}">30 days</button>
       </div>
     </div>
     <div class="field"><label for="f-from">From (IST)</label><input type="date" id="f-from" value="${esc(f.from)}"></div>
     <div class="field"><label for="f-to">To (IST)</label><input type="date" id="f-to" value="${esc(f.to)}"></div>
-    ${opts.withVersion && versions.length ? `<div class="field"><label for="f-version">Prompt version</label>
+    ${rangeText ? `<span class="range-text">${esc(rangeText)}</span>` : ''}
+    <div class="field"><label for="f-version">Prompt version</label>
       <select id="f-version">
         <option value="">All versions</option>
         ${versions.map((v) => `<option value="${esc(v)}" ${f.evalVersion === v ? 'selected' : ''}>${esc(v)}</option>`).join('')}
-      </select></div>` : ''}
-    <label class="check"><input type="checkbox" id="f-tests" ${f.hideTests ? 'checked' : ''}> Hide test chats</label>`;
+      </select></div>
+    <label class="check"><input type="checkbox" id="f-tests" ${f.hideTests ? 'checked' : ''}> Hide test chats</label>
+    ${opts.hint ? `<span class="filter-hint">${esc(opts.hint)}</span>` : ''}`;
 }
 
 function bindDateFilters(root, onChange) {
   root.querySelectorAll('[data-range] button').forEach((b) => b.addEventListener('click', () => {
     const r = b.dataset.r;
-    state.filters.to = '';
-    state.filters.from = r === 'all' ? '' : r === 'today' ? istToday() : daysAgo(Number(r) - 1);
+    if (r === 'all') {
+      state.filters.from = '';
+      state.filters.to = '';
+    } else if (r === 'today') {
+      state.filters.from = istToday();
+      state.filters.to = '';
+    } else if (r === 'yesterday') {
+      state.filters.from = daysAgo(1);
+      state.filters.to = daysAgo(1);
+    } else {
+      state.filters.from = daysAgo(Number(r) - 1);
+      state.filters.to = '';
+    }
     state.page = 1;
     onChange(true);
   }));
@@ -370,6 +419,104 @@ function bindDateFilters(root, onChange) {
   root.querySelector('#f-to').addEventListener('change', (e) => { state.filters.to = e.target.value; state.page = 1; onChange(true); });
   root.querySelector('#f-tests').addEventListener('change', (e) => { state.filters.hideTests = e.target.checked; state.page = 1; onChange(false); });
   root.querySelector('#f-version')?.addEventListener('change', (e) => { state.filters.evalVersion = e.target.value; state.page = 1; onChange(false); });
+}
+
+function sharedFilterPages(path) {
+  return path === '/' || path === '' || path.startsWith('/dashboard') || path.startsWith('/list') || path.startsWith('/agents');
+}
+
+function syncSharedFilters(path) {
+  const bar = document.getElementById('shared-filters');
+  if (!bar) return;
+  const show = state.convs.length && sharedFilterPages(path);
+  if (!show) {
+    bar.classList.add('hidden');
+    bar.innerHTML = '';
+    return;
+  }
+  bar.classList.remove('hidden');
+  const hint = path.startsWith('/agents') ? 'Agent chats are dated by the handoff request' : '';
+  bar.innerHTML = dateFilters({ hint });
+  bindDateFilters(bar, () => route());
+}
+
+function previousSpan() {
+  const f = state.filters;
+  if (!f.from && !f.to) return null;
+  const to = f.to || istToday();
+  const from = f.from || to;
+  const t0 = Date.parse(`${from}T00:00:00+05:30`);
+  const t1 = Date.parse(`${to}T00:00:00+05:30`);
+  if (!Number.isFinite(t0) || !Number.isFinite(t1) || t1 < t0) return null;
+  const days = Math.round((t1 - t0) / 86400000) + 1;
+  return { from: addIstDays(from, -days), to: addIstDays(from, -1) };
+}
+
+function previousPeriodConvs() {
+  const span = previousSpan();
+  if (!span) return null;
+  const f = state.filters;
+  const list = state.convs.filter((c) => {
+    if (f.hideTests && c.isTest) return false;
+    if (f.evalVersion && c.evalVersion !== f.evalVersion) return false;
+    return c.dateIST >= span.from && c.dateIST <= span.to;
+  });
+  return list.length ? list : null;
+}
+
+function previousPeriodSessions() {
+  const span = previousSpan();
+  if (!span) return null;
+  const f = state.filters;
+  const sessions = state.convs
+    .filter((c) => !(f.hideTests && c.isTest))
+    .filter((c) => !f.evalVersion || c.evalVersion === f.evalVersion)
+    .flatMap((c) => c.agentSessions || [])
+    .filter((s) => s.dateIST >= span.from && s.dateIST <= span.to);
+  return sessions.length ? sessions : null;
+}
+
+function countDelta(curr, prev) {
+  if (prev == null || curr == null || !Number.isFinite(Number(curr)) || !Number.isFinite(Number(prev))) return null;
+  const diff = Number(curr) - Number(prev);
+  if (!diff) return null;
+  return { dir: diff > 0 ? 'up' : 'down', text: String(Math.abs(Math.round(diff * 10) / 10)) };
+}
+
+function pctDelta(curr, prev) {
+  const d = countDelta(curr, prev);
+  return d ? { ...d, text: `${d.text}%` } : null;
+}
+
+function metricTile(key, value, base, delta) {
+  const m = METRICS[key];
+  const label = m ? m.label : key;
+  const help = m ? m.help : '';
+  const deltaHtml = delta
+    ? `<div class="delta ${esc(delta.dir)}">${delta.dir === 'up' ? '▲' : '▼'} ${esc(delta.text)}</div>`
+    : '';
+  return `<div class="card tile">
+    <div class="tile-head"><div class="label">${esc(label)}</div>
+      ${help ? `<button type="button" class="info" title="${esc(help)}" aria-label="${esc(help)}">ⓘ</button>` : ''}</div>
+    <div class="value num">${esc(value)}</div>
+    ${base ? `<div class="sub">${esc(base)}</div>` : ''}
+    ${deltaHtml}
+  </div>`;
+}
+
+function csatValueAndBase(yes, no, asked) {
+  const y = Number(yes) || 0;
+  const n = Number(no) || 0;
+  const answers = y + n;
+  const askedN = asked == null ? answers : Number(asked) || 0;
+  if (answers < THRESHOLDS.minCsatAnswers) {
+    return {
+      value: answers ? `${y} Yes · ${n} No` : '–',
+      base: askedN ? `${answers} of ${askedN} answered · too few answers for a %` : 'too few answers for a %',
+    };
+  }
+  const p = Math.round((1000 * y) / answers) / 10;
+  return { value: `${p}%`, base: `${answers} of ${askedN} answered` };
 }
 
 // ---------- screens ----------
@@ -399,39 +546,35 @@ function renderUpload() {
 function renderOverview() {
   app.innerHTML = `
     <div class="section-head"><h2>Overview</h2></div>
-    <div class="filters card pad" id="ov-filters">${dateFilters({ withVersion: true })}</div>
     <div id="ov-body"></div>`;
-  bindDateFilters(app.querySelector('#ov-filters'), (rerenderFilters) => {
-    if (rerenderFilters) renderOverview(); else renderOverviewBody();
-  });
   renderOverviewBody();
 }
 
 function renderOverviewBody() {
   const convs = state.convs.filter(inRange);
   const s = summarize(convs);
-  const ackRate = s.botCsatAfterAckAsked ? `${s.botCsatAfterAckAnswered}/${s.botCsatAfterAckAsked}` : '0';
-  const timerRate = s.botCsatTimerAsked ? `${s.botCsatTimerAnswered}/${s.botCsatTimerAsked}` : '0';
-  const botCsatSub = (s.botCsatAsked || s.botCsatAskedNoMessage)
-    ? `asked in ${s.botCsatAsked} chats where the employer typed · ${s.botCsatAskedNoMessage} asked with no employer message · ${s.botCsatAnswered} answered (${s.botCsatTyped} typed) · after "ok" ${ackRate} · timer ${timerRate} · ${s.botCsatNotSentEarlier} not sent: earlier CSAT unanswered · ${s.botCsatAfterClosed} after support was closed`
-    : 'No platform CSAT in this range';
+  const prev = previousPeriodConvs();
+  const ps = prev ? summarize(prev) : null;
   const ag = s.agentCsat || {};
-  const agentCsatSub = ag.sessions
-    ? `asked in ${ag.csatAskedSessions} of ${ag.sessions} agent chats · not asked: ${ag.notAskedClosed} closed by employer, ${ag.notAskedOpen} still open, ${ag.notAskedNoAgent} no agent, ${ag.notAskedTimedOut} timed out · ${fmtPct(ag.responseRatePct)} answered (${ag.typedAnswers || 0} typed) · agent asked for a Yes: ${ag.yesShareAskedForYes} · did not ask: ${ag.yesShareDidNotAsk} · quiet before the question: answered ${fmtDuration(ag.medianQuietAnsweredSeconds)}, unanswered ${fmtDuration(ag.medianQuietUnansweredSeconds)}`
+  const pag = ps && ps.agentCsat ? ps.agentCsat : null;
+  const bot = csatValueAndBase(s.botCsatYes, s.botCsatNo, s.botCsatAsked);
+  const agentValue = ag.sessions ? `${ag.yes} Yes · ${ag.no} No` : '–';
+  const agentBase = ag.sessions
+    ? `answered ${ag.answered} of ${ag.csatAskedSessions} asked${ag.answered < THRESHOLDS.minCsatAnswers ? ' · too few answers for a %' : ''}`
     : 'No agent CSAT in this range';
   const tiles = [
-    ['Engaged chats', s.engaged, `of ${s.chats} chats; ${s.chats - s.engaged} closed without a message`],
-    ['No agent joined', s.noAgentJoined, `${s.neededNoAgent} needed a human but didn't get one`],
-    ['Bot CSAT', s.botCsatAnswered ? s.botCsatYesShareLabel : '–', botCsatSub],
-    ['Agent CSAT', ag.sessions ? ag.yesShareLabel : '–', agentCsatSub],
-    ['Avg conversation time', fmtDuration(s.avgConversationSeconds), 'Average duration in the loaded export'],
-    ['Avg bot score', s.avgBotScorePct === null ? '–' : `${Math.round(s.avgBotScorePct)}%`, `evaluator turn scores, ${s.evaluated} evaluated chats`],
-    ['In an audit queue', s.flagged, `${fmtPct(s.chats ? (100 * s.flagged) / s.chats : null)} of chats`],
+    metricTile('engaged', s.engaged, `of ${s.chats} chats`, countDelta(s.engaged, ps && ps.engaged)),
+    metricTile('noAgentJoined', s.noAgentJoined, `${fmtPct(s.engaged ? (100 * s.noAgentJoined) / s.engaged : null)} of engaged chats`, countDelta(s.noAgentJoined, ps && ps.noAgentJoined)),
+    metricTile('botCsat', bot.value, s.botCsatAsked ? bot.base : 'No platform CSAT in this range', pctDelta(s.botCsatYesPct, ps && ps.botCsatYesPct)),
+    metricTile('overviewAgentCsat', agentValue, agentBase, countDelta(ag.yes, pag && pag.yes)),
+    metricTile('medianChatLength', fmtDuration(s.medianConversationSeconds), '', null),
+    metricTile('avgBotScore', s.avgBotScorePct === null ? '–' : `${Math.round(s.avgBotScorePct)}%`, `${s.evaluated} evaluated chats`, pctDelta(s.avgBotScorePct, ps && ps.avgBotScorePct)),
+    metricTile('inAuditQueue', s.flagged, `${fmtPct(s.chats ? (100 * s.flagged) / s.chats : null)} of chats`, countDelta(s.flagged, ps && ps.flagged)),
   ];
   const body = app.querySelector('#ov-body');
   body.innerHTML = `
     <div class="section tiles">
-      ${tiles.map(([l, v, sub]) => `<div class="card tile"><div class="label">${esc(l)}</div><div class="value num">${esc(v)}</div><div class="sub">${esc(sub)}</div></div>`).join('')}
+      ${tiles.join('')}
     </div>
     <div class="section two-col">
       <div class="card pad"><h2>Handoff funnel</h2>
@@ -484,65 +627,60 @@ function renderOverviewBody() {
       <div id="daily"></div>
     </div>
     <div class="section two-col">
-      <div class="card pad"><h2>Top intents</h2><p class="muted small">Engaged chats by the evaluator's main intent, with average bot score and handoff share</p>${rankTable(topIntents(convs), (r) => `${r.count} · ${r.avgScore === null ? '–' : Math.round(r.avgScore) + '%'} · ${fmtPct(r.handoffPct)} handoff`)}</div>
-      <div class="card pad"><h2>Top failure tags</h2><p class="muted small">Chats carrying each evaluator tag</p>${rankTable(topTags(convs), (r) => `${r.count}`)}</div>
+      <div class="card pad"><h2>Top intents</h2><p class="muted small">Engaged chats by the evaluator's main intent, with average bot score and handoff share</p>${rankTable(topIntents(convs), (r) => `${r.count} · ${r.avgScore === null ? '–' : Math.round(r.avgScore) + '%'} · ${fmtPct(r.handoffPct)} handoff`, (r) => plainLabel(r.name, INTENT_LABEL))}</div>
+      <div class="card pad"><h2>Top failure tags</h2><p class="muted small">Chats carrying each evaluator tag</p>${rankTable(topTags(convs), (r) => `${r.count}`, (r) => plainLabel(r.name, FAILURE_TAG_LABEL))}</div>
     </div>
     ${loadedFilesHTML()}`;
   dailyChart(body.querySelector('#daily'), daily(convs));
 }
 
-function dashboardTileSub(k, d) {
+function dashboardTileBase(k, d) {
   const min = THRESHOLDS.minCsatAnswers;
+  const answers = d.csatYes + d.csatNo;
   const share = (n, base, ofLabel) => (
     base < min
-      ? `${base} answered, share shown from ${min}`
+      ? 'too few answers for a %'
       : `${fmtPct(base ? (100 * n) / base : null)} of ${ofLabel}`
   );
-  if (k === 'totalResolved') return 'Employer typed in this range';
-  if (k === 'agentHandoff') return `${fmtPct(d.totalResolved ? (100 * d.agentHandoff) / d.totalResolved : null)} of handled`;
-  if (k === 'botResolved') return `${fmtPct(d.totalResolved ? (100 * d.botResolved) / d.totalResolved : null)} of handled`;
+  if (k === 'totalResolved') return METRICS.totalResolved.base;
+  if (k === 'agentHandoff') return `${fmtPct(d.totalResolved ? (100 * d.agentHandoff) / d.totalResolved : null)} of chats handled`;
+  if (k === 'botResolved') return `${fmtPct(d.totalResolved ? (100 * d.botResolved) / d.totalResolved : null)} of chats handled`;
   if (k === 'botResolvedHandoffNoAgent') return `${fmtPct(d.botResolved ? (100 * d.botResolvedHandoffNoAgent) / d.botResolved : null)} of no agent joined`;
-  if (k === 'ooo') return `${fmtPct(d.totalResolved ? (100 * d.ooo) / d.totalResolved : null)} of handled · clock, not platform closed`;
-  if (k === 'handoffNeeded') return `${fmtPct(d.totalResolved ? (100 * d.handoffNeeded) / d.totalResolved : null)} of handled`;
+  if (k === 'ooo') return `${fmtPct(d.totalResolved ? (100 * d.ooo) / d.totalResolved : null)} of chats handled`;
+  if (k === 'handoffNeeded') return `${fmtPct(d.totalResolved ? (100 * d.handoffNeeded) / d.totalResolved : null)} of chats handled`;
   if (k === 'handoffNeededNotRequested') return `${fmtPct(d.handoffNeeded ? (100 * d.handoffNeededNotRequested) / d.handoffNeeded : null)} of needed`;
   if (k === 'handoffNoAgentInHours') return `${d.handoffNoAgentInHours} chats`;
-  if (k === 'handoffSupportClosed') return 'From the platform reply, not the clock';
-  if (k === 'oooHandledCorrectly') return 'Correct message while support was closed';
-  if (k === 'csatSent') return `${d.csatYes + d.csatNo} answered · includes CSAT No that brought an agent`;
+  if (k === 'handoffSupportClosed') return METRICS.handoffSupportClosed.help;
+  if (k === 'oooHandledCorrectly') return METRICS.oooHandledCorrectly.help;
+  if (k === 'csatSent') return answers < min ? 'too few answers for a %' : `${answers} of ${d.csatSent} answered`;
   if (k === 'csatSentInactive' || k === 'csatSentOnResolved') {
     return `${fmtPct(d.csatSent ? (100 * d[k]) / d.csatSent : null)} of CSAT sent`;
   }
-  if (k === 'csatYes' || k === 'csatNo') return share(d[k], d.csatYes + d.csatNo, 'answered');
+  if (k === 'csatYes' || k === 'csatNo') return share(d[k], answers, 'answered');
   if (k === 'csatYesInactive' || k === 'csatYesOnResolved') return share(d[k], d.csatYes, 'Yes');
   if (k === 'csatNoInactive' || k === 'csatNoOnResolved') return share(d[k], d.csatNo, 'No');
-  return '';
+  return METRICS[k] ? METRICS[k].base : '';
 }
 
 function renderDashboard() {
   app.innerHTML = `
     <div class="section-head"><h2>Dashboard</h2><span class="muted small">Bot volume, handoff and platform CSAT for the selected dates. Agent CSAT is on its own tab.</span></div>
-    <div class="filters card pad" id="dash-filters">${dateFilters({ withVersion: true })}</div>
     <div id="dash-body"></div>`;
-  bindDateFilters(app.querySelector('#dash-filters'), (rerenderFilters) => {
-    if (rerenderFilters) renderDashboard(); else renderDashboardBody();
-  });
   renderDashboardBody();
 }
 
 function renderDashboardBody() {
   const convs = state.convs.filter(inRange);
   const d = dashboardKpis(convs);
+  const prev = previousPeriodConvs();
+  const pd = prev ? dashboardKpis(prev) : null;
   const body = app.querySelector('#dash-body');
   body.innerHTML = `
     ${DASHBOARD_GROUPS.map((g) => {
       const fields = DASHBOARD_FIELDS.filter((f) => f.group === g.id);
       return `<div class="dash-block">
         <h3>${esc(g.title)}</h3>
-        <div class="tiles">${fields.map((f) => `<div class="card tile" title="${esc(f.help)}">
-          <div class="label">${esc(f.label)}</div>
-          <div class="value num">${d[f.key]}</div>
-          <div class="sub">${esc(dashboardTileSub(f.key, d))}</div>
-        </div>`).join('')}</div>
+        <div class="tiles">${fields.map((f) => metricTile(f.key, d[f.key], dashboardTileBase(f.key, d), countDelta(d[f.key], pd && pd[f.key]))).join('')}</div>
       </div>`;
     }).join('')}
     <div class="section card">
@@ -560,7 +698,7 @@ function renderDashboardBody() {
     <div class="section card pad">
       <h3>What each number is</h3>
       <dl class="dash-defs">${DASHBOARD_FIELDS.map((f) => `<dt>${esc(f.label)}</dt><dd>${esc(f.help)}</dd>`).join('')}</dl>
-      <p class="muted small" style="margin-top:12px">Chats handled is chats where the employer typed. Agent joined and No agent joined split those by whether a human agent joined. CSAT tiles count bot-handled chats including those where the employer's CSAT No brought an agent, so CSAT sent can include chats that are in Agent joined, not only No agent joined. Only the platform "Was your query resolved?" question counts (not the bot's own resolve question, and not agent CSAT). Support closed uses the platform reply, not the clock.</p>
+      <p class="muted small" style="margin-top:12px">Chats handled is chats where the employer typed. Agent joined and No agent joined split those by whether a human agent joined. Bot CSAT (no agent) counts chats with no agent, plus chats where a CSAT No brought the agent, so those tiles can include chats that are in Agent joined. Only the platform "Was your query resolved?" question counts (not the bot's own resolve question, and not agent CSAT). Support closed uses the platform reply, not the clock.</p>
     </div>`;
   body.querySelector('#dash-export').addEventListener('click', () => exportDashboardCSV(d));
 }
@@ -587,11 +725,12 @@ function loadedFilesHTML() {
     </div>`;
 }
 
-function rankTable(rows, valueText) {
+function rankTable(rows, valueText, nameFn) {
   if (!rows.length) return '<p class="muted">No evaluated chats in this range.</p>';
   const max = Math.max(...rows.map((r) => r.count));
+  const nameOf = nameFn || ((r) => plainLabel(r.name));
   return `<table class="rank">${rows.map((r) => `
-    <tr><td class="name">${esc(label(r.name))}</td>
+    <tr><td class="name">${esc(nameOf(r))}</td>
     <td><div class="bar" style="width:${Math.max(2, (100 * r.count) / max)}%"></div></td>
     <td class="val num">${esc(valueText(r))}</td></tr>`).join('')}</table>`;
 }
@@ -667,7 +806,6 @@ function renderList(params) {
         <select id="f-bot-csat">${csatFilterOptions(f.botCsat)}</select></div>
       <div class="field"><label for="f-agent-csat">Agent CSAT</label>
         <select id="f-agent-csat">${csatFilterOptions(f.agentCsat)}</select></div>
-      ${dateFilters({ withVersion: true })}
       <label class="check"><input type="checkbox" id="f-engaged" ${f.engagedOnly ? 'checked' : ''}> Only chats with an employer message</label>
     </div>
     <div id="cat-note"></div>
@@ -688,7 +826,6 @@ function renderList(params) {
   root.querySelector('#f-bot-csat').addEventListener('change', (e) => { f.botCsat = e.target.value; state.page = 1; renderListBody(); });
   root.querySelector('#f-agent-csat').addEventListener('change', (e) => { f.agentCsat = e.target.value; state.page = 1; renderListBody(); });
   root.querySelector('#f-engaged').addEventListener('change', (e) => { f.engagedOnly = e.target.checked; state.page = 1; renderListBody(); });
-  bindDateFilters(root, (rerenderFilters) => { if (rerenderFilters) renderList(new URLSearchParams()); else renderListBody(); });
   renderListBody();
 }
 
@@ -769,7 +906,7 @@ function renderListBody() {
             ${c.companyName ? `<br><span class="muted small">${esc(c.companyName)}</span>` : ''}</td>
           <td class="num">${esc(c.phoneNumber || '–')}</td>
           <td class="first-msg">${esc(first ? truncate(first.text, 90) : '(no message)')}</td>
-          <td>${esc(label(c.primaryIntent))}</td>
+          <td>${esc(plainLabel(c.primaryIntent, INTENT_LABEL))}</td>
           <td class="num">${c.userMessages}</td>
           <td>${handoffChip(c)}</td>
           <td>${esc(outcomeLabel(c))}</td>
@@ -819,7 +956,9 @@ function spokenTranscriptLines(c, renderMessage, renderCall) {
 
 function transcriptText(c) {
   const speaker = { Bot: 'Apna Expert', User: 'Employer', Agent: 'Support agent', Platform: 'Platform' };
-  const handoff = c.handoff ? label(c.handoffStatus) : c.handoffStatus === 'said_only' ? 'said only (no handoff)' : 'no';
+  const handoff = c.handoff
+    ? plainLabel(c.handoffStatus, HANDOFF_STATUS_LABEL)
+    : c.handoffStatus === 'said_only' ? 'Said connecting only' : 'no';
   const header = [
     'APNA EXPERT TRANSCRIPT',
     `Conversation ID: ${c.id || '–'}`,
@@ -984,7 +1123,7 @@ function renderTranscriptDetail(id) {
             <span>Agent CSAT <b>${esc(csatDisplay(c.agentCsatState, c.agentCsatSource))}</b>${csatTypedNote(c.agentCsatState, c.agentCsatSource, c.agentCsatTypedText)}</span>
             <span>Human handoff ${handoffChip(c)}</span>
             ${c.handoffAgentName ? `<span>Support agent <b>${esc(c.handoffAgentName)}</b></span>` : ''}
-            ${c.handoffPhase ? `<span>Support status <b>${esc(label(c.handoffPhase))}</b></span>` : ''}
+            ${c.handoffPhase ? `<span>Support status <b>${esc(plainLabel(c.handoffPhase, HANDOFF_PHASE_LABEL))}</b></span>` : ''}
           </div>
         </div>
       </div>
@@ -1045,11 +1184,11 @@ function renderDetail(id) {
             <span>Apna employer <b>${esc(c.apnaEmployerId || '–')}</b></span>
             <span>Conversation time <b>${esc(fmtDuration(c.durationSeconds))}</b></span>
             ${c.companyName ? `<span>Company <b>${esc(c.companyName)}</b></span>` : ''}
-            ${c.entryPage ? `<span>Opened from <b>${esc(label(c.entryPage))}</b></span>` : ''}
+            ${c.entryPage ? `<span>Opened from <b>${esc(plainLabel(c.entryPage))}</b></span>` : ''}
             ${c.sessionId ? `<span>Session <b class="num">${esc(c.sessionId)}</b></span>` : ''}
           </div>
           <div class="meta">
-            <span>Intent <b>${esc(label(c.primaryIntent))}</b></span>
+            <span>Intent <b>${esc(plainLabel(c.primaryIntent, INTENT_LABEL))}</b></span>
             <span>Outcome <b>${esc(outcomeLabel(c))}</b></span>
             <span>Bot score <b>${c.botScorePct === null ? '–' : Math.round(c.botScorePct) + '%'}</b></span>
             <span>Helpfulness <b>${c.helpfulness10 === null ? '–' : c.helpfulness10 + '/10'}</b></span>
@@ -1057,7 +1196,7 @@ function renderDetail(id) {
             <span>Bot CSAT <b>${esc(csatDisplay(c.botCsatState, c.botCsatSource))}</b>${botCsatNotes(c)}${csatTypedNote(c.botCsatState, c.botCsatSource, c.botCsatTypedText)}</span>
             <span>Agent CSAT <b>${esc(csatDisplay(c.agentCsatState, c.agentCsatSource))}</b>${csatTypedNote(c.agentCsatState, c.agentCsatSource, c.agentCsatTypedText)}</span>
             ${c.handoffAgentName ? `<span>Support agent <b>${esc(c.handoffAgentName)}</b></span>` : ''}
-            ${c.handoffPhase ? `<span>Support status <b>${esc(label(c.handoffPhase))}</b></span>` : ''}
+            ${c.handoffPhase ? `<span>Support status <b>${esc(plainLabel(c.handoffPhase, HANDOFF_PHASE_LABEL))}</b></span>` : ''}
             ${c.languages.length ? `<span>Language <b>${esc(c.languages.join(', '))}</b></span>` : ''}
             <span class="muted">${c.hasEval ? `Evaluator ${esc(c.evalVersion || '')}` : 'Not evaluated'}</span>
           </div>
@@ -1081,7 +1220,7 @@ function renderDetail(id) {
           ${c.summary ? `<h3>Summary</h3><p>${esc(c.summary)}</p>` : ''}
           ${c.whatWentWrong ? `<h3 style="margin-top:10px">What went wrong</h3><p>${esc(c.whatWentWrong)}</p>` : ''}
           ${c.fixSuggestion ? `<h3 style="margin-top:10px">Fix suggestion</h3><p>${esc(c.fixSuggestion)}</p>` : ''}
-          ${c.failureTags.length ? `<div class="chips" style="margin-top:8px">${c.failureTags.map((t) => `<span class="chip">${esc(t)}</span>`).join('')}</div>` : ''}
+          ${c.failureTags.length ? `<div class="chips" style="margin-top:8px">${c.failureTags.map((t) => `<span class="chip">${esc(plainLabel(t, FAILURE_TAG_LABEL))}</span>`).join('')}</div>` : ''}
         </div>` : ''}
         ${handoffRequestsHTML(c)}
         ${checksHTML(c)}
@@ -1125,11 +1264,28 @@ function renderDetail(id) {
   window.scrollTo(0, 0);
 }
 
-function turnNote(t) {
+function evaluatorToolLine(x) {
+  const result = x.result ? plainLabel(x.result, TOOL_RESULT_LABEL) : '';
+  if (x.tool === 'agent_handoff' || /handoff/i.test(String(x.tool || ''))) {
+    return result ? `Handoff requested (evaluator saw: ${result})` : 'Handoff requested';
+  }
+  const bits = [plainLabel(x.tool, TOOL_NAME_LABEL)];
+  if (x.intent) bits.push(plainLabel(x.intent, INTENT_LABEL));
+  if (result) bits.push(result);
+  return bits.join(' · ');
+}
+
+function turnNote(t, c, userIndex) {
   if (!t) return '';
-  const tools = t.tools.filter((x) => x.tool).map((x) => `${x.tool}${x.intent ? `:${x.intent}` : ''}${x.result ? ` (${x.result})` : ''}`);
+  const tools = (t.tools || []).filter((x) => x.tool).map(evaluatorToolLine);
   const cls = t.score === null ? '' : t.score <= THRESHOLDS.lowScore ? 'bad' : t.score >= 4 ? 'ok' : '';
-  return `<div class="turn-note ${cls}"><b>Turn ${esc(t.no)}${t.score !== null ? ` · ${t.score}/5` : ''}</b>${t.replyType ? ` · ${esc(label(t.replyType))}` : ''}${tools.length ? ` · ${esc(tools.join(', '))}` : ''}${t.tags.length ? ` · ${esc(t.tags.join(', '))}` : ''}${t.whatWentWrong ? `<br>${esc(t.whatWentWrong)}` : ''}</div>`;
+  const evalSuccess = (t.tools || []).some((x) => (x.tool === 'agent_handoff' || /handoff/i.test(String(x.tool || '')))
+    && String(x.result || '').toLowerCase() === 'success');
+  const req = c && (c.handoffRequests || []).find((r) => r.messageIndex === userIndex);
+  const warn = evalSuccess && req && !req.happened
+    ? `<div class="turn-warn">Evaluator thought the handoff worked; platform: ${esc(NOT_HAPPENED_LABEL[req.notHappenedReason] || req.notHappenedReason || 'No agent joined')}</div>`
+    : '';
+  return `<div class="turn-note ${cls}"><b>Turn ${esc(t.no)}${t.score !== null ? ` · ${t.score}/5` : ''}</b>${t.replyType ? ` · ${esc(plainLabel(t.replyType, REPLY_TYPE_LABEL))}` : ''}${tools.length ? ` · ${esc(tools.join(', '))}` : ''}${t.tags.length ? ` · ${esc(t.tags.map((tag) => plainLabel(tag, FAILURE_TAG_LABEL)).join(', '))}` : ''}${t.whatWentWrong ? `<br>${esc(t.whatWentWrong)}` : ''}${warn}</div>`;
 }
 
 function transcriptHTML(c) {
@@ -1139,10 +1295,10 @@ function transcriptHTML(c) {
   const used = new Set();
   c.messages.forEach((m, i) => {
     if (m.speaker === 'User') {
-      if (pending) html += turnNote(pending);
+      if (pending) html += turnNote(pending.turn, c, pending.userIndex);
       const t = turnForUserMessage(c, i);
-      pending = t && !used.has(t) ? t : null;
-      if (pending) used.add(pending);
+      pending = t && !used.has(t) ? { turn: t, userIndex: i } : null;
+      if (pending) used.add(t);
     }
     const who = m.speaker === 'Bot' ? 'Apna Expert' : m.speaker === 'User' ? 'Employer' : m.speaker === 'Platform' ? 'Platform' : 'Support agent';
     html += `<div class="msg ${esc(m.speaker)}"><div class="who">${who}</div>${esc(m.text)}</div>`;
@@ -1152,9 +1308,9 @@ function transcriptHTML(c) {
         .forEach((call) => { html += `<div class="turn-note muted">${esc(handoffCallText(c, call))}</div>`; });
     }
   });
-  if (pending) html += turnNote(pending);
+  if (pending) html += turnNote(pending.turn, c, pending.userIndex);
   if (c.humanMessages?.length) {
-    html += `<div class="transcript-divider"><b>Human support conversation</b>${c.handoffAgentName ? ` · ${esc(c.handoffAgentName)}` : ''}${c.handoffPhase ? ` · ${esc(label(c.handoffPhase))}` : ''}</div>`;
+    html += `<div class="transcript-divider"><b>Human support conversation</b>${c.handoffAgentName ? ` · ${esc(c.handoffAgentName)}` : ''}${c.handoffPhase ? ` · ${esc(plainLabel(c.handoffPhase, HANDOFF_PHASE_LABEL))}` : ''}</div>`;
     c.humanMessages.forEach((m) => {
       const who = m.speaker === 'Agent' ? (m.name || 'Support agent') : 'Employer';
       const timestamp = fmtMessageTimestamp(m.at);
@@ -1169,7 +1325,7 @@ function checksHTML(c) {
   if (!entries.length) return '';
   const chip = (r) => r === 'pass' ? '<span class="chip good">✓ pass</span>' : r === 'fail' ? '<span class="chip alert">✗ fail</span>' : '<span class="chip">n/a</span>';
   return `<div class="card pad"><h3>Evaluator checks</h3><table class="checks">${entries.map(([k, v]) => `
-    <tr><td>${chip(v && v.result)}</td><td>${esc(label(k))}${v && v.evidence ? `<br><span class="muted small">${esc(v.evidence)}</span>` : ''}</td></tr>`).join('')}</table></div>`;
+    <tr><td>${chip(v && v.result)}</td><td>${esc(plainLabel(k, EVALUATOR_CHECK_LABEL))}${v && v.evidence ? `<br><span class="muted small">${esc(v.evidence)}</span>` : ''}</td></tr>`).join('')}</table></div>`;
 }
 
 function renderRules() {
@@ -1180,12 +1336,10 @@ function renderRules() {
       <dl>${CATEGORIES.map((c) => `<dt>${esc(c.name)}</dt><dd><b>Rule:</b> ${esc(c.rule)}<br><b>What to check:</b> ${esc(c.objective)}</dd>`).join('')}</dl>
       <h2 style="margin-top:24px">Numbers on the overview</h2>
       <dl>
-        <dt>Engaged chats</dt><dd>Chats where the employer sent at least one typed message. Platform lines (timers, CSAT clicks, idle timeout) do not count.</dd>
-        <dt>No agent joined</dt><dd>Engaged chats where a human agent did not join. The sub-line is how many needed a human but did not get one.</dd>
-        <dt>Bot CSAT</dt><dd>Yes share of platform "Was your query resolved?" answers, whether the employer clicked the button or typed yes/no (typed "ok" counts as Yes), only with at least 20 answers; below that the tile shows the counts. A button click in the same question window always wins over a typed reply. Displayed as one of: Yes, Yes (typed), No, No (typed), Asked, no answer, Asked, employer asked something else, Not asked. Asked with no employer message is counted separately and not scored. Answer rate is split by trigger (after "ok" via request_csat, or the timer). Not sent: earlier CSAT unanswered is a BlueMachines skip. Answers after a closed-hours handoff are tagged "after support was closed". The bot's own "Did this resolve your query?" never counts as bot CSAT.</dd>
-        <dt>Agent CSAT</dt><dd>Yes share of answers after agent_handoff.feedback_prompt: the first exact Yes/No button click, or if none, a typed yes/no (typed "ok" counts as Yes). A share is shown only with at least 20 answers; below that the tile shows the counts. Displayed the same seven ways as bot CSAT. Coverage is asked in N of M agent chats, then why the rest were not asked, the answer rate, Yes split by whether the agent asked for a Yes, and median quiet time from the employer's last message to the question.</dd>
-        <dt>Avg conversation time</dt><dd>Average BlueMachines interaction duration for chats where a duration is available. That duration includes waiting for an agent and idle time.</dd>
-        <dt>Avg bot score</dt><dd>100 × sum of the evaluator's turn scores ÷ (5 × number of turns), averaged over evaluated chats.</dd>
+        ${['engaged', 'noAgentJoined', 'botCsat', 'overviewAgentCsat', 'medianChatLength', 'avgBotScore', 'inAuditQueue'].map((key) => {
+          const m = METRICS[key];
+          return `<dt>${esc(m.label)}</dt><dd>${esc(m.help)}</dd>`;
+        }).join('')}
       </dl>
       <h2 style="margin-top:24px">Handoff disposition</h2>
       <p class="muted">Each chat has six disposition fields. Support closed comes only from the platform's reply, because hours vary. The clock is never used for that.</p>
@@ -1198,15 +1352,15 @@ function renderRules() {
         <dt>Out-of-hours handling</dt><dd>${Object.values(OOO_HANDLING_LABEL).map(esc).join('; ')}. Judged only on Bot lines right after the request, stopping at the first User or Platform message.</dd>
       </dl>
       <h2 style="margin-top:24px">Dashboard</h2>
-      <p class="muted">The Dashboard tab is volume and bot CSAT for reporting. Chats handled is chats where the employer typed. Agent joined and No agent joined split those by whether a human agent joined. Chats started out of hours (clock) uses 9:00-19:00 IST at chat start; handoff support closed uses the platform reply. CSAT sent / Yes / No count bot-handled chats including those where the employer's CSAT No brought an agent, so they can include chats that are in Agent joined, not only No agent joined. The trigger (inactivity timer vs after the query was addressed) is the nearest line before the first CSAT question in the transcript. Extra columns: handoff needed, needed but not requested, no agent in hours, support closed (platform), out-of-hours handled correctly.</p>
+      <p class="muted">The Dashboard tab is volume and bot CSAT for reporting. Chats handled is chats where the employer typed. Agent joined and No agent joined split those by whether a human agent joined. Chats started out of hours (clock) uses 9:00-19:00 IST at chat start; handoff support closed uses the platform reply. Bot CSAT (no agent) sent / Yes / No count chats with no agent, plus chats where a CSAT No brought an agent, so they can include chats that are in Agent joined. The trigger (after inactivity vs after acknowledgement) is the nearest line before the first CSAT question in the transcript. Extra columns: handoff needed, needed but not requested, no agent in hours, support closed (platform), out-of-hours handled correctly.</p>
       <h2 style="margin-top:24px">Agent CSAT</h2>
       <dl>
-        <dt>Agent chat</dt><dd>One per handoff request (agent_handoff.requested) in the BlueMachines human-support transcript. A chat with two requests has two agent chats.</dd>
+        <dt>Agent chat</dt><dd>One per handoff request in the BlueMachines human-support transcript. A chat with two requests has two agent chats.</dd>
         <dt>Credited agent</dt><dd>The agent holding the chat at the end (BlueMachines handoffAgentName for the last request, otherwise the last agent who wrote). CSAT, outcome and timings count for this agent. Involved counts every agent who wrote at least once; Passed on counts chats an agent wrote in and someone else ended.</dd>
-        <dt>CSAT asked</dt><dd>BlueMachines sent the feedback question (agent_handoff.feedback_prompt), which happens when the agent resolves the chat.</dd>
-        <dt>CSAT answer</dt><dd>The first employer line after feedback_prompt that is exactly "Yes" or "No" (the button click), before the next human_active. If there is no button, a typed reply is classified: yes (including "ok", "okay", "thanks", "done", "solved", "ho gaya"), no (including "not done", "still not", "nahi hua"), or asked something else. A button always wins over a typed reply for the same question. Shown as Yes, Yes (typed), No, No (typed), Asked, no answer, Asked, employer asked something else, or Not asked. Later Yes/No clicks are ignored. A Yes share needs at least 20 answers in the current view.</dd>
+        <dt>CSAT asked</dt><dd>BlueMachines sent the feedback question, which happens when the agent resolves the chat.</dd>
+        <dt>CSAT answer</dt><dd>The first employer line after the feedback question that is exactly "Yes" or "No" (the button click), before the next agent join. If there is no button, a typed reply is classified: yes (including "ok", "okay", "thanks", "done", "solved", "ho gaya"), no (including "not done", "still not", "nahi hua"), or asked something else. A button always wins over a typed reply for the same question. Shown as Yes, Yes (typed), No, No (typed), Asked, no answer, Asked, employer asked something else, or Not asked. Later Yes/No clicks are ignored. A Yes share needs at least 20 answers in the current view.</dd>
         <dt>Asked for a Yes</dt><dd>An agent message asking the employer to click Yes in the feedback question. Yes share and counts are split by this.</dd>
-        <dt>Quiet before the question</dt><dd>Median time from the employer's last message in that agent chat to feedback_prompt, shown for answered and unanswered questions.</dd>
+        <dt>Quiet before the question</dt><dd>Median time from the employer's last message in that agent chat to the feedback question, shown for answered and unanswered questions.</dd>
         <dt>Not resolved after handback</dt><dd>The employer's first message to the bot after the agent handed the chat back was a plain no or "not resolved".</dd>
         <dt>Came back</dt><dd>After the agent chat the employer asked for support again in the same chat or wrote to the bot.</dd>
         <dt>Timings</dt><dd>First reply: handoff request to the agent's first message. Handle time: agent joined to resolved (resolved chats). Active time: the agent's first to last message. Longest wait: the longest gap between an employer message and the next agent message, including a wait still open when the chat ended.</dd>
@@ -1261,6 +1415,7 @@ function sessionsInRange() {
   const f = state.filters;
   return state.convs
     .filter((c) => !(f.hideTests && c.isTest))
+    .filter((c) => !f.evalVersion || c.evalVersion === f.evalVersion)
     .flatMap((c) => c.agentSessions || [])
     .filter((s) => (!f.from || s.dateIST >= f.from) && (!f.to || s.dateIST <= f.to));
 }
@@ -1291,18 +1446,18 @@ const answerOptions = (f) => `<div class="field"><label for="ag-answer">CSAT ans
   <div class="field"><label for="ag-q">Search</label><input type="search" id="ag-q" placeholder="Employer, number, conversation id or agent" value="${esc(f.q)}"></div>`;
 
 function agentTilesHTML(t) {
-  const tiles = [
-    ['Agent chats', t.sessions, `${t.chats} chats · ${t.resolved} resolved · ${t.closedByEmployer} closed by employer · ${t.timedOut} timed out · ${t.open} open · ${t.noAgent + t.failed} no agent`],
-    ['CSAT asked', t.csatAskedSessions, `asked in ${t.csatAskedSessions} of ${t.sessions} agent chats · not asked: ${t.notAskedClosed} closed by employer, ${t.notAskedOpen} still open, ${t.notAskedNoAgent} no agent, ${t.notAskedTimedOut} timed out · ${fmtPct(t.responseRatePct)} answered`],
-    ['CSAT yes', t.yesShareLabel, `agent asked for a Yes: ${t.yesShareAskedForYes} · did not ask: ${t.yesShareDidNotAsk}`],
-    ['Quiet before the question', fmtDuration(t.medianQuietAnsweredSeconds), `median, answered questions · unanswered ${fmtDuration(t.medianQuietUnansweredSeconds)}`],
-    ['Median first reply', fmtDuration(t.medianFirstReplySeconds), `from the handoff request; average ${fmtDuration(t.avgFirstReplySeconds)}`],
-    ['Median handle time', fmtDuration(t.medianHandleSeconds), `agent joined to resolved; active ${fmtDuration(t.medianActiveSeconds)}`],
-    ['Asked for a Yes', t.yesRequestSessions, `agent chats where the agent asked the employer to click Yes (${fmtPct(t.sessions ? (100 * t.yesRequestSessions) / t.sessions : null)})`],
-    ['Came back', t.cameBack, `${t.notResolvedAfterHandback} said not resolved after the handback · ${t.frustratedSessions} with frustration words`],
-  ];
+  const prev = previousPeriodSessions();
+  const pt = prev ? csatCounts(prev) : null;
+  const csat = csatValueAndBase(t.yes, t.no, t.csatAskedSessions);
   return `<div class="section tiles">
-      ${tiles.map(([l, v, sub]) => `<div class="card tile"><div class="label">${esc(l)}</div><div class="value num">${esc(v)}</div><div class="sub">${esc(sub)}</div></div>`).join('')}
+      ${metricTile('agentChats', t.sessions, `${t.chats} chats`, countDelta(t.sessions, pt && pt.sessions))}
+      ${metricTile('agentCsatAsked', t.csatAskedSessions, `asked in ${t.csatAskedSessions} of ${t.sessions} agent chats`, countDelta(t.csatAskedSessions, pt && pt.csatAskedSessions))}
+      ${metricTile('agentCsatYes', t.answered ? csat.value : '–', t.answered ? csat.base : 'No answers', pctDelta(t.yesPctOfAnswers, pt && pt.yesPctOfAnswers))}
+      ${metricTile('quietBeforeQuestion', fmtDuration(t.medianQuietAnsweredSeconds), 'answered questions', null)}
+      ${metricTile('medianFirstReply', fmtDuration(t.medianFirstReplySeconds), 'from the handoff request', null)}
+      ${metricTile('medianHandleTime', fmtDuration(t.medianHandleSeconds), 'agent joined to resolved', null)}
+      ${metricTile('askedForAYes', t.yesRequestSessions, `${fmtPct(t.sessions ? (100 * t.yesRequestSessions) / t.sessions : null)} of agent chats`, countDelta(t.yesRequestSessions, pt && pt.yesRequestSessions))}
+      ${metricTile('cameBack', t.cameBack, `${t.notResolvedAfterHandback} said not resolved after the handback`, countDelta(t.cameBack, pt && pt.cameBack))}
     </div>`;
 }
 
@@ -1391,7 +1546,6 @@ function renderAgents(params) {
   app.innerHTML = `
     <div class="section-head"><h2>Agent CSAT</h2><span class="muted small">Support agent chats from the BlueMachines human-support transcript, one row per handoff request. Click an agent to see all their chats.</span></div>
     <div class="filters card pad" id="ag-filters">
-      ${dateFilters()}
       <div class="field"><label for="ag-agent">Agent</label>
         <select id="ag-agent"><option value="">All agents</option>${names.map((n) => `<option ${f.agent === n ? 'selected' : ''}>${esc(n)}</option>`).join('')}</select></div>
       ${answerOptions(f)}
@@ -1408,7 +1562,6 @@ function renderAgents(params) {
   root.querySelector('#ag-answer').addEventListener('change', (e) => set('answer', e.target.value));
   root.querySelector('#ag-outcome').addEventListener('change', (e) => set('outcome', e.target.value));
   root.querySelector('#ag-q').addEventListener('input', (e) => set('q', e.target.value));
-  bindDateFilters(root, (rerenderFilters) => { if (rerenderFilters) renderAgents(new URLSearchParams()); else renderAgentsBody(); });
   renderAgentsBody();
 }
 
@@ -1477,7 +1630,6 @@ function renderAgentPage(name) {
     <p><a href="#/agents">← All agents</a></p>
     <div class="card pad"><h1>${esc(name)}</h1><div class="meta" id="ap-meta"></div></div>
     <div class="section filters card pad" id="ap-filters">
-      ${dateFilters()}
       <div class="field"><label for="ap-role">Chats</label>
         <select id="ap-role">
           <option value="all" ${f.role === 'all' ? 'selected' : ''}>All chats with this agent</option>
@@ -1493,7 +1645,6 @@ function renderAgentPage(name) {
   root.querySelector('#ag-answer').addEventListener('change', (e) => set('answer', e.target.value));
   root.querySelector('#ag-outcome').addEventListener('change', (e) => set('outcome', e.target.value));
   root.querySelector('#ag-q').addEventListener('input', (e) => set('q', e.target.value));
-  bindDateFilters(root, (rerenderFilters) => { if (rerenderFilters) renderAgentPage(name); else renderAgentPageBody(name); });
   renderAgentPageBody(name);
   window.scrollTo(0, 0);
 }
@@ -1622,6 +1773,7 @@ function route() {
     const target = a.getAttribute('href').slice(1);
     a.classList.toggle('active', target === '/' ? path === '/' || path === '' : path.startsWith(target));
   });
+  syncSharedFilters(path);
   if (path.startsWith('/rules')) return renderRules();
   if (!state.convs.length) return renderUpload();
   if (path.startsWith('/transcripts/c/')) return renderTranscriptDetail(decodeURIComponent(path.slice('/transcripts/c/'.length)));
@@ -1651,8 +1803,21 @@ document.getElementById('esc-input').addEventListener('change', async (e) => {
   route();
 });
 document.getElementById('btn-upload').addEventListener('click', () => document.getElementById('file-input').click());
+const moreBtn = document.getElementById('btn-more');
+const moreMenu = document.getElementById('more-menu');
+moreBtn.addEventListener('click', (e) => {
+  e.stopPropagation();
+  moreMenu.classList.toggle('hidden');
+  moreBtn.setAttribute('aria-expanded', String(!moreMenu.classList.contains('hidden')));
+});
+document.addEventListener('click', () => {
+  moreMenu.classList.add('hidden');
+  moreBtn.setAttribute('aria-expanded', 'false');
+});
+moreMenu.addEventListener('click', (e) => e.stopPropagation());
 document.getElementById('btn-clear').addEventListener('click', () => {
-  if (!confirm('Remove the loaded chats from this tab? Escalation notes stay.')) return;
+  moreMenu.classList.add('hidden');
+  if (!confirm('Remove all loaded chats from this browser tab?')) return;
   state.convs = [];
   state.files = [];
   updateStatus();

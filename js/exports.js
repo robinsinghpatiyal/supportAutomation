@@ -3,6 +3,7 @@
 import {
   CATEGORIES, DISPOSITION_NEEDED, DISPOSITION_REQUESTED, HANDOFF_REASONS,
   NOT_HAPPENED_LABEL, OOO_HANDLING_LABEL, TRIGGER_LABEL, PLATFORM_LINES,
+  INTENT_LABEL, plainLabel,
 } from './config.js';
 import { csatDisplay } from './csat.js';
 import { outcomeLabel } from './handoffs.js';
@@ -431,7 +432,7 @@ function auditValues(c) {
     employer_name: dash(c.userName),
     employer_number: dash(c.phoneNumber),
     apna_employer_id: dash(c.apnaEmployerId),
-    entry_page: c.entryPage ? humanize(c.entryPage) : DASH,
+    entry_page: c.entryPage ? plainLabel(c.entryPage) : DASH,
     employer_messages: c.userMessages ?? 0,
     bot_replies: c.botReplies ?? 0,
     outcome: outcomeLabel(c) || DASH,
@@ -505,7 +506,7 @@ export function fullRows(convs, { escalations } = {}) {
       apna_employer_id: v.apna_employer_id,
       company_name: dash(c.companyName),
       entry_page: v.entry_page,
-      primary_intent: c.primaryIntent ? humanize(c.primaryIntent) : DASH,
+      primary_intent: c.primaryIntent ? plainLabel(c.primaryIntent, INTENT_LABEL) : DASH,
       employer_messages: v.employer_messages,
       bot_replies: v.bot_replies,
       handoff: v.handoff,

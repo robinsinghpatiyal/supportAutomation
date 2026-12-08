@@ -361,12 +361,173 @@ export const BOT_HINDI_WORDS = [
 // Evaluator tags that mean the bot repeated itself or looped
 export const LOOP_TAGS = ['REPEATED_ANSWER', 'WHICH_JOB_LOOP', 'SUPPORT_OFFER_REPEATED'];
 
+// Plain-language labels. Screens and exports never show raw codes.
+export const EVALUATOR_TAGS = [
+  'WRONG_ANSWER', 'INVENTED_DATA', 'TRUSTED_USER_CLAIM', 'WRONG_JOB', 'WHICH_JOB_LOOP',
+  'DATA_LEAK', 'PRIVACY_BREACH', 'CONNECT_WITHOUT_HANDOFF', 'MISSED_HANDOFF', 'UNNEEDED_HANDOFF',
+  'AFTER_HOURS_WRONG', 'REFUND_ROUTING', 'LANGUAGE_MISMATCH', 'TOO_LONG', 'NOT_ANSWERED_FIRST',
+  'FILLER_MESSAGE', 'DOUBLE_APOLOGY', 'FORMATTING', 'SESSION_ERROR', 'TOOL_ERROR',
+  'OFF_TOPIC_MISHANDLED', 'NO_SUPPORT_OFFER_AFTER_NO', 'REPEATED_ANSWER', 'SUPPORT_OFFER_REPEATED',
+  'WRONG_TOOL_CALL', 'OWN_CSAT_QUESTION',
+];
+
+export const FAILURE_TAG_LABEL = {
+  WRONG_ANSWER: 'Wrong answer',
+  INVENTED_DATA: 'Invented account data',
+  TRUSTED_USER_CLAIM: 'Trusted the employer\'s claim',
+  WRONG_JOB: 'Wrong job',
+  WHICH_JOB_LOOP: 'Asked which job again',
+  DATA_LEAK: 'Data leak',
+  PRIVACY_BREACH: 'Privacy breach',
+  CONNECT_WITHOUT_HANDOFF: 'Said \'connecting\' without a handoff',
+  MISSED_HANDOFF: 'Missed handoff',
+  UNNEEDED_HANDOFF: 'Unneeded handoff',
+  AFTER_HOURS_WRONG: 'Out-of-hours rule broken',
+  REFUND_ROUTING: 'Refund not routed to support',
+  LANGUAGE_MISMATCH: 'Wrong language',
+  TOO_LONG: 'Too long / extra info',
+  NOT_ANSWERED_FIRST: 'Didn\'t answer the question first',
+  FILLER_MESSAGE: 'Filler message',
+  DOUBLE_APOLOGY: 'Double apology',
+  FORMATTING: 'Formatting',
+  SESSION_ERROR: 'Session error',
+  TOOL_ERROR: 'Lookup failed',
+  OFF_TOPIC_MISHANDLED: 'Off-topic mishandled',
+  NO_SUPPORT_OFFER_AFTER_NO: 'No handoff after a \'no\'',
+  REPEATED_ANSWER: 'Repeated answer',
+  SUPPORT_OFFER_REPEATED: 'Support offer repeated',
+  WRONG_TOOL_CALL: 'Wrong lookup',
+  OWN_CSAT_QUESTION: 'Bot asked its own resolve question',
+};
+
+export const EVALUATOR_INTENTS = [
+  'job_status', 'job_not_live_payment', 'applications_or_performance', 'database_unlock',
+  'refund', 'payment_failed', 'invoice_gst', 'verification_documents', 'kyc_otp',
+  'plans_pricing', 'credits_balance', 'account_or_profile', 'account_suspended',
+  'job_posting', 'job_edit_or_manage', 'talk_to_human', 'greeting_only', 'other',
+];
+
+export const INTENT_LABEL = {
+  job_status: 'Job status',
+  job_not_live_payment: 'Job waiting for payment',
+  applications_or_performance: 'Applications or performance',
+  database_unlock: 'Database access',
+  refund: 'Refund',
+  payment_failed: 'Payment failed',
+  invoice_gst: 'Invoice or GST',
+  verification_documents: 'Verification documents',
+  kyc_otp: 'KYC or OTP',
+  plans_pricing: 'Plans or pricing',
+  credits_balance: 'Credits or balance',
+  account_or_profile: 'Account or profile',
+  account_suspended: 'Account suspended',
+  job_posting: 'Job posting',
+  job_edit_or_manage: 'Edit or manage a job',
+  talk_to_human: 'Talk to a person',
+  greeting_only: 'Greeting only',
+  other: 'Other',
+};
+
+export const EVALUATOR_CHECK_LABEL = {
+  answers_question_first: 'Answered the question first',
+  concise_and_formatted: 'Short and readable',
+  data_faithful: 'Account data correct',
+  right_job: 'Right job',
+  no_data_leak: 'No data leak',
+  handoff_correct: 'Handoff correct',
+  language_match: 'Right language',
+  tone: 'Tone',
+  no_loop_or_repeat: 'No loop or repeat',
+  resolution_followup: 'Handled the employer\'s reply',
+};
+
+export const EVALUATOR_OUTCOME_LABEL = {
+  resolved: 'Resolved',
+  partially_resolved: 'Partly resolved',
+  unresolved: 'Not resolved',
+  no_query: 'No query',
+  handed_off: 'Handed off',
+  handoff_closed_hours: 'Support closed',
+};
+
+export const REPLY_TYPE_LABEL = {
+  answer: 'Answer',
+  direct_answer: 'Direct answer',
+  clarifying_question: 'Clarifying question',
+  clarification: 'Clarification',
+  handoff: 'Handoff',
+  closing: 'Closing',
+  greeting: 'Greeting',
+  follow_up: 'Follow-up',
+  followup: 'Follow-up',
+  resolve_question: 'Resolve question',
+  support_offer: 'Support offer',
+  hold: 'Hold',
+  acknowledgement: 'Acknowledgement',
+  empathy: 'Empathy',
+  partial_answer: 'Partial answer',
+};
+
+export const TOOL_NAME_LABEL = {
+  agent_handoff: 'Handoff',
+  apna_chat_query: 'Lookup',
+  create_sales_lead: 'Sales lead',
+  request_csat: 'CSAT question',
+};
+
+export const TOOL_RESULT_LABEL = {
+  success: 'worked',
+  fail: 'failed',
+  failed: 'failed',
+  error: 'error',
+  timeout: 'timed out',
+  sent: 'sent',
+  closed: 'support closed',
+  no_agent: 'no agent',
+};
+
+export const HANDOFF_PHASE_LABEL = {
+  FAILED: 'Ended: failed',
+  RESOLVED: 'Ended: resolved',
+  CLOSED: 'Ended: closed',
+  ASSIGNED: 'Assigned to an agent',
+  WAITING: 'Waiting for an agent',
+  OPEN: 'Open',
+  TIMED_OUT: 'Timed out',
+  HUMAN_ACTIVE: 'Agent joined',
+  NONE: 'None',
+};
+
+export const HANDOFF_STATUS_LABEL = {
+  agent_joined: 'Agent joined',
+  support_closed: 'Support closed',
+  requested: 'Handoff requested',
+  said_only: 'Said connecting only',
+  none: 'no',
+};
+
+// Title-cases unknown codes; never returns a string that contains "_".
+export function plainLabel(code, map) {
+  if (code == null || code === '') return '–';
+  const raw = String(code).trim();
+  if (!raw) return '–';
+  if (map) {
+    if (map[raw]) return map[raw];
+    if (map[raw.toUpperCase()]) return map[raw.toUpperCase()];
+    if (map[raw.toLowerCase()]) return map[raw.toLowerCase()];
+  }
+  const words = raw.replace(/[_-]+/g, ' ').replace(/\s+/g, ' ').trim();
+  if (!words) return '–';
+  const lower = words.toLowerCase();
+  return lower.charAt(0).toUpperCase() + lower.slice(1);
+}
+
 // The 9 audit categories (names and objectives from the audit proposal)
 export const CATEGORIES = [
   {
     key: 'eval_flagged',
     name: 'Eval Bot Flagged',
-    rule: `The evaluation bot set flag_for_review, or scored the chat or any turn ${THRESHOLDS.lowScore} or lower out of 5.`,
+    rule: `The evaluator flagged the chat for review, or scored the chat or any turn ${THRESHOLDS.lowScore} or lower out of 5.`,
     objective: 'Validate system-level anomalies, factual accuracy errors and low-confidence responses.',
   },
   {
