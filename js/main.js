@@ -3,7 +3,7 @@
 
 import { parseExport, parseBlueMachinesExport, mergeConversations } from './data.js';
 import { runAudit, explicitlyResolved, turnForUserMessage } from './audit.js';
-import { summarize, daily, topIntents, topTags, dashboardKpis, DASHBOARD_FIELDS, DASHBOARD_GROUPS, METRICS } from './metrics.js';
+import { summarize, daily, botQuality, dashboardKpis, DASHBOARD_FIELDS, METRICS } from './metrics.js';
 import { outcomeLabel } from './handoffs.js';
 import { BUILD } from './version.js';
 import {
@@ -16,7 +16,7 @@ import {
 import { dailyChart } from './chart.js';
 import { agentSummary, csatCounts, csatDaily, OUTCOME_LABEL, ANSWER_LABEL, NO_AGENT } from './agents.js';
 import { csatDisplay, CSAT_FILTERS, matchesCsatFilter } from './csat.js';
-import { auditRows, fullRows, csvText, cleanTranscript, displayPlatformLine, agentCsatReason } from './exports.js';
+import { auditRows, fullRows, csvText, cleanTranscript, displayPlatformLine, agentCsatReason, AUDIT_HEADERS, FULL_HEADERS } from './exports.js';
 import { esc, fmtPct, fmtDate, toast, download, toCSV, parseCSV } from './ui.js';
 import {
   REVIEW_RESULTS, REVIEW_OWNERS, REVIEW_RESULT_KEYS, REVIEW_VIEWS,
@@ -38,12 +38,6 @@ const SHORT = {
   support_escalation: 'Support escalation',
   flow_checks: 'Flow / handoff',
 };
-const ALERT_LABEL = {
-  agent_request: 'not handed off in the next reply',
-  unresolved: 'not passed to support',
-  flow_checks: 'flow or handoff checks',
-};
-
 const state = {
   convs: [],
   files: [],
@@ -52,7 +46,7 @@ const state = {
     from: '', to: '', q: '', cat: '', handoff: '', handoffResult: '', handoffReason: '',
     handoffHappened: '', notHappened: '', oooHandling: '', handoffTopic: '', trigger: '',
     needed: '', requested: '', neededWhileClosed: '', outcome: '',
-    botCsat: '', agentCsat: '', evalVersion: '', hideTests: true, engagedOnly: true,
+    botCsat: '', agentCsat: '', tag: '', yesRequest: '', evalVersion: '', hideTests: true, engagedOnly: true,
   },
   agentFilters: { agent: '', answer: '', outcome: '', q: '', sort: 'chats' },
   agentPageFilters: { name: '', role: 'all', answer: '', outcome: '', q: '' },
@@ -63,6 +57,7 @@ const state = {
   reviewView: loadSavedView(),
   moreFiltersOpen: false,
   hideEvalNotes: false,
+  agentMoreCols: false,
 };
 
 const app = document.getElementById('app');
@@ -264,6 +259,8 @@ function matchesListFilters(c) {
   if (!matchesDispositionFilters(c, f)) return false;
   if (f.botCsat && !matchesCsatFilter(c.botCsatState, c.botCsatSource, f.botCsat)) return false;
   if (f.agentCsat && !matchesCsatFilter(c.agentCsatState, c.agentCsatSource, f.agentCsat)) return false;
+  if (f.tag && !(c.failureTags || []).includes(f.tag)) return false;
+  if (f.yesRequest === 'yes' && !(c.agentSessions || []).some((s) => s.yesRequests > 0)) return false;
   if (f.cat === 'any' && !c.categories.length) return false;
   if (f.cat === 'alerts' && !c.alerts.length) return false;
   if (f.cat && f.cat !== 'any' && f.cat !== 'alerts' && !c.audit[f.cat]) return false;
@@ -479,20 +476,22 @@ function valueClass(value) {
   return 'value num value-text';
 }
 
-function metricTile(key, value, base, delta) {
+function metricTile(key, value, base, delta, href) {
   const m = METRICS[key];
   const label = m ? m.label : key;
   const help = m ? m.help : '';
   const deltaHtml = delta
     ? `<div class="delta ${esc(delta.dir)}">${delta.dir === 'up' ? '▲' : '▼'} ${esc(delta.text)}</div>`
     : '';
-  return `<div class="card tile">
+  const inner = `
     <div class="tile-head"><div class="label">${esc(label)}</div>
       ${help ? `<button type="button" class="info" title="${esc(help)}" aria-label="${esc(help)}">ⓘ</button>` : ''}</div>
     <div class="${valueClass(value)}">${esc(value)}</div>
     ${base ? `<div class="sub">${esc(base)}</div>` : ''}
-    ${deltaHtml}
-  </div>`;
+    ${deltaHtml}`;
+  return href
+    ? `<a class="card tile tile-link" href="${esc(href)}">${inner}</a>`
+    : `<div class="card tile">${inner}</div>`;
 }
 
 function csatValueAndBase(yes, no, asked) {
@@ -549,121 +548,177 @@ function renderOverview() {
   renderOverviewBody();
 }
 
+function funnelBar(label, n, max, href) {
+  const w = max ? Math.max(n ? 2 : 0, (100 * n) / max) : 0;
+  return `<a class="funnel-row" href="${esc(href)}">
+    <span class="funnel-label">${esc(label)}</span>
+    <span class="funnel-track"><span class="funnel-fill" style="width:${w}%"></span></span>
+    <span class="funnel-n num">${n}</span>
+  </a>`;
+}
+
+function csatPanelRows(bot, agent) {
+  const pctOf = (n, d) => (d ? ` (${esc(fmtPct((100 * n) / d))})` : '');
+  const rows = [
+    { label: 'Asked', bot: bot.asked, agent: agent.asked, botHref: listHref({ botCsat: 'asked' }), agentHref: listHref({ agentCsat: 'asked' }) },
+    { label: 'Answered', bot: `${bot.answered}${pctOf(bot.answered, bot.asked)}`, agent: `${agent.answered}${pctOf(agent.answered, agent.asked)}`, botHref: listHref({ botCsat: 'answered' }), agentHref: listHref({ agentCsat: 'answered' }), raw: true },
+    { label: 'Yes', bot: bot.yes, agent: agent.yes, botHref: listHref({ botCsat: 'yes' }), agentHref: listHref({ agentCsat: 'yes' }) },
+    { label: 'No', bot: bot.no, agent: agent.no, botHref: listHref({ botCsat: 'no' }), agentHref: listHref({ agentCsat: 'no' }) },
+    { label: 'Other reply', bot: bot.other, agent: agent.other, botHref: listHref({ botCsat: 'other' }), agentHref: listHref({ agentCsat: 'other' }) },
+    { label: 'No answer', bot: bot.noAnswer, agent: agent.noAnswer, botHref: listHref({ botCsat: 'no_answer' }), agentHref: listHref({ agentCsat: 'no_answer' }) },
+    { label: 'Typed answers', bot: bot.typed, agent: agent.typed, botHref: listHref({ botCsat: 'typed' }), agentHref: listHref({ agentCsat: 'typed' }) },
+  ];
+  return `<table class="list compact">
+    <thead><tr><th></th><th>Bot CSAT</th><th>Agent CSAT</th></tr></thead>
+    <tbody>${rows.map((r) => `<tr>
+      <td>${esc(r.label)}</td>
+      <td class="num"><a href="${esc(r.botHref)}">${r.raw ? r.bot : r.bot}</a></td>
+      <td class="num"><a href="${esc(r.agentHref)}">${r.raw ? r.agent : r.agent}</a></td>
+    </tr>`).join('')}
+    <tr>
+      <td>Agent asked for a Yes</td>
+      <td class="muted">–</td>
+      <td class="num"><a href="${listHref({ yesRequest: 'yes' })}">${agent.yesRequest}${pctOf(agent.yesRequest, agent.asked)}</a></td>
+    </tr></tbody>
+  </table>`;
+}
+
 function renderOverviewBody() {
   const convs = state.convs.filter(inRange);
   const s = summarize(convs);
   const prev = previousPeriodConvs();
   const ps = prev ? summarize(prev) : null;
+  const q = botQuality(convs);
   const ag = s.agentCsat || {};
   const pag = ps && ps.agentCsat ? ps.agentCsat : null;
   const bot = csatValueAndBase(s.botCsatYes, s.botCsatNo, s.botCsatAsked);
-  const agentValue = ag.sessions ? `${ag.yes} Yes · ${ag.no} No` : '–';
-  const agentBase = ag.sessions
-    ? (ag.answered < THRESHOLDS.minCsatAnswers ? 'too few answers for a %' : `answered ${ag.answered} of ${ag.csatAskedSessions} asked`)
-    : 'none in this range';
+  const agent = csatValueAndBase(ag.yes || 0, ag.no || 0, ag.csatAskedSessions || 0);
+  const joinedPct = fmtPct(s.engaged ? (100 * s.agentJoinedChats) / s.engaged : null);
+  const funnelMax = Math.max(s.funnel.needed, s.funnel.requested, s.funnel.agentJoined, 1);
+  const stackTotal = s.funnel.didntHappenRows.reduce((n, r) => n + r.chats, 0) || 1;
   const tiles = [
-    metricTile('engaged', s.engaged, `of ${s.chats} chats`, countDelta(s.engaged, ps && ps.engaged)),
-    metricTile('noAgentJoined', s.noAgentJoined, `${fmtPct(s.engaged ? (100 * s.noAgentJoined) / s.engaged : null)} of engaged chats`, countDelta(s.noAgentJoined, ps && ps.noAgentJoined)),
+    metricTile('totalResolved', s.engaged, `of ${s.chats} chats`, countDelta(s.engaged, ps && ps.engaged)),
+    metricTile('agentHandoff', s.agentJoinedChats, `${joinedPct} of chats handled`, countDelta(s.agentJoinedChats, ps && ps.agentJoinedChats)),
+    metricTile('handoffDidntHappen', s.funnel.didntHappen, `of ${s.funnel.needed} needed`, countDelta(s.funnel.didntHappen, ps && ps.funnel.didntHappen)),
     metricTile('botCsat', bot.value, bot.base, pctDelta(s.botCsatYesPct, ps && ps.botCsatYesPct)),
-    metricTile('overviewAgentCsat', agentValue, agentBase, countDelta(ag.yes, pag && pag.yes)),
-    metricTile('medianChatLength', fmtDuration(s.medianConversationSeconds), '', null),
-    metricTile('avgBotScore', s.avgBotScorePct === null ? '–' : `${Math.round(s.avgBotScorePct)}%`, `${s.evaluated} evaluated chats`, pctDelta(s.avgBotScorePct, ps && ps.avgBotScorePct)),
-    metricTile('inAuditQueue', s.flagged, `${fmtPct(s.engaged ? (100 * s.flagged) / s.engaged : null)} of engaged chats`, countDelta(s.flagged, ps && ps.flagged)),
+    metricTile('overviewAgentCsat', agent.value, agent.base, pctDelta(ag.yesPctOfAnswers, pag && pag.yesPctOfAnswers)),
+    metricTile('needsCheck', s.alerts, 'chats', countDelta(s.alerts, ps && ps.alerts), '#/list?view=alerts'),
   ];
   const body = app.querySelector('#ov-body');
   body.innerHTML = `
     <div class="section tiles">
       ${tiles.join('')}
     </div>
-    <div class="section two-col">
-      <div class="card pad"><h2>Handoff funnel</h2>
-        <table class="rank">
-          <tr><td class="name"><a href="${listHref({})}">Engaged chats</a></td><td class="val num">${s.funnel.engaged}</td></tr>
-          <tr><td class="name"><a href="${listHref({ needed: 'yes' })}">Handoff needed</a></td><td class="val num">${s.funnel.needed}</td></tr>
-          <tr><td class="name"><a href="${listHref({ requested: 'yes' })}">Requested</a></td><td class="val num">${s.funnel.requested}</td></tr>
-          <tr><td class="name"><a href="${listHref({ handoffHappened: 'yes' })}">Agent joined</a></td><td class="val num">${s.funnel.agentJoined}</td></tr>
-        </table>
-        ${s.funnel.didntHappenRows.length ? `<h3 style="margin-top:14px">Didn't happen</h3>
-        <table class="rank">${s.funnel.didntHappenRows.map((r) => `<tr><td class="name"><a href="${listHref({ notHappened: r.key })}">${esc(r.label)}</a></td><td class="val num">${r.chats}</td></tr>`).join('')}</table>` : ''}
+    <div class="section card pad">
+      <h2>Handoff funnel</h2>
+      <div class="funnel">
+        ${funnelBar('Needed', s.funnel.needed, funnelMax, listHref({ needed: 'yes' }))}
+        ${funnelBar('Requested', s.funnel.requested, funnelMax, listHref({ requested: 'yes' }))}
+        ${funnelBar('Agent joined', s.funnel.agentJoined, funnelMax, listHref({ handoffHappened: 'yes' }))}
       </div>
-      <div class="card pad"><h2>Why a human was needed</h2>
-        ${s.topicRows.length ? `<table class="rank">${s.topicRows.map((r) => {
-          const mix = r.triggers.map((t) => `${t.label} ${t.n}`).join(' · ');
-          return `<tr><td class="name"><a href="${listHref({ handoffTopic: r.topic })}">${esc(r.topic)}</a>
-            ${mix ? `<div class="muted small">${esc(mix)}${r.anger ? ` · ${r.anger} anger` : ''}</div>` : ''}</td>
-            <td class="val num">${r.chats}</td></tr>`;
-        }).join('')}</table>` : '<p class="muted">No handoff topics in this range.</p>'}
+      ${s.funnel.didntHappenRows.length ? `<h3 style="margin-top:14px">Why it didn't happen</h3>
+        <div class="stack">${s.funnel.didntHappenRows.map((r) => {
+          const w = Math.max(2, (100 * r.chats) / stackTotal);
+          return `<a href="${listHref({ notHappened: r.key })}" title="${esc(r.label)}: ${r.chats}" style="width:${w}%">${r.chats}</a>`;
+        }).join('')}</div>
+        <div class="stack-legend">${s.funnel.didntHappenRows.map((r) => `<a href="${listHref({ notHappened: r.key })}">${esc(r.label)} <span class="num">${r.chats}</span></a>`).join('')}</div>` : ''}
+    </div>
+    <div class="section card pad">
+      <h2>CSAT</h2>
+      ${csatPanelRows(
+    { asked: s.botCsatAsked, answered: s.botCsatAnswered, yes: s.botCsatYes, no: s.botCsatNo, other: s.botCsatOther, noAnswer: s.botCsatNoAnswer, typed: s.botCsatTyped },
+    { asked: ag.csatAskedSessions || 0, answered: ag.answered || 0, yes: ag.yes || 0, no: ag.no || 0, other: ag.typed || 0, noAnswer: ag.noAnswer || 0, typed: ag.typedAnswers || 0, yesRequest: ag.yesRequestSessions || 0 },
+  )}
+    </div>
+    <div class="section">
+      <div class="section-head"><h2>Bot quality</h2>
+        <span class="muted small">Avg bot score ${s.avgBotScorePct === null ? '–' : `${Math.round(s.avgBotScorePct)}%`} · ${s.evaluated} evaluated chats</span>
+      </div>
+      <div class="card pad">
+        <h3>By topic</h3>
+        ${q.topics.length ? `<div class="table-wrap"><table class="list compact">
+          <thead><tr><th>Topic</th><th class="num">Chats</th><th class="num">Avg bot score</th><th class="num">Needed a human</th><th class="num">Not resolved</th><th>Most common failure</th></tr></thead>
+          <tbody>${q.topics.map((r) => `<tr>
+            <td>${esc(plainLabel(r.name, INTENT_LABEL))}</td>
+            <td class="num">${r.chats}</td>
+            <td class="num">${r.avgScore === null ? '–' : `${Math.round(r.avgScore)}%`}</td>
+            <td class="num">${esc(fmtPct(r.neededPct))}</td>
+            <td class="num">${esc(fmtPct(r.notResolvedPct))}</td>
+            <td>${r.topFailure ? esc(plainLabel(r.topFailure, FAILURE_TAG_LABEL)) : '–'}</td>
+          </tr>`).join('')}</tbody>
+        </table></div>` : '<p class="muted">No engaged chats in this range.</p>'}
+      </div>
+      <div class="card pad" style="margin-top:12px">
+        <h3>Failure types</h3>
+        ${q.tags.length ? `<div class="table-wrap"><table class="list compact">
+          <thead><tr><th>Failure</th><th class="num">Chats</th><th class="num">Share of evaluated</th><th></th></tr></thead>
+          <tbody>${q.tags.map((r) => `<tr>
+            <td>${esc(plainLabel(r.name, FAILURE_TAG_LABEL))}</td>
+            <td class="num">${r.count}</td>
+            <td class="num">${esc(fmtPct(r.share))}</td>
+            <td><a href="${listHref({ tag: r.name })}">Review →</a></td>
+          </tr>`).join('')}</tbody>
+        </table></div>` : '<p class="muted">No failure tags in this range.</p>'}
+      </div>
+      ${q.versions.length >= 2 ? `<div class="card pad" style="margin-top:12px">
+        <h3>Prompt versions</h3>
+        <div class="table-wrap"><table class="list compact">
+          <thead><tr><th></th>${q.versions.map((v) => `<th>${esc(v.version)}</th>`).join('')}</tr></thead>
+          <tbody>
+            <tr><td>Chats</td>${q.versions.map((v) => `<td class="num">${v.chats}</td>`).join('')}</tr>
+            <tr><td>Avg bot score</td>${q.versions.map((v) => `<td class="num">${v.avgScore === null ? '–' : `${Math.round(v.avgScore)}%`}</td>`).join('')}</tr>
+            <tr><td>Needed a human</td>${q.versions.map((v) => `<td class="num">${esc(fmtPct(v.neededPct))}</td>`).join('')}</tr>
+            <tr><td>Agent joined</td>${q.versions.map((v) => `<td class="num">${esc(fmtPct(v.joinedPct))}</td>`).join('')}</tr>
+            <tr><td>Bot CSAT Yes</td>${q.versions.map((v) => `<td class="num">${v.botCsatYesPct === null ? `${v.botCsatYes} of ${v.botCsatAnswers}` : esc(fmtPct(v.botCsatYesPct))}</td>`).join('')}</tr>
+            <tr><td>Top failures</td>${q.versions.map((v) => `<td class="small">${v.topFailures.length ? v.topFailures.map((t) => esc(plainLabel(t.name, FAILURE_TAG_LABEL))).join(', ') : '–'}</td>`).join('')}</tr>
+          </tbody>
+        </table></div>
+      </div>` : ''}
+    </div>
+    <div class="section card pad">
+      <h2>Out of hours</h2>
+      <div class="ooo-row">
+        <a href="${listHref({ neededWhileClosed: 'yes' })}">Needed while closed <b class="num">${s.ooo.neededWhileClosed}</b></a>
+        <a href="${listHref({ oooHandling: 'correct' })}">Correct message <b>${esc(fmtPct(s.ooo.correctPct))}</b></a>
+        ${s.ooo.issueRows.length ? `<span class="chips">${s.ooo.issueRows.map((r) => `<a class="chip warn" href="${listHref({ oooHandling: r.key })}">${esc(r.label)} ${r.chats}</a>`).join('')}</span>` : '<span class="muted">No issues</span>'}
       </div>
     </div>
     <div class="section">
-      <div class="card pad"><h2>Out of hours</h2>
-        <p class="muted small">Support closed comes only from the platform's reply, because hours vary.</p>
-        <table class="rank">
-          <tr><td class="name"><a href="${listHref({ neededWhileClosed: 'yes' })}">Needed help while support was closed</a></td><td class="val num">${s.ooo.neededWhileClosed}</td></tr>
-          <tr><td class="name"><a href="${listHref({ oooHandling: 'correct' })}">Correct out-of-hours message</a></td>
-            <td class="val num">${s.ooo.correct}${s.ooo.neededWhileClosed ? ` · ${esc(fmtPct(s.ooo.correctPct))}` : ''}</td></tr>
-        </table>
-        ${s.ooo.issueRows.length ? `<table class="rank" style="margin-top:10px">${s.ooo.issueRows.map((r) => `<tr><td class="name"><a href="${listHref({ oooHandling: r.key })}">${esc(r.label)}</a></td><td class="val num">${r.chats}</td></tr>`).join('')}</table>` : ''}
-      </div>
-    </div>
-    <div class="section">
-      <div class="section-head"><h2>Audit queues</h2><span class="muted small">Open a queue to review its chats. A chat can sit in more than one queue. Shares are of engaged chats.</span></div>
-      <div class="queues">
-        ${CATEGORIES.map((cat) => {
+      <div class="section-head"><h2>Audit queues</h2></div>
+      <div class="card"><div class="table-wrap"><table class="list compact queues-compact">
+        <thead><tr><th>Queue</th><th class="num">Chats</th><th class="num">⚠</th><th></th></tr></thead>
+        <tbody>${CATEGORIES.map((cat) => {
           const n = s.categoryCounts[cat.key];
           const alerts = s.categoryAlerts[cat.key];
-          return `<a class="card queue" href="#/list?cat=${cat.key}">
-            <div class="top"><h3>${esc(cat.name)}</h3><span class="count num">${n}</span></div>
-            <div class="share">${s.engaged ? `${Math.round((100 * n) / s.engaged)}% of engaged chats` : ''}</div>
-            ${alerts ? `<div class="alert-line"><span class="chip alert">⚠ ${alerts} ${esc(ALERT_LABEL[cat.key] || 'need a check')}</span></div>` : ''}
-            <div class="rule">${esc(cat.rule)}</div>
-          </a>`;
-        }).join('')}
-      </div>
+          return `<tr>
+            <td>${esc(cat.name)} <button type="button" class="info" title="${esc(cat.rule)}" aria-label="${esc(cat.rule)}">ⓘ</button></td>
+            <td class="num">${n}</td>
+            <td class="num">${alerts ? `<span class="chip alert">${alerts}</span>` : '–'}</td>
+            <td><a href="#/list?cat=${cat.key}">Review →</a></td>
+          </tr>`;
+        }).join('')}</tbody>
+      </table></div></div>
     </div>
     <div class="section card pad">
       <div class="section-head"><h2>Engaged chats per day (IST)</h2><span class="muted small">Hover a bar for the numbers</span></div>
       <div id="daily"></div>
     </div>
-    <div class="section two-col">
-      <div class="card pad"><h2>Top intents</h2><p class="muted small">Engaged chats by the evaluator's main intent, with average bot score and handoff share</p>${rankTable(topIntents(convs), (r) => `${r.count} · ${r.avgScore === null ? '–' : Math.round(r.avgScore) + '%'} · ${fmtPct(r.handoffPct)} handoff`, (r) => plainLabel(r.name, INTENT_LABEL))}</div>
-      <div class="card pad"><h2>Top failure tags</h2><p class="muted small">Chats carrying each evaluator tag</p>${rankTable(topTags(convs), (r) => `${r.count}`, (r) => plainLabel(r.name, FAILURE_TAG_LABEL))}</div>
-    </div>
     ${loadedFilesHTML()}`;
   dailyChart(body.querySelector('#daily'), daily(convs));
+  body.querySelectorAll('.tile-link .info, .queues-compact .info').forEach((b) => {
+    b.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); });
+  });
 }
 
-function dashboardTileBase(k, d) {
-  const min = THRESHOLDS.minCsatAnswers;
-  const answers = d.csatYes + d.csatNo;
-  const share = (n, base, ofLabel) => (
-    base < min
-      ? 'too few answers for a %'
-      : `${fmtPct(base ? (100 * n) / base : null)} of ${ofLabel}`
-  );
-  if (k === 'totalResolved') return METRICS.totalResolved.base;
-  if (k === 'agentHandoff') return `${fmtPct(d.totalResolved ? (100 * d.agentHandoff) / d.totalResolved : null)} of chats handled`;
-  if (k === 'botResolved') return `${fmtPct(d.totalResolved ? (100 * d.botResolved) / d.totalResolved : null)} of chats handled`;
-  if (k === 'botResolvedHandoffNoAgent') return `${fmtPct(d.botResolved ? (100 * d.botResolvedHandoffNoAgent) / d.botResolved : null)} of no agent joined`;
-  if (k === 'ooo') return `${fmtPct(d.totalResolved ? (100 * d.ooo) / d.totalResolved : null)} of chats handled`;
-  if (k === 'handoffNeeded') return `${fmtPct(d.totalResolved ? (100 * d.handoffNeeded) / d.totalResolved : null)} of chats handled`;
-  if (k === 'handoffNeededNotRequested') return `${fmtPct(d.handoffNeeded ? (100 * d.handoffNeededNotRequested) / d.handoffNeeded : null)} of needed`;
-  if (k === 'handoffNoAgentInHours') return `of ${d.handoffRequested} handoffs requested`;
-  if (k === 'handoffSupportClosed') return `of ${d.handoffRequested} handoffs requested`;
-  if (k === 'oooHandledCorrectly') return `of ${d.neededWhileClosed} that needed help while closed`;
-  if (k === 'csatSent') return answers < min ? 'too few answers for a %' : `${answers} of ${d.csatSent} answered`;
-  if (k === 'csatSentInactive' || k === 'csatSentOnResolved') {
-    return `${fmtPct(d.csatSent ? (100 * d[k]) / d.csatSent : null)} of CSAT sent`;
-  }
-  if (k === 'csatYes' || k === 'csatNo') return share(d[k], answers, 'answered');
-  if (k === 'csatYesInactive' || k === 'csatYesOnResolved') return share(d[k], d.csatYes, 'Yes');
-  if (k === 'csatNoInactive' || k === 'csatNoOnResolved') return share(d[k], d.csatNo, 'No');
-  return METRICS[k] ? METRICS[k].base : '';
-}
+const REPORT_GROUPS = [
+  { id: 'volume', title: 'Volume', keys: ['totalResolved', 'agentHandoff', 'botResolved', 'botResolvedHandoffNoAgent', 'ooo'] },
+  { id: 'handoff', title: 'Handoff', keys: ['handoffNeeded', 'handoffNeededNotRequested', 'handoffNoAgentInHours', 'handoffSupportClosed', 'oooHandledCorrectly'] },
+  { id: 'csat', title: 'Bot CSAT (no agent)', keys: ['csatSent', 'csatSentInactive', 'csatSentOnResolved', 'csatYes', 'csatYesInactive', 'csatYesOnResolved', 'csatNo', 'csatNoInactive', 'csatNoOnResolved'] },
+];
 
 function renderDashboard() {
   app.innerHTML = `
-    <div class="section-head"><h2>Dashboard</h2><span class="muted small">Bot volume, handoff and platform CSAT for the selected dates. Agent CSAT is on its own tab.</span></div>
+    <div class="section-head"><h2>Reports</h2><span class="muted small">Bot volume, handoff and platform CSAT for the selected dates. Agent CSAT is on the Agents tab.</span></div>
     <div id="dash-body"></div>`;
   renderDashboardBody();
 }
@@ -671,33 +726,27 @@ function renderDashboard() {
 function renderDashboardBody() {
   const convs = state.convs.filter(inRange);
   const d = dashboardKpis(convs);
-  const prev = previousPeriodConvs();
-  const pd = prev ? dashboardKpis(prev) : null;
   const body = app.querySelector('#dash-body');
+  const colCount = d.days.length + 2;
   body.innerHTML = `
-    ${DASHBOARD_GROUPS.map((g) => {
-      const fields = DASHBOARD_FIELDS.filter((f) => f.group === g.id);
-      return `<div class="dash-block">
-        <h3>${esc(g.title)}</h3>
-        <div class="tiles">${fields.map((f) => metricTile(f.key, d[f.key], dashboardTileBase(f.key, d), countDelta(d[f.key], pd && pd[f.key]))).join('')}</div>
-      </div>`;
-    }).join('')}
     <div class="section card">
       <div class="pager" style="justify-content:space-between">
         <b>By day (IST)</b>
-        <button class="btn" id="dash-export">Export dashboard CSV</button>
+        <button class="btn" id="dash-export">Export CSV</button>
       </div>
-      <div class="table-wrap"><table class="list">
-        <thead><tr><th>Date</th>${DASHBOARD_FIELDS.map((f) => `<th class="num" title="${esc(f.label)}">${esc(f.short)}</th>`).join('')}</tr></thead>
-        <tbody>${d.days.map((row) => `<tr><td class="when">${esc(fmtDate(row.date))}</td>${DASHBOARD_FIELDS.map((f) => `<td class="num">${row[f.key]}</td>`).join('')}</tr>`).join('') || `<tr><td colspan="${DASHBOARD_FIELDS.length + 1}" class="muted">No chats with an employer message in this range.</td></tr>`}
-        ${d.days.length ? `<tr><td><b>Total</b></td>${DASHBOARD_FIELDS.map((f) => `<td class="num"><b>${d[f.key]}</b></td>`).join('')}</tr>` : ''}</tbody>
+      <div class="table-wrap"><table class="list compact reports">
+        <thead><tr><th>Metric</th>${d.days.map((row) => `<th class="num">${esc(fmtDate(row.date))}</th>`).join('')}<th class="num">Total</th></tr></thead>
+        <tbody>${REPORT_GROUPS.map((g) => {
+          const fields = g.keys.map((key) => DASHBOARD_FIELDS.find((f) => f.key === key)).filter(Boolean);
+          return `<tr class="group-row"><td colspan="${colCount}"><b>${esc(g.title)}</b></td></tr>
+            ${fields.map((f) => `<tr>
+              <td>${esc(f.label)} <button type="button" class="info" title="${esc(METRICS[f.key]?.help || f.help)}" aria-label="${esc(f.label)}">ⓘ</button></td>
+              ${d.days.map((row) => `<td class="num">${row[f.key]}</td>`).join('')}
+              <td class="num"><b>${d[f.key]}</b></td>
+            </tr>`).join('')}`;
+        }).join('') || `<tr><td colspan="${colCount}" class="muted">No chats with an employer message in this range.</td></tr>`}</tbody>
       </table></div>
       ${d.days.some((row) => row.date === String(RULES_LIVE_FROM.v124).slice(0, 10)) ? '<p class="muted small" style="padding:8px 12px 12px">Platform CSAT started with prompt v124 on 4 Dec at about 16:15 IST. CSAT counts for 4 Dec cover only the time after that.</p>' : ''}
-    </div>
-    <div class="section card pad">
-      <h3>What each number is</h3>
-      <dl class="dash-defs">${DASHBOARD_FIELDS.map((f) => `<dt>${esc(f.label)}</dt><dd>${esc(f.help)}</dd>`).join('')}</dl>
-      <p class="muted small" style="margin-top:12px">Chats handled is chats where the employer typed. Agent joined and No agent joined split those by whether a human agent joined. Bot CSAT (no agent) counts chats with no agent, plus chats where a CSAT No brought the agent, so those tiles can include chats that are in Agent joined. Only the platform "Was your query resolved?" question counts (not the bot's own resolve question, and not agent CSAT). Support closed uses the platform reply, not the clock.</p>
     </div>`;
   body.querySelector('#dash-export').addEventListener('click', () => exportDashboardCSV(d));
 }
@@ -724,19 +773,9 @@ function loadedFilesHTML() {
     </div>`;
 }
 
-function rankTable(rows, valueText, nameFn) {
-  if (!rows.length) return '<p class="muted">No evaluated chats in this range.</p>';
-  const max = Math.max(...rows.map((r) => r.count));
-  const nameOf = nameFn || ((r) => plainLabel(r.name));
-  return `<table class="rank">${rows.map((r) => `
-    <tr><td class="name">${esc(nameOf(r))}</td>
-    <td><div class="bar" style="width:${Math.max(2, (100 * r.count) / max)}%"></div></td>
-    <td class="val num">${esc(valueText(r))}</td></tr>`).join('')}</table>`;
-}
-
 function applyListParams(params) {
   const f = state.filters;
-  const funnel = ['cat', 'handoffHappened', 'notHappened', 'oooHandling', 'handoffTopic', 'trigger', 'needed', 'requested', 'neededWhileClosed', 'outcome'].some((k) => params.has(k));
+  const funnel = ['cat', 'handoffHappened', 'notHappened', 'oooHandling', 'handoffTopic', 'trigger', 'needed', 'requested', 'neededWhileClosed', 'outcome', 'botCsat', 'agentCsat', 'tag', 'yesRequest'].some((k) => params.has(k));
   if (params.has('view') && REVIEW_VIEWS.some((v) => v.id === params.get('view'))) {
     state.reviewView = params.get('view');
     saveView(state.reviewView);
@@ -753,6 +792,10 @@ function applyListParams(params) {
   if (params.has('requested')) f.requested = params.get('requested');
   if (params.has('neededWhileClosed')) f.neededWhileClosed = params.get('neededWhileClosed');
   if (params.has('outcome')) f.outcome = params.get('outcome');
+  if (params.has('botCsat')) f.botCsat = params.get('botCsat');
+  if (params.has('agentCsat')) f.agentCsat = params.get('agentCsat');
+  if (params.has('tag')) f.tag = params.get('tag');
+  if (params.has('yesRequest')) f.yesRequest = params.get('yesRequest');
 }
 
 function dispositionFilterFields(f, prefix) {
@@ -810,6 +853,8 @@ function filterChipItems() {
   if (f.outcome) add('outcome', f.outcome);
   if (f.botCsat) add('botCsat', `Bot CSAT: ${CSAT_FILTERS.find((o) => o.value === f.botCsat)?.label || f.botCsat}`);
   if (f.agentCsat) add('agentCsat', `Agent CSAT: ${CSAT_FILTERS.find((o) => o.value === f.agentCsat)?.label || f.agentCsat}`);
+  if (f.tag) add('tag', plainLabel(f.tag, FAILURE_TAG_LABEL));
+  if (f.yesRequest === 'yes') add('yesRequest', 'Agent asked for a Yes');
   if (!f.engagedOnly) add('engagedOnly', 'Including chats with no employer message');
   return items;
 }
@@ -837,6 +882,8 @@ function clearAllExtraFilters() {
   f.outcome = '';
   f.botCsat = '';
   f.agentCsat = '';
+  f.tag = '';
+  f.yesRequest = '';
   f.engagedOnly = true;
 }
 
@@ -902,6 +949,11 @@ function renderList(params) {
             <select id="f-bot-csat">${csatFilterOptions(f.botCsat)}</select></div>
           <div class="field"><label for="f-agent-csat">Agent CSAT</label>
             <select id="f-agent-csat">${csatFilterOptions(f.agentCsat)}</select></div>
+          <div class="field"><label for="f-tag">Failure tag</label>
+            <select id="f-tag">
+              <option value="">Any</option>
+              ${Object.entries(FAILURE_TAG_LABEL).map(([k, v]) => `<option value="${esc(k)}" ${f.tag === k ? 'selected' : ''}>${esc(v)}</option>`).join('')}
+            </select></div>
           <label class="check"><input type="checkbox" id="f-engaged" ${f.engagedOnly ? 'checked' : ''}> Only chats with an employer message</label>
         </div>
       </details>
@@ -938,6 +990,7 @@ function renderList(params) {
   bindSel('#f-outcome', 'outcome');
   bindSel('#f-bot-csat', 'botCsat');
   bindSel('#f-agent-csat', 'agentCsat');
+  bindSel('#f-tag', 'tag');
   bindSel('#f-engaged', 'engagedOnly');
   renderFilterChips();
   renderListBody();
@@ -1487,28 +1540,29 @@ function checksHTML(c) {
 function renderRules() {
   app.innerHTML = `
     <div class="card pad rules">
-      <h2>How the audit queues work</h2>
-      <p class="muted">Rules follow the AI Chatbot Audit &amp; Quality Assurance proposal. Thresholds and keyword lists live in <code>js/config.js</code>.</p>
-      <dl>${CATEGORIES.map((c) => `<dt>${esc(c.name)}</dt><dd><b>Rule:</b> ${esc(c.rule)}<br><b>What to check:</b> ${esc(c.objective)}</dd>`).join('')}</dl>
-      <h2 style="margin-top:24px">Numbers on the overview</h2>
-      <dl>
-        ${['engaged', 'noAgentJoined', 'botCsat', 'overviewAgentCsat', 'medianChatLength', 'avgBotScore', 'inAuditQueue'].map((key) => {
-          const m = METRICS[key];
-          return `<dt>${esc(m.label)}</dt><dd>${esc(m.help)}</dd>`;
-        }).join('')}
-      </dl>
-      <h2 style="margin-top:24px">Handoff disposition</h2>
-      <p class="muted">Each chat has six disposition fields. Support closed comes only from the platform's reply, because hours vary. The clock is never used for that.</p>
+      <h2>Daily audit routine</h2>
+      <ol class="routine">
+        <li>Open <b>Review</b> → <b>⚠ Needs a check</b>.</li>
+        <li>Open the first chat.</li>
+        <li>J / K to move, 1–4 to grade (Pass / Minor / Major / Critical). Add an issue owner and note.</li>
+        <li><b>Export for audit</b> for the auditor sheet, or <b>Export reviews</b> (⋯ menu) to share work by file.</li>
+      </ol>
+      <h2 style="margin-top:24px">Glossary</h2>
+      <p class="muted">Every number the app shows. Label, what it counts, and the base line on the tile.</p>
+      <dl>${Object.values(METRICS).map((m) => `<dt>${esc(m.label)}</dt><dd>${esc(m.help)}${m.base ? ` <span class="muted">Base: ${esc(m.base)}</span>` : ''}</dd>`).join('')}</dl>
+      <h2 style="margin-top:24px">Labels</h2>
       <dl>
         <dt>Needed</dt><dd>${Object.values(DISPOSITION_NEEDED).map(esc).join('; ')}.</dd>
         <dt>Requested</dt><dd>${Object.values(DISPOSITION_REQUESTED).map(esc).join('; ')}.</dd>
-        <dt>Happened</dt><dd>Yes when an agent joined (including flattened rows with agent_joined and no agent session).</dd>
-        <dt>Why requested</dt><dd>Topic (job review, payment or refund, verification, candidates, plans or credits, account, something not working, file or screenshot, job posting, not stated, other) and trigger (${Object.values(TRIGGER_LABEL).map(esc).join('; ')}).</dd>
         <dt>Why it didn't happen</dt><dd>${Object.values(NOT_HAPPENED_LABEL).map(esc).join('; ')}.</dd>
-        <dt>Out-of-hours handling</dt><dd>${Object.values(OOO_HANDLING_LABEL).map(esc).join('; ')}. Judged only on Bot lines right after the request, stopping at the first User or Platform message.</dd>
+        <dt>Out-of-hours handling</dt><dd>${Object.values(OOO_HANDLING_LABEL).map(esc).join('; ')}.</dd>
+        <dt>CSAT</dt><dd>${CSAT_FILTERS.map((o) => esc(o.label)).join(' · ')}.</dd>
+        <dt>Review result</dt><dd>${Object.values(REVIEW_RESULTS).map(esc).join(' · ')}.</dd>
+        <dt>Issue owner</dt><dd>${Object.values(REVIEW_OWNERS).map(esc).join(' · ')}.</dd>
       </dl>
-      <h2 style="margin-top:24px">Dashboard</h2>
-      <p class="muted">The Dashboard tab is volume and bot CSAT for reporting. Chats handled is chats where the employer typed. Agent joined and No agent joined split those by whether a human agent joined. Chats started out of hours (clock) uses 9:00-19:00 IST at chat start; handoff support closed uses the platform reply. Bot CSAT (no agent) sent / Yes / No count chats with no agent, plus chats where a CSAT No brought an agent, so they can include chats that are in Agent joined. The trigger (after inactivity vs after acknowledgement) is the nearest line before the first CSAT question in the transcript. Extra columns: handoff needed, needed but not requested, no agent in hours, support closed (platform), out-of-hours handled correctly.</p>
+      <h2 style="margin-top:24px">Audit queues</h2>
+      <p class="muted">A chat can sit in more than one queue. Thresholds and keyword lists live in <code>js/config.js</code>.</p>
+      <dl>${CATEGORIES.map((c) => `<dt>${esc(c.name)}</dt><dd><b>Rule:</b> ${esc(c.rule)}<br><b>What to check:</b> ${esc(c.objective)}</dd>`).join('')}</dl>
       <h2 style="margin-top:24px">Agent CSAT</h2>
       <dl>
         <dt>Agent chat</dt><dd>One per handoff request in the BlueMachines human-support transcript. A chat with two requests has two agent chats.</dd>
@@ -1521,19 +1575,17 @@ function renderRules() {
         <dt>Came back</dt><dd>After the agent chat the employer asked for support again in the same chat or wrote to the bot.</dd>
         <dt>Timings</dt><dd>First reply: handoff request to the agent's first message. Handle time: agent joined to resolved (resolved chats). Active time: the agent's first to last message. Longest wait: the longest gap between an employer message and the next agent message, including a wait still open when the chat ended.</dd>
       </dl>
-      <h2 style="margin-top:24px">Review</h2>
-      <p class="muted">The Review tab is the daily audit list. Saved views sit above the list, with counts for the current date range: ⚠ Needs a check, Not reviewed, Handoff didn't happen, CSAT No, Out of hours, and All. The last view is remembered in this browser. Search is always visible; other filters sit under More filters and show as removable chips.</p>
-      <p class="muted">Each chat can have a review status: Pass, Minor issue, Major issue, or Critical, with an issue owner (Bot prompt, Handoff &amp; routing, Agent, Platform or system, Policy or process) and a note. Your name is asked once in the review panel and stored here. Keyboard shortcuts on the chat page (not while typing): J next, K previous, 1 Pass, 2 Minor, 3 Major, 4 Critical. ⋯ → Import reviews / Export reviews shares work as a CSV of conversation id plus the five auditor columns; a newer audit date wins on import. Export for audit fills those columns from saved reviews, and leaves them empty when a chat has not been reviewed.</p>
-      <h2 style="margin-top:24px">Exports</h2>
-      <p class="muted">Review has three downloads for the currently filtered chats: <b>Export for audit</b> (the sheet auditors fill in), <b>Full data export</b>, and <b>Download transcripts (.txt)</b>. CSV files start with a UTF-8 BOM so Excel keeps the columns. Every value is a plain label; missing fields are —. The five auditor columns come from saved reviews, or stay empty when the chat has not been reviewed.</p>
-      <dl>
-        <dt>conversation_seconds</dt><dd>BlueMachines duration, including time waiting for an agent and idle time. — when the export had no duration.</dd>
-        <dt>explicitly_resolved (audit and full export)</dt><dd>The platform "Was your query resolved?" answer: CSAT (Yes, clicked or typed), DSAT (No, clicked or typed), or Not captured (asked with no answer, the employer wrote something else, or never asked). If that platform question was never asked, the employer's answer to the bot's older "Did this resolve your query?" is used the same way. The Overview still uses the older combined "resolution" meaning (resolve yes, closing line, or CSAT yes).</dd>
-        <dt>agent_csat_reason</dt><dd>From the last agent session where the feedback question was sent: Clicked Yes/No (and after N min from the question to the click), Typed "…", Employer wrote something else, Asked, no answer, or Not asked (with why, in plain words). — when the chat had no agent session. Appends " · agent asked for a Yes" when the agent asked the employer to click Yes.</dd>
-        <dt>audit_result</dt><dd>Pass · Minor issue · Major issue · Critical</dd>
-        <dt>issue_owner</dt><dd>Bot prompt · Handoff &amp; routing · Agent · Platform or system · Policy or process</dd>
-        <dt>auditor_notes, audited_by, audit_date</dt><dd>From the saved review when present; otherwise empty.</dd>
-      </dl>
+      <h2 style="margin-top:24px">Export columns</h2>
+      <p class="muted">Audit export: ${AUDIT_HEADERS.map(esc).join(', ')}.</p>
+      <p class="muted">Full data export: ${FULL_HEADERS.map(esc).join(', ')}.</p>
+      <p class="muted">The five auditor columns come from saved reviews, or stay empty when the chat has not been reviewed. Reports → Export CSV keeps the same dashboard columns as before.</p>
+      <h2 style="margin-top:24px">Data notes</h2>
+      <ul>
+        <li>Support hours vary — "support closed" comes from the platform reply, never the clock.</li>
+        <li>Chat length is BlueMachines duration and includes waiting for an agent and idle time.</li>
+        <li>Platform CSAT exists from prompt v124, 4 Dec 2026 (about 16:15 IST).</li>
+        <li>Reviews are stored in this browser unless you export them.</li>
+      </ul>
       <h2 style="margin-top:24px">Your escalations</h2>
       <p class="muted">${Object.keys(state.escalations).length} chats marked or imported in this browser.</p>
       <div class="row-actions">
@@ -1652,7 +1704,7 @@ function sessionListHTML(rows, pageKey, heading, linkAgents) {
         <button class="btn" id="sl-export" ${rows.length ? '' : 'disabled'}>Export these chats to CSV</button>
       </div>
       <div class="table-wrap"><table class="list">
-        <thead><tr><th>Requested (IST)</th><th>Employer</th><th>Agent</th><th>Outcome</th><th>Times (IST)</th><th class="num">First reply</th><th class="num">Handle time</th><th class="num">Longest wait</th><th>CSAT</th><th>Asked for a Yes</th><th>After the agent chat</th></tr></thead>
+        <thead><tr><th>Requested (IST)</th><th>Employer</th><th>Agent</th><th>Outcome</th><th>Times (IST)</th><th class="num">First reply</th><th class="num">Handle time</th><th class="num">Longest wait</th><th>CSAT</th><th>Asked for a Yes</th><th>After the agent chat</th><th>Review</th></tr></thead>
         <tbody>${slice.map((s, i) => `<tr class="row" data-id="${esc(s.conversationId)}">
           <td class="when num">${esc(fmtDate(s.dateIST))}<br><span class="muted">${esc(s.timeIST)}${s.inSupportHours ? '' : ' · outside hours'}</span><br><span class="muted small">${esc(s.conversationId)}${s.sessionsInChat > 1 ? ` · request ${s.no} of ${s.sessionsInChat}` : ''}</span><br><button class="btn small" data-msgs="${i}" style="margin-top:6px">Show messages</button></td>
           <td>${esc(s.employerName || '–')}<br><span class="muted small">${esc(s.employerId || '')}</span><br><span class="muted small num">${esc(s.phoneNumber || '')}</span></td>
@@ -1665,7 +1717,8 @@ function sessionListHTML(rows, pageKey, heading, linkAgents) {
           <td>${answerChip(s)}${s.csatAsked ? `<br><span class="muted small">asked ${esc(istClock(s.feedbackAt[0]))}${s.csatAsked > 1 ? ` (${s.csatAsked} times)` : ''}</span>` : ''}${s.csatAnswerText !== null ? `<br><span class="muted small">"${esc(truncate(s.csatAnswerText, 40))}" at ${esc(istClock(s.csatAnswerAt))}</span>` : ''}${s.csatTypedText ? `<br><span class="muted small">typed "${esc(truncate(s.csatTypedText, 40))}"</span>` : ''}</td>
           <td>${s.yesRequests ? `<span class="chip warn" title="${esc(s.yesRequestText || '')}">Asked ×${s.yesRequests}</span>` : '<span class="muted">–</span>'}</td>
           <td class="small">${s.askedForSupportAgain ? 'Asked for support again<br>' : ''}${s.wroteToBotAfter ? `Wrote to the bot: "${esc(truncate(s.wroteToBotAfter, 50))}"` : ''}${s.frustration.length ? `<br><span class="chip alert">${esc(s.frustration.join(', '))}</span>` : ''}${!s.askedForSupportAgain && !s.wroteToBotAfter && !s.frustration.length ? '<span class="muted">–</span>' : ''}</td>
-        </tr>`).join('') || '<tr><td colspan="11" class="muted" style="padding:24px">No agent chats match these filters.</td></tr>'}</tbody>
+          <td>${reviewPill(getReview(s.conversationId))}</td>
+        </tr>`).join('') || '<tr><td colspan="12" class="muted" style="padding:24px">No agent chats match these filters.</td></tr>'}</tbody>
       </table></div>
       ${pages > 1 ? `<div class="pager"><button class="btn" id="sl-prev" ${state[pageKey] === 1 ? 'disabled' : ''}>Previous</button><span class="muted">Page ${state[pageKey]} of ${pages}</span><button class="btn" id="sl-next" ${state[pageKey] === pages ? 'disabled' : ''}>Next</button></div>` : ''}
     </div>`;
@@ -1689,7 +1742,7 @@ function bindSessionList(root, rows, pageKey, rerender, back, fileTag) {
     }
     const row = document.createElement('tr');
     row.className = 'msgs-row';
-    row.innerHTML = `<td colspan="11">${agentLogHTML(slice[Number(btn.dataset.msgs)])}</td>`;
+    row.innerHTML = `<td colspan="12">${agentLogHTML(slice[Number(btn.dataset.msgs)])}</td>`;
     tr.after(row);
     btn.textContent = 'Hide messages';
   }));
@@ -1703,7 +1756,7 @@ function renderAgents(params) {
   const f = state.agentFilters;
   const names = [...new Set(sessionsInRange().flatMap((s) => [s.creditedAgent, ...s.agents]))].sort();
   app.innerHTML = `
-    <div class="section-head"><h2>Agent CSAT</h2><span class="muted small">Support agent chats from the BlueMachines human-support transcript, one row per handoff request. Click an agent to see all their chats.</span></div>
+    <div class="section-head"><h2>Agents</h2><span class="muted small">Support agent chats from the BlueMachines human-support transcript, one row per handoff request. Click an agent to see all their chats.</span></div>
     <div class="filters card pad" id="ag-filters">
       <div class="field"><label for="ag-agent">Agent</label>
         <select id="ag-agent"><option value="">All agents</option>${names.map((n) => `<option ${f.agent === n ? 'selected' : ''}>${esc(n)}</option>`).join('')}</select></div>
@@ -1737,6 +1790,15 @@ function renderAgentsBody() {
   const agents = agentSummary(all);
   const sortKey = { chats: (r) => -r.sessions, yes: (r) => (r.yesPctOfAnswers ?? 101), answer: (r) => (r.responseRatePct ?? 101), reply: (r) => -(r.medianFirstReplySeconds ?? -1), back: (r) => -r.cameBack }[f.sort] || ((r) => -r.sessions);
   agents.sort((a, b) => (a.agent === NO_AGENT) - (b.agent === NO_AGENT) || sortKey(a) - sortKey(b) || a.agent.localeCompare(b.agent));
+  const pool = (key, worse) => {
+    const list = agents.filter((a) => a.agent !== NO_AGENT && a.sessions >= 5 && a[key] != null);
+    if (!list.length) return new Set();
+    const sorted = [...list].sort((a, b) => (worse ? b[key] - a[key] : a[key] - b[key]));
+    return new Set(sorted.slice(0, Math.max(1, Math.ceil(list.length * 0.2))).map((a) => a.agent));
+  };
+  const slowAgents = pool('medianFirstReplySeconds', true);
+  const slowHandleAgents = pool('medianHandleSeconds', true);
+  const backAgents = pool('cameBack', true);
   const rows = filterSessions(f.agent ? all.filter((s) => s.creditedAgent === f.agent || s.agents.includes(f.agent)) : all, f);
   body.innerHTML = `
     ${agentTilesHTML(t)}
@@ -1752,27 +1814,63 @@ function renderAgentsBody() {
             <option value="reply" ${f.sort === 'reply' ? 'selected' : ''}>Slowest first reply</option>
             <option value="back" ${f.sort === 'back' ? 'selected' : ''}>Most came back</option>
           </select>
+          <label class="check"><input type="checkbox" id="ag-more" ${state.agentMoreCols ? 'checked' : ''}> More columns</label>
           <button class="btn" id="ag-export-agents">Export agents CSV</button>
         </span>
       </div>
-      <div class="table-wrap"><table class="list">
-        <thead><tr><th>Agent</th><th class="num">Agent chats</th><th class="num">Involved</th><th class="num">Passed on</th><th class="num">Resolved</th><th class="num">Closed by employer</th><th class="num">Timed out</th><th class="num">Open</th>
-          <th class="num">CSAT asked</th><th class="num">Answered</th><th class="num">Yes</th><th class="num">No</th><th class="num">Answer rate</th><th>CSAT yes</th><th>Asked for a Yes</th><th>Did not ask</th>
-          <th class="num">Asked for a Yes chats</th><th class="num">Quiet (answered)</th><th class="num">Not resolved after handback</th><th class="num">Came back</th><th class="num">Median first reply</th><th class="num">Median handle time</th><th class="num">Longest wait</th><th>Dates (IST)</th></tr></thead>
-        <tbody>${agents.map((r) => `<tr class="row" data-agent="${esc(r.agent)}">
-          <td class="nowrap"><a href="${agentHref(r.agent)}"><b>${esc(r.agent)}</b></a></td><td class="num">${r.sessions}</td><td class="num">${r.involved}</td><td class="num">${r.passedOn}</td>
-          <td class="num">${r.resolved}</td><td class="num">${r.closedByEmployer}</td><td class="num">${r.timedOut}</td><td class="num">${r.open}</td>
-          <td class="num">${r.csatAskedSessions}</td><td class="num">${r.answered}</td><td class="num">${r.yes}</td><td class="num">${r.no}</td>
-          ${pctCell(r.responseRatePct)}${csatShareCell(r.yes, r.no)}${csatShareCell(r.yesAsk, r.noAsk)}${csatShareCell(r.yesNoAsk, r.noNoAsk)}
-          <td class="num">${r.yesRequestSessions}</td><td class="num">${esc(fmtDuration(r.medianQuietAnsweredSeconds))}</td><td class="num">${r.notResolvedAfterHandback}</td><td class="num">${r.cameBack}</td>
-          <td class="num">${esc(fmtDuration(r.medianFirstReplySeconds))}</td><td class="num">${esc(fmtDuration(r.medianHandleSeconds))}</td><td class="num">${esc(fmtDuration(r.maxLongestWaitSeconds))}</td>
-          <td class="when">${esc(r.firstDate ? `${fmtDate(r.firstDate)} to ${fmtDate(r.lastDate)}` : '–')}</td>
-        </tr>`).join('')}</tbody>
+      <div class="table-wrap"><table class="list compact more-cols ${state.agentMoreCols ? 'show-extra' : ''}">
+        <thead><tr>
+          <th>Agent</th><th class="num">Agent chats</th><th class="num">Resolved %</th>
+          <th class="num">Median first reply</th><th class="num">Median handle time</th>
+          <th class="num">CSAT asked %</th><th class="num">Answered %</th><th>Agent CSAT</th>
+          <th class="num">Asked for a Yes %</th><th class="num">Came back</th><th class="num">Longest wait</th>
+          <th class="num extra">Involved</th><th class="num extra">Passed on</th>
+          <th class="num extra">Closed by employer</th><th class="num extra">Timed out</th><th class="num extra">Open</th>
+          <th class="num extra">CSAT asked</th><th class="num extra">Answered</th><th class="num extra">Yes</th><th class="num extra">No</th>
+          <th class="extra">Asked for a Yes</th><th class="extra">Did not ask</th>
+          <th class="num extra">Quiet (answered)</th><th class="num extra">Not resolved after handback</th>
+          <th class="extra">Dates (IST)</th>
+        </tr></thead>
+        <tbody>${agents.map((r) => {
+          const slowReply = slowAgents.has(r.agent);
+          const slowHandle = slowHandleAgents.has(r.agent);
+          const highBack = backAgents.has(r.agent);
+          const mark = (on, text) => (on ? `<span class="hl">${text}<span class="mark">▲</span></span>` : text);
+          const resolvedPct = r.sessions ? fmtPct((100 * r.resolved) / r.sessions) : '–';
+          const askedPct = r.sessions ? fmtPct((100 * r.csatAskedSessions) / r.sessions) : '–';
+          const answeredPct = fmtPct(r.responseRatePct);
+          const yesAskPct = r.csatAskedSessions ? fmtPct((100 * r.yesRequestSessions) / r.csatAskedSessions) : '–';
+          return `<tr class="row" data-agent="${esc(r.agent)}">
+          <td class="nowrap"><a href="${agentHref(r.agent)}"><b>${esc(r.agent)}</b></a></td>
+          <td class="num">${r.sessions}</td>
+          <td class="num">${esc(resolvedPct)}</td>
+          <td class="num">${mark(slowReply, esc(fmtDuration(r.medianFirstReplySeconds)))}</td>
+          <td class="num">${mark(slowHandle, esc(fmtDuration(r.medianHandleSeconds)))}</td>
+          <td class="num">${esc(askedPct)}</td>
+          <td class="num">${esc(answeredPct)}</td>
+          <td class="nowrap">${r.yes} Yes · ${r.no} No</td>
+          <td class="num">${esc(yesAskPct)}</td>
+          <td class="num">${mark(highBack, String(r.cameBack))}</td>
+          <td class="num">${esc(fmtDuration(r.maxLongestWaitSeconds))}</td>
+          <td class="num extra">${r.involved}</td><td class="num extra">${r.passedOn}</td>
+          <td class="num extra">${r.closedByEmployer}</td><td class="num extra">${r.timedOut}</td><td class="num extra">${r.open}</td>
+          <td class="num extra">${r.csatAskedSessions}</td><td class="num extra">${r.answered}</td><td class="num extra">${r.yes}</td><td class="num extra">${r.no}</td>
+          <td class="extra">${r.yesAsk + r.noAsk < THRESHOLDS.minCsatAnswers ? '—' : `${Math.round((1000 * r.yesAsk) / (r.yesAsk + r.noAsk)) / 10}%`}</td>
+          <td class="extra">${r.yesNoAsk + r.noNoAsk < THRESHOLDS.minCsatAnswers ? '—' : `${Math.round((1000 * r.yesNoAsk) / (r.yesNoAsk + r.noNoAsk)) / 10}%`}</td>
+          <td class="num extra">${esc(fmtDuration(r.medianQuietAnsweredSeconds))}</td>
+          <td class="num extra">${r.notResolvedAfterHandback}</td>
+          <td class="when extra">${esc(r.firstDate ? `${fmtDate(r.firstDate)} to ${fmtDate(r.lastDate)}` : '–')}</td>
+        </tr>`;
+        }).join('')}</tbody>
       </table></div>
     </div>
     ${daysTableHTML(csatDaily(scope), f.agent ? `By day · ${f.agent}` : 'By day')}
     ${sessionListHTML(rows, 'agentPage', `${rows.length} agent chats${f.agent ? ` with ${esc(f.agent)} (credited or involved)` : ''}`, true)}`;
   body.querySelector('#ag-sort').addEventListener('change', (e) => { f.sort = e.target.value; renderAgentsBody(); });
+  body.querySelector('#ag-more')?.addEventListener('change', (e) => {
+    state.agentMoreCols = e.target.checked;
+    renderAgentsBody();
+  });
   body.querySelectorAll('tr.row[data-agent]').forEach((tr) => tr.addEventListener('click', () => { location.hash = agentHref(tr.dataset.agent); }));
   body.querySelector('#ag-export-agents').addEventListener('click', () => exportAgentsCSV(agents));
   bindSessionList(body, rows, 'agentPage', renderAgentsBody, { href: location.hash || '#/agents', label: 'Back to Agent CSAT' }, f.agent);

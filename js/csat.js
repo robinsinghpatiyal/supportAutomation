@@ -101,5 +101,8 @@ export function matchesCsatFilter(state, source, filter) {
   if (key === 'no_answer') return state === 'no_answer';
   if (key === 'other') return state === 'other';
   if (key === 'not_asked') return !state || state === 'not_asked';
+  if (key === 'asked') return !!(state && state !== 'not_asked');
+  if (key === 'answered') return state === 'yes' || state === 'no';
+  if (key === 'typed') return source === 'typed' && (state === 'yes' || state === 'no');
   return true;
 }

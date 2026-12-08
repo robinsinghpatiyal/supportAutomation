@@ -14,8 +14,8 @@ const {
   lookupLabel, LANGUAGE_LABEL, plainLabel,
 } = await import('../js/config.js');
 const { agentSummary, csatCounts, csatDaily, csatShareLabel } = await import('../js/agents.js');
-const { classifyTypedCsat, csatDisplay } = await import('../js/csat.js');
-const { summarize, dashboardKpis, DASHBOARD_FIELDS, DASHBOARD_GROUPS, METRICS } = await import('../js/metrics.js');
+const { classifyTypedCsat, csatDisplay, matchesCsatFilter } = await import('../js/csat.js');
+const { summarize, dashboardKpis, DASHBOARD_FIELDS, DASHBOARD_GROUPS, METRICS, botQuality } = await import('../js/metrics.js');
 const { handoffRequests, outcomeLabel } = await import('../js/handoffs.js');
 const { agentCsatReason, cleanTranscript, displayPlatformLine, auditRows, AUDIT_HEADERS } = await import('../js/exports.js');
 const {
@@ -1866,6 +1866,23 @@ assert.match(METRICS.medianChatLength.help, /BlueMachines duration; includes wai
 assert.equal(METRICS.inAuditQueue.base, 'of engaged chats');
 assert.equal(METRICS.overviewAgentCsat.label, 'Agent CSAT');
 assert.equal(METRICS.agentCsatYes.label, 'Agent CSAT');
+assert.equal(METRICS.totalResolved.label, 'Chats handled');
+assert.equal(METRICS.handoffDidntHappen.label, "Handoff didn't happen");
+assert.equal(METRICS.needsCheck.label, 'Needs a check');
+assert.equal(matchesCsatFilter('yes', 'typed', 'asked'), true);
+assert.equal(matchesCsatFilter('not_asked', null, 'asked'), false);
+assert.equal(matchesCsatFilter('yes', 'typed', 'typed'), true);
+assert.equal(matchesCsatFilter('yes', 'button', 'typed'), false);
+{
+  const q = botQuality([
+    { engaged: true, hasEval: true, primaryIntent: 'job_status', botScorePct: 80, failureTags: ['WRONG_ANSWER'], disposition: { needed: 'employer_asked', happened: false }, outcome: 'unresolved', alerts: ['x'] },
+    { engaged: true, hasEval: true, primaryIntent: 'job_status', botScorePct: 60, failureTags: ['WRONG_ANSWER'], disposition: { needed: 'not_needed', happened: false }, outcome: 'resolved', alerts: [] },
+  ]);
+  assert.equal(q.topics[0].chats, 2);
+  assert.equal(q.topics[0].topFailure, 'WRONG_ANSWER');
+  assert.equal(q.tags[0].name, 'WRONG_ANSWER');
+  assert.equal(q.tags[0].count, 2);
+}
 assert.ok(!CATEGORIES.find((c) => c.key === 'flow_checks').rule.includes('AFTER_HOURS_WRONG'));
 assert.equal(lookupLabel('job_status'), 'Job status lookup');
 assert.equal(lookupLabel('verification'), 'Verification lookup');

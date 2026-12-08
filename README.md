@@ -3,10 +3,10 @@
 A small web app for the support team to audit Apna Expert (support bot) chats from a MongoDB export of the `supportPostChat` collection, until the analytics tables are ready.
 
 - Drop a MongoDB export (JSON/NDJSON) or a transcripts CSV downloaded from BlueMachines and it shows 9 audit queues, headline numbers, and every chat with its transcript and the evaluator's turn-by-turn notes.
-- The **Dashboard** tab is the reporting view: chats handled, agent joined, no agent joined, chats started out of hours (clock), no-agent chats where a handoff was requested, and Bot CSAT (no agent) sent/Yes/No split by after inactivity vs after acknowledgement. Extra columns: handoff needed, needed but not requested, no agent in hours, support closed (platform), out-of-hours handled correctly. Those CSAT tiles count chats with no agent, plus chats where a CSAT No brought an agent. By-day table and CSV.
+- The **Reports** tab (`#/dashboard`) is the reporting view: one table of metrics (Volume · Handoff · Bot CSAT (no agent)) by day plus Total. Export CSV keeps the same columns as before. Those CSAT rows count chats with no agent, plus chats where a CSAT No brought an agent.
 - The **Review** tab (`#/list`) is the daily audit list. Saved views (Needs a check, Not reviewed, Handoff didn't happen, CSAT No, Out of hours, All) sit above the list with counts for the current date range; the last view is remembered in this browser. Search (name, phone, user id, conversation id) is always visible; other filters sit under More filters and show as removable chips. Compact rows, review status, and downloads: **Export for audit**, **Full data export**, and **Download transcripts (.txt)**. `#/transcripts` redirects here.
 - Review status is stored in this browser (Pass · Minor issue · Major issue · Critical, with an issue owner and note). **Export for audit** fills `audit_result`, `issue_owner`, `auditor_notes`, `audited_by`, `audit_date` from saved reviews, and leaves them empty when a chat has not been reviewed. ⋯ → Import reviews / Export reviews shares that work as a CSV; a newer `audit_date` wins on import. Chat page shortcuts: J / K next / previous, 1–4 for Pass / Minor / Major / Critical (not while typing).
-- The **Agent CSAT** tab splits every BlueMachines human-support transcript into agent chats (one per handoff request) and shows, per agent and per day: chats credited and involved, outcomes, how often the feedback (CSAT) question was sent, Yes/No answers from the button or a typed reply (a Yes share only with at least 20 answers), coverage and not-asked reasons, chats where the agent asked for a Yes, quiet time before the question, employers who came back, and first-reply, handle and wait times. Typed replies that are not yes/no sit in their own column (Typed something else). Every agent chat is listed with the employer, agents, IST times and the answer text, with CSV downloads for the agent summary and the chat list. Click an agent's name to open their page with their numbers and every chat they were part of; each chat can show its agent messages in place.
+- The **Agents** tab splits every BlueMachines human-support transcript into agent chats (one per handoff request) and shows a compact table (More columns for the rest). Slowest 20% first reply / handle time and top 20% came back (agents with at least 5 chats) get a small highlight. Click an agent for their page; each chat row shows review status.
 - **Data never leaves the browser.** Files are read locally. Nothing is uploaded or stored on a server, so the Vercel deployment holds no chat data. Refreshing the tab clears the loaded chats.
 - No build step, no dependencies: plain HTML, CSS and JavaScript modules.
 
@@ -88,10 +88,10 @@ All thresholds, keyword lists and fixed bot lines are in **`js/config.js`**.
 | Engaged chats | Chats where the employer typed at least one message. Platform lines (timers, CSAT clicks, idle timeout) do not count |
 | No agent joined | Engaged chats where a human agent did not join. Sub-line: how many needed a human but did not get one |
 | Handoff funnel | Engaged chats → handoff needed → requested → agent joined, then didn't-happen rows by why it didn't happen. Counts are chats from the disposition |
-| Why a human was needed | Chats by topic, with the trigger mix in the sub-text |
+| Bot quality | By topic (chats, avg bot score, needed a human %, not resolved %, most common failure), failure types with a Review link, and prompt versions when the range has two or more |
 | Out of hours | Chats that needed help while support was closed, how many got the correct out-of-hours message, and each issue type. Support closed is from the platform reply, not the clock |
 | Bot CSAT | Yes share of platform "Was your query resolved?" answers (button or typed) on chats where the employer typed. A share needs 20 answers; below that the tile shows counts. Asked with no employer message is not scored. The bot's own resolve question never counts |
-| Agent CSAT | On Overview: Yes and No counts, with how many of the asked questions were answered. Agent CSAT tab uses the same definition as the tiles there. Dated by the handoff request |
+| Agent CSAT | Yes share of Yes/No answers after the agent feedback question (button or typed). Dated by the handoff request. A share needs 20 answers. Overview also has a two-column CSAT panel (Asked · Answered · Yes · No · Other reply · No answer · Typed answers) |
 | Median chat length | BlueMachines duration; includes waiting for an agent and idle time |
 | Avg bot score | 100 × sum of turn scores ÷ (5 × turns), averaged over evaluated chats |
 
@@ -99,7 +99,7 @@ Disposition labels — **needed:** Employer asked for a person; Needed by a rule
 
 ## CSAT
 
-Bot CSAT is the platform "Was your query resolved?" question. Agent CSAT is the `feedback_prompt` after a support agent resolves the chat. Each counts an answer whether the employer clicked Yes/No or typed it, and is shown as **one value** everywhere (filters, chat page, Agent CSAT list, Review, export).
+Bot CSAT is the platform "Was your query resolved?" question. Agent CSAT is the `feedback_prompt` after a support agent resolves the chat. Each counts an answer whether the employer clicked Yes/No or typed it, and is shown as **one value** everywhere (filters, chat page, Agents list, Review, export).
 
 - **Button wins.** If a Yes/No click is in the same question window, that is the answer even if they also typed.
 - **Typed "ok" = Yes.** Whole-message yes also includes ok, okay, okk, k, done, solved, ho gaya, hogaya, thanks, thank you, thankyou, yes it is, yes done, plus the existing yes/y/haan/👍 list. No adds not solved, not done, still not, abhi bhi nahi, nahi hua hai, plus the existing no/nahi/not resolved list. Short messages (≤ 6 words) that start with a yes/no term, or that contain "not resolved", "not done", "still not", "nahi hua" or "nhi hua", also count. No is checked before yes, so "ok but not resolved" is No. Anything else is not an answer (the employer asked something else).
@@ -134,6 +134,7 @@ This `tool/handoff-disposition` branch is the handoff and CSAT work before it la
 - **Two exports** of the currently filtered chats: **Export for audit** (the auditor sheet) and **Full data export** (every column plus the disposition as plain labels). Both start with a UTF-8 BOM, guard formula injection, use the readable transcript, and never emit raw codes. Temporary `disp_*` columns are gone.
 - **UI-1.** One METRICS registry (Overview Bot CSAT is engaged typed answers; Dashboard CSAT is chats with no agent plus CSAT No that brought an agent). Failure tags, intents, evaluator checks, reply types and tool results are plain words. Shared sticky filter bar (All · Today · Yesterday · 7 days · 30 days). Tiles: label, value, one base line, optional previous-period change, ⓘ help.
 - **UI-2.** Conversations is now Review: saved views, compact rows, review status in this browser, import/export of reviews, chat-page shortcuts (J/K, 1–4). The Transcript generator tab is gone; `#/transcripts` redirects to Review.
+- **UI-3.** Overview: six tiles, CSS funnel bars, CSAT panel, bot quality tables, compact out-of-hours and queues. Dashboard is Reports (same CSV). How it works is Help (daily routine, METRICS glossary).
 
 Column definitions (audit export; labels only, `—` if not applicable; only the five auditor columns may be empty):
 
@@ -177,6 +178,6 @@ Column definitions (audit export; labels only, `—` if not applicable; only the
 
 ## Known limits
 
-- **Escalations are saved per browser** (localStorage). To share them, use *How it works → Download escalations CSV*, and import that CSV on another machine.
+- **Escalations are saved per browser** (localStorage). To share them, use *Help → Download escalations CSV*, and import that CSV on another machine.
 - **Test chats** are hidden when their conversation id matches `TEST_CONVERSATION_PATTERNS`, their Apna employer id is in `TEST_USER_IDS`, or their phone number matches one associated with those test users in the loaded data.
 - **When the analytics tables are ready**, replace the file upload with a fetch from the analytics API: `loadText()` in `js/main.js` already takes the raw text of an export, so an API that returns the same documents plugs in there.

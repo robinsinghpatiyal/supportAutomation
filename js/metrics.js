@@ -3,6 +3,7 @@
 import { CATEGORIES, HANDOFF_TOPIC_LABEL, NOT_HAPPENED_LABEL, OOO_HANDLING_LABEL, TRIGGER_LABEL, THRESHOLDS } from './config.js';
 import { explicitlyResolved } from './audit.js';
 import { csatCounts, csatShareLabel } from './agents.js';
+import { outcomeLabel } from './handoffs.js';
 
 const avg = (xs) => (xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : null);
 const median = (xs) => {
@@ -42,6 +43,12 @@ export const METRICS = Object.fromEntries([
   metric('inAuditQueue', 'In an audit queue', 'Queued',
     'Chats in at least one audit queue.',
     'of engaged chats'),
+  metric('handoffDidntHappen', "Handoff didn't happen", "Didn't happen",
+    'Chats where a human was needed or requested and no agent joined.',
+    'of N needed'),
+  metric('needsCheck', 'Needs a check', 'Needs a check',
+    'Chats with an alert that needs a human check (handoff, review, Sales lead or file).',
+    'chats'),
   metric('totalResolved', 'Chats handled', 'Total',
     'Chats where the employer typed, in this range.',
     'employer typed in this range'),
@@ -263,6 +270,9 @@ export function summarize(convs) {
     botCsatTimerAnswered: answered(timerAsked).length,
     botCsatNotSentEarlier: convs.filter((c) => c.botCsatNotSentEarlier > 0).length,
     botCsatAfterClosed: botAnswersFromEngaged.filter((c) => c.botCsatAfterClosed).length,
+    botCsatOther: engaged.filter((c) => !c.botCsatNoMessage && c.botCsatState === 'other').length,
+    botCsatNoAnswer: engaged.filter((c) => !c.botCsatNoMessage && c.botCsatState === 'no_answer').length,
+    alerts: convs.filter((c) => (c.alerts || []).length).length,
     explicitResolvedPct: pct(engaged.filter(explicitlyResolved).length, engaged.length),
     medianConversationSeconds: median(convs.map((c) => c.durationSeconds).filter((x) => x !== null)),
     avgConversationSeconds: avg(convs.map((c) => c.durationSeconds).filter((x) => x !== null)),
@@ -410,6 +420,68 @@ export function dashboardKpis(convs) {
 
 export function topTags(convs, limit = 8) {
   const m = new Map();
-  for (const c of convs) for (const t of new Set(c.failureTags)) m.set(t, (m.get(t) || 0) + 1);
-  return [...m.entries()].map(([name, count]) => ({ name, count })).sort((a, b) => b.count - a.count).slice(0, limit);
+  for (const c of convs) for (const t of new Set(c.failureTags || [])) m.set(t, (m.get(t) || 0) + 1);
+  const rows = [...m.entries()].map(([name, count]) => ({ name, count })).sort((a, b) => b.count - a.count);
+  return limit ? rows.slice(0, limit) : rows;
+}
+
+function notResolvedChat(c) {
+  const o = outcomeLabel(c);
+  return o === 'Not resolved' || o === "Not resolved: handoff didn't happen";
+}
+
+export function botQuality(convs) {
+  const engaged = convs.filter((c) => c.engaged);
+  const evaluated = engaged.filter((c) => c.hasEval);
+  const byIntent = new Map();
+  for (const c of engaged) {
+    const name = c.primaryIntent || 'other';
+    const r = byIntent.get(name) || { name, chats: 0, scores: [], needed: 0, notResolved: 0, tags: new Map() };
+    r.chats++;
+    if (c.botScorePct !== null) r.scores.push(c.botScorePct);
+    if (wasNeeded(c)) r.needed++;
+    if (notResolvedChat(c)) r.notResolved++;
+    for (const t of new Set(c.failureTags || [])) r.tags.set(t, (r.tags.get(t) || 0) + 1);
+    byIntent.set(name, r);
+  }
+  const topics = [...byIntent.values()].map((r) => {
+    const top = [...r.tags.entries()].sort((a, b) => b[1] - a[1])[0];
+    return {
+      name: r.name,
+      chats: r.chats,
+      avgScore: avg(r.scores),
+      neededPct: pct(r.needed, r.chats),
+      notResolvedPct: pct(r.notResolved, r.chats),
+      topFailure: top ? top[0] : '',
+    };
+  }).sort((a, b) => b.chats - a.chats);
+
+  const tagMap = new Map();
+  for (const c of evaluated) for (const t of new Set(c.failureTags || [])) tagMap.set(t, (tagMap.get(t) || 0) + 1);
+  const tags = [...tagMap.entries()].map(([name, count]) => ({
+    name, count, share: pct(count, evaluated.length),
+  })).sort((a, b) => b.count - a.count);
+
+  const versionIds = [...new Set(engaged.map((c) => c.evalVersion).filter(Boolean))].sort();
+  const versions = versionIds.map((v) => {
+    const list = engaged.filter((c) => c.evalVersion === v);
+    const ev = list.filter((c) => c.hasEval);
+    const answers = list.filter((c) => !c.botCsatNoMessage && (c.botCsat === 'yes' || c.botCsat === 'no'));
+    const yes = answers.filter((c) => c.botCsat === 'yes').length;
+    const tagCounts = new Map();
+    for (const c of ev) for (const t of new Set(c.failureTags || [])) tagCounts.set(t, (tagCounts.get(t) || 0) + 1);
+    const topFailures = [...tagCounts.entries()].sort((a, b) => b[1] - a[1]).slice(0, 3).map(([name, n]) => ({ name, n }));
+    return {
+      version: v,
+      chats: list.length,
+      avgScore: avg(ev.map((c) => c.botScorePct).filter((x) => x !== null)),
+      neededPct: pct(list.filter(wasNeeded).length, list.length),
+      joinedPct: pct(list.filter((c) => disp(c).happened).length, list.length),
+      botCsatYes: yes,
+      botCsatAnswers: answers.length,
+      botCsatYesPct: answers.length >= THRESHOLDS.minCsatAnswers ? pct(yes, answers.length) : null,
+      topFailures,
+    };
+  });
+  return { topics, tags, evaluated: evaluated.length, versions };
 }
