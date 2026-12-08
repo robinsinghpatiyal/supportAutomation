@@ -32,7 +32,16 @@ const YES_WORDS = new Set([
 const FILLER_WORDS = new Set([
   'sir', 'mam', 'maam', 'madam', 'ji', 'please', 'plz', 'pls', 'you', 'so', 'much',
   'very', 'now', 'it', 'is', 'its', 'ho', 'gaya', 'hai', 'hua', 'live', 'working',
-  'good', 'great', 'fine', 'for', 'your', 'the', 'help', 'support', 'all',
+  'good', 'great', 'fine', 'for', 'your', 'the', 'all',
+]);
+
+const THANKS_PHRASES = [
+  'for your help', 'for the help', 'for your support', 'for the support', 'for helping',
+];
+
+const QUESTION_STARTERS = new Set([
+  'why', 'what', 'how', 'when', 'where', 'which', 'kab', 'kyu', 'kyun', 'kyon', 'kya',
+  'can', 'could', 'is', 'are', 'do', 'does', 'will',
 ]);
 
 function normalizeCsat(text) {
@@ -53,14 +62,24 @@ function everyWordAllowed(words, content) {
     && words.every((w) => content.has(w) || FILLER_WORDS.has(w));
 }
 
+function stripThanksPhrases(s) {
+  let out = s;
+  for (const phrase of THANKS_PHRASES) out = out.split(phrase).join(' ');
+  return out.replace(/\s+/g, ' ').trim();
+}
+
 export function classifyTypedCsat(text) {
-  const s = normalizeCsat(text);
+  const original = String(text ?? '');
+  const s = normalizeCsat(original);
   if (!s) return null;
   if (NOT_AN_ANSWER.some((p) => startsWithPhrase(s, p))) return null;
   const words = s.split(' ').filter(Boolean);
-  if (words.length <= 8 && NO_PHRASES.some((p) => s.includes(p))) return 'no';
-  if (everyWordAllowed(words, NO_WORDS)) return 'no';
-  if (everyWordAllowed(words, YES_WORDS)) return 'yes';
+  const first = words[0] || '';
+  if (!original.includes('?') && !QUESTION_STARTERS.has(first) && words.length <= 6
+    && NO_PHRASES.some((p) => s.includes(p))) return 'no';
+  const checkWords = stripThanksPhrases(s).split(' ').filter(Boolean);
+  if (everyWordAllowed(checkWords, NO_WORDS)) return 'no';
+  if (everyWordAllowed(checkWords, YES_WORDS)) return 'yes';
   return null;
 }
 

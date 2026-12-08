@@ -1426,11 +1426,12 @@ assert.equal(agentReceiptOnly.csatTypedText, null);
 const typedYes = [
   'yes', 'Yes', 'YES', 'Ok', 'ok', 'Yess', 'Resolved', 'Ok sure', 'Okay sir',
   'Ok thank you,madam', 'Yes , Thank you .', 'Thank you madam', 'Thanks for your help.',
-  'ok Thanks', 'Yes now live', 'yes please', '👍',
+  'ok Thanks', 'Yes now live', 'yes please', '👍', 'thnks for your support for now',
 ];
 const typedNo = [
   'no', 'No', 'nahi', 'refund not done yet', 'still not activatyed',
   'Yes not happening', 'nahi hua',
+  'The portal is not working', 'Still under review', "It's not working",
 ];
 const typedNull = [
   'OK I NEED A CALL', 'ok kindly connect', 'Ok llz send nmb asap', 'Ok let me check',
@@ -1439,6 +1440,8 @@ const typedNull = [
   'no more question', 'No need', 'No just arrange call', 'no body called',
   'No free trail', 'I need refund status?', 'Company profile mujhe change Krna h',
   'what time my job post will get approved',
+  'Ok sir. Please help', 'Why my job post is still under review?',
+  'My job posting is still pending?', 'why ad is still under review',
 ];
 for (const text of typedYes) assert.equal(classifyTypedCsat(text), 'yes', text);
 for (const text of typedNo) assert.equal(classifyTypedCsat(text), 'no', text);
