@@ -5,9 +5,9 @@
 import { readFileSync } from 'node:fs';
 import { parseExport, parseBlueMachinesExport, mergeConversations } from '../js/data.js';
 import { runAudit } from '../js/audit.js';
-import { dashboardKpis } from '../js/metrics.js';
 import { AUDIT_HEADERS, AUDITOR_COLUMNS, FULL_HEADERS, auditRows, fullRows } from '../js/exports.js';
-import { REPORT_COUNT_KEYS, reportIdentityErrors, reportRows } from '../js/report.js';
+import { METRICS } from '../js/metrics.js';
+import { REPORT_COLUMNS, REPORT_COUNT_KEYS, reportIdentityErrors, reportRows, sheetLine } from '../js/report.js';
 
 const RAW_CODE = /\b(agent_joined|support_closed|no_agent_in_hours|freshchat_failed|after_ack|handed_off|handoff_closed_hours|refund_payment|asked_for_person|external_data|turn_index)\b/;
 const COUNT_COLS = [
@@ -79,10 +79,6 @@ const auditByCol = (col) => {
 const handoffCol = auditByCol('handoff');
 const handoffYesEngaged = conversations.filter((c, i) => c.engaged && handoffCol[i] === 'Yes').length;
 const joinedNoEmployerMessage = conversations.filter((c, i) => !c.engaged && handoffCol[i] === 'Yes').length;
-const kpis = dashboardKpis(conversations);
-if (handoffYesEngaged !== kpis.agentHandoff) {
-  fail.push(`handoff Yes (engaged) ${handoffYesEngaged} !== dashboardKpis.agentHandoff ${kpis.agentHandoff}`);
-}
 
 const csatDsat = auditByCol('explicitly_resolved').filter((v) => v === 'CSAT' || v === 'DSAT').length;
 const expectedCsatDsat = conversations.filter((c) => {
@@ -125,6 +121,9 @@ if (failedThenJoinAt >= 0) {
 }
 
 const report = reportRows(conversations, { hideTests: false });
+if (handoffYesEngaged !== report.total.handshake_done) {
+  fail.push(`handoff Yes (engaged) ${handoffYesEngaged} !== No. of Handshake done working hrs ${report.total.handshake_done}`);
+}
 for (const row of [report.total, ...report.days]) {
   const where = row.date || 'total';
   for (const msg of reportIdentityErrors(row)) fail.push(`report ${where}: ${msg}`);
@@ -148,8 +147,9 @@ for (const col of COUNT_COLS) {
   console.log(col, Object.entries(m).sort((a, b) => b[1] - a[1]).map(([k, n]) => `${k}:${n}`).join(' | ') || '(none)');
 }
 
-console.log('report total', REPORT_COUNT_KEYS.map((key) => `${key}=${report.total[key]}`).join(' '));
-console.log('report opened', report.opened.total);
+console.log('report total', sheetLine(report.total));
+console.log('report volume', ['total_chats', 'typed_chats', 'ooo_chats', 'wh_chats', 'opened', 'handshake_failed_wh', 'handshake_needed_or_requested']
+  .map((key) => `${METRICS[key].label}=${report.total[key]}`).join(' | '));
 
 if (fail.length) {
   console.error(`\nFAILED ${fail.length}\n${fail.join('\n')}`);

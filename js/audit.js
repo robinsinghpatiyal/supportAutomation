@@ -693,6 +693,10 @@ const RULES = {
     // when the handoff timed out or failed before any agent joined (roadmap #43)
     // (an agent who writes only after the time-out does not count: the hand-back line already went out)
     const sessions = c.agentSessions || [];
+    if (sessions.some((s) => s.outcome === 'agent_unresolved')) {
+      reasons.push("Agent didn't resolve the chat, so no CSAT was sent.");
+      alert ||= "Agent didn't resolve the chat, so no CSAT was sent";
+    }
     const agentBeforeEnd = (s) => [s.humanActiveAt, s.firstAgentReplyAt].some((t) => t && (!s.endAt || t <= s.endAt));
     const handbackLines = c.messages.filter((m) => m.speaker === 'Bot' && BOT_LINES.handback.test(m.text)).length;
     const resumedWithAgent = sessions.filter((s) => s.resumedAt && agentBeforeEnd(s)).length;

@@ -15,7 +15,8 @@ const {
 } = await import('../js/config.js');
 const { agentSummary, csatCounts, csatDaily, csatShareLabel } = await import('../js/agents.js');
 const { classifyTypedCsat, csatDisplay, matchesCsatFilter } = await import('../js/csat.js');
-const { summarize, dashboardKpis, DASHBOARD_FIELDS, DASHBOARD_GROUPS, METRICS, botQuality } = await import('../js/metrics.js');
+const { summarize, METRICS, botQuality } = await import('../js/metrics.js');
+const { dashboardKpis, DASHBOARD_FIELDS, DASHBOARD_GROUPS, reportRows, reportIdentityErrors } = await import('../js/report.js');
 const { handoffRequests, outcomeLabel } = await import('../js/handoffs.js');
 const { agentCsatReason, cleanTranscript, displayPlatformLine, auditRows, AUDIT_HEADERS } = await import('../js/exports.js');
 const {
@@ -724,7 +725,7 @@ const noAgent = makeChat({
   parts: ['User: connect me to support', toolBlock('Request sent')],
   humanTranscript: human([['06:00:00', 'agent_handoff.requested'], ['06:00:05', 'agent_handoff.waiting'], ['06:20:00', 'agent_handoff.timed_out']]),
 }).agentSessions[0];
-assert.equal(noAgent.creditedAgent, 'No agent joined');
+assert.equal(noAgent.creditedAgent, 'No agent');
 assert.equal(noAgent.outcome, 'timed_out');
 const leftWaiting = makeChat({
   parts: ['User: connect me to support', toolBlock('Request sent')],
@@ -1018,43 +1019,15 @@ assert.equal(dashAckYes.botCsatTrigger, 'after_ack');
 assert.equal(dashAckYes.botCsat, 'yes');
 assert.equal(dashAckNo.botCsat, 'no');
 assert.equal(dashTimerNo.botCsatTrigger, 'timer');
-const dash = dashboardKpis([
-  timerCsatYes, dashAckYes, dashAckNo, dashTimerNo, afterAckCsat, csatNoNeverTyped, callMeJoined, dashOoo,
-]);
-assert.equal(dash.totalResolved, 7);
-assert.equal(dash.agentHandoff, 1);
-assert.equal(dash.botResolved, 6);
-assert.equal(dash.ooo, 1);
-assert.equal(dash.csatSent, 5);
-assert.equal(dash.csatSentInactive, 2);
-assert.equal(dash.csatSentOnResolved, 3);
-assert.equal(dash.csatYes, 2);
-assert.equal(dash.csatYesInactive, 1);
-assert.equal(dash.csatYesOnResolved, 1);
-assert.equal(dash.csatNo, 2);
-assert.equal(dash.csatNoInactive, 1);
-assert.equal(dash.csatNoOnResolved, 1);
-assert.deepEqual(Object.fromEntries(DASHBOARD_FIELDS.map((f) => [f.key, f.short])), {
-  totalResolved: 'Total',
-  agentHandoff: 'Agent',
-  botResolved: 'Bot',
-  botResolvedHandoffNoAgent: 'Bot no agent',
-  ooo: 'OOO',
-  csatSent: 'CSAT sent',
-  csatSentInactive: 'Sent inactive',
-  csatSentOnResolved: 'Sent resolved',
-  csatYes: 'Yes',
-  csatYesInactive: 'Yes inactive',
-  csatYesOnResolved: 'Yes resolved',
-  csatNo: 'No',
-  csatNoInactive: 'No inactive',
-  csatNoOnResolved: 'No resolved',
-  handoffNeeded: 'Needed',
-  handoffNeededNotRequested: 'Missed',
-  handoffNoAgentInHours: 'No agent',
-  handoffSupportClosed: 'Closed',
-  oooHandledCorrectly: 'OOO ok',
-});
+const dashChats = [timerCsatYes, dashAckYes, dashAckNo, dashTimerNo, afterAckCsat, csatNoNeverTyped, callMeJoined, dashOoo];
+const dash = dashboardKpis(dashChats);
+assert.deepEqual(reportIdentityErrors(dash), []);
+for (const day of dash.days) assert.deepEqual(reportIdentityErrors(day), []);
+assert.equal(dash.typed_chats, dashChats.filter((c) => c.engaged).length);
+assert.equal(dash.ooo_chats, 1);
+assert.equal(dash.bot_csat_yes_inactive + dash.bot_csat_yes_ack, dash.bot_csat_yes);
+assert.ok(DASHBOARD_FIELDS.every((f) => METRICS[f.key] && f.header));
+assert.ok(DASHBOARD_GROUPS.every((g) => g.keys.every((key) => DASHBOARD_FIELDS.some((f) => f.key === key))));
 
 const csatNoThenAgent = v124({
   parts: [
@@ -1075,12 +1048,13 @@ const csatNoThenAgent = v124({
 });
 const csatNoThenAgentKpis = dashboardKpis([csatNoThenAgent]);
 assert.equal(csatNoThenAgent.handoffRequests.some((r) => r.source === 'csat_no' && r.result === 'agent_joined'), true);
-assert.equal(csatNoThenAgentKpis.agentHandoff, 1);
-assert.equal(csatNoThenAgentKpis.botResolved, 0);
-assert.equal(csatNoThenAgentKpis.csatSent, 1);
-assert.equal(csatNoThenAgentKpis.csatSentOnResolved, 1);
-assert.equal(csatNoThenAgentKpis.csatNo, 1);
-assert.equal(csatNoThenAgentKpis.csatNoOnResolved, 1);
+assert.equal(csatNoThenAgentKpis.handshake_done, 1);
+assert.equal(csatNoThenAgentKpis.bot_resolved, 0);
+assert.equal(csatNoThenAgentKpis.bot_csat_triggered, 1);
+assert.equal(csatNoThenAgentKpis.bot_csat_after_ack, 1);
+assert.equal(csatNoThenAgentKpis.bot_csat_no, 1);
+assert.equal(csatNoThenAgentKpis.bot_csat_no_ack, 1);
+assert.equal(csatNoThenAgentKpis.bot_csat_no_to_human, 1);
 
 const timerThenLateCsatCall = v124({
   parts: [
@@ -1098,8 +1072,8 @@ const timerThenLateCsatCall = v124({
 });
 assert.equal(timerThenLateCsatCall.botCsatTrigger, 'timer');
 const timerThenLateKpis = dashboardKpis([timerThenLateCsatCall]);
-assert.equal(timerThenLateKpis.csatYesInactive, 1);
-assert.equal(timerThenLateKpis.csatYesOnResolved, 0);
+assert.equal(timerThenLateKpis.bot_csat_yes_inactive, 1);
+assert.equal(timerThenLateKpis.bot_csat_yes_ack, 0);
 
 const oooHandoffNoAgent = v124({
   interactionDate: '2026-12-05T16:00:00.000Z',
@@ -1110,9 +1084,10 @@ const oooHandoffNoAgent = v124({
   ],
 });
 const oooHandoffKpis = dashboardKpis([oooHandoffNoAgent]);
-assert.equal(oooHandoffKpis.botResolved, 1);
-assert.equal(oooHandoffKpis.botResolvedHandoffNoAgent, 1);
-assert.equal(oooHandoffKpis.ooo, 1);
+assert.equal(oooHandoffKpis.bot_resolved, 1);
+assert.equal(oooHandoffKpis.handshake_needed_ooo, 1);
+assert.equal(oooHandoffKpis.handshake_failed_wh, 0);
+assert.equal(oooHandoffKpis.ooo_chats, 1);
 
 const twoRequests = v124({
   parts: [
@@ -1766,7 +1741,8 @@ assert.equal(
   funnelSum.funnel.neededOrRequested - funnelSum.funnel.agentJoined,
 );
 const dashHappened = dashboardKpis(funnelSet);
-assert.equal(dashHappened.agentHandoff, funnelSet.filter((c) => c.disposition && c.disposition.happened).length);
+assert.equal(dashHappened.handshake_done, funnelSet.filter((c) => c.engaged && c.disposition && c.disposition.happened).length);
+assert.deepEqual(reportIdentityErrors(reportRows(funnelSet, { hideTests: false }).total), []);
 
 assert.equal(outcomeLabel({ hasEval: true, outcome: 'resolved', disposition: { happened: true } }), 'Agent joined');
 assert.equal(outcomeLabel({ hasEval: true, outcome: 'resolved', disposition: { happened: false } }), 'Resolved by bot');
@@ -1987,7 +1963,7 @@ const summaryCol = AUDIT_HEADERS.indexOf('summary');
 assert.equal(evalAudit[1][summaryCol], 'Bot called a sales lead then a handoff.');
 assert.doesNotMatch(evalAudit[1].join(' '), /CREATE_LEAD|GET_JOB_STATUS|WRONG_ANSWER|agent_handoff|request_csat/);
 
-assert.equal(METRICS.askedForAYes.base, 'of agent chats');
+assert.equal(METRICS.askedForAYes.base, 'of agent sessions');
 assert.equal(displayPlatformLine({
   speaker: 'Platform',
   kind: 'agent_handback',
@@ -2012,21 +1988,25 @@ assert.doesNotMatch(plainLabel('UNKNOWN_SNAKE_TAG'), /_/);
 assert.equal(plainLabel('UNKNOWN_SNAKE_TAG'), 'Unknown snake tag');
 assert.doesNotMatch(plainLabel('job_status'), /_/);
 assert.doesNotMatch(plainLabel(''), /_/);
-assert.equal(METRICS.botCsat.label, 'Bot CSAT');
+assert.equal(METRICS.bot_csat_triggered.label, 'Total CSAT triggered for bot conversation');
 assert.equal(METRICS.medianChatLength.label, 'Median chat length');
-assert.equal(METRICS.csatYes.label, 'Bot CSAT (no agent) · Yes');
-assert.equal(METRICS.csatYesInactive.label, 'Bot CSAT (no agent) · Yes · after inactivity');
-assert.equal(METRICS.csatYesOnResolved.label, 'Bot CSAT (no agent) · Yes · after acknowledgement');
-assert.equal(METRICS.csatSent.label, 'Bot CSAT (no agent) · Sent');
-assert.equal(DASHBOARD_GROUPS.find((g) => g.id === 'yes').title, 'Bot CSAT (no agent) · Yes');
-assert.equal(DASHBOARD_FIELDS.find((f) => f.key === 'csatYes').csv, 'bot_resolved_csat_yes_total');
+assert.equal(METRICS.bot_csat_yes.label, 'CSAT Yes');
+assert.equal(METRICS.bot_csat_yes.group, 'Bot CSAT');
+assert.equal(METRICS.bot_csat_yes_inactive.label, 'CSAT Yes');
+assert.equal(METRICS.bot_csat_yes_inactive.group, 'Bot CSAT after inactivity');
+assert.equal(METRICS.bot_csat_yes_ack.label, 'CSAT Yes');
+assert.equal(METRICS.bot_csat_after_ack.label, 'Total CSAT triggered for bot conversation after acknowledgement');
+assert.equal(DASHBOARD_GROUPS.find((g) => g.id === 'bot_ack').title, 'Total CSAT triggered for bot conversation after acknowledgement');
+assert.equal(DASHBOARD_FIELDS.find((f) => f.key === 'bot_csat_yes_ack').header, 'Bot CSAT after acknowledgement · CSAT Yes');
 assert.match(METRICS.medianChatLength.help, /BlueMachines duration; includes waiting for an agent and idle time/);
-assert.equal(METRICS.inAuditQueue.base, 'of engaged chats');
-assert.equal(METRICS.overviewAgentCsat.label, 'Agent CSAT');
-assert.equal(METRICS.agentCsatYes.label, 'Agent CSAT');
-assert.equal(METRICS.totalResolved.label, 'Chats handled');
-assert.equal(METRICS.handoffDidntHappen.label, "Handoff didn't happen");
+assert.equal(METRICS.inAuditQueue.base, 'of chats where the employer typed');
+assert.equal(METRICS.overviewAgentCsat.label, 'Human connect CSAT');
+assert.equal(METRICS.human_csat_yes.label, 'CSAT Yes');
+assert.equal(METRICS.human_csat_yes.group, 'Human connect CSAT');
+assert.equal(METRICS.typed_chats.label, 'Chats where employer typed');
+assert.equal(METRICS.handshake_done.label, 'No. of Handshake done working hrs');
 assert.equal(METRICS.needsCheck.label, 'Needs a check');
+assert.equal(METRICS.total_chats.label, 'Total Chats');
 assert.equal(matchesCsatFilter('yes', 'typed', 'asked'), true);
 assert.equal(matchesCsatFilter('not_asked', null, 'asked'), false);
 assert.equal(matchesCsatFilter('yes', 'typed', 'typed'), true);

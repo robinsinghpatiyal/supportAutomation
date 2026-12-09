@@ -1,13 +1,46 @@
 // Daily report counts and the Review drill-down. No DOM.
 // Every cell count uses the same predicate as the chat list behind it.
+// Display names come from METRICS (the sheet names).
 
 import { NOT_HAPPENED_LABEL, plainLabel } from './config.js';
 import { cleanTranscript } from './exports.js';
+import { METRICS } from './metrics.js';
 
 const DASH = '—';
 
+export const HANDSHAKE_FAILED_REASONS = [
+  ['no_agent_in_hours', 'No agent picked up'],
+  ['freshchat_failed', 'Freshchat failed'],
+  ['closed_before_agent', 'Chat closed before an agent joined'],
+  ['notice_not_accepted', 'Notice not accepted'],
+  ['needed_not_requested', "Bot didn't request"],
+  ['said_connecting_only', "Bot said 'connecting' only"],
+  ['other', 'Other'],
+];
+
+export const HUMAN_CSAT_NOT_SENT = [
+  ['customer_ended', 'Customer ended', 'human_csat_not_sent_customer_ended'],
+  ['agent_unresolved', "Agent didn't resolve", 'human_csat_not_sent_agent_unresolved'],
+  ['still_open', 'Still open', 'human_csat_not_sent_still_open'],
+  ['timed_out', 'Timed out', 'human_csat_not_sent_timed_out'],
+  ['no_agent', 'No agent', 'human_csat_not_sent_no_agent'],
+];
+
+const NOT_SENT_FROM_OUTCOME = {
+  closed: 'customer_ended',
+  agent_unresolved: 'agent_unresolved',
+  open: 'still_open',
+  timed_out: 'timed_out',
+  resolved: 'still_open',
+  failed: 'no_agent',
+  no_agent: 'no_agent',
+  no_reply: 'no_agent',
+};
+
 export const REPORT_COUNT_KEYS = [
   'total_chats',
+  'typed_chats',
+  'opened',
   'ooo_chats',
   'wh_chats',
   'bot_resolved',
@@ -16,68 +49,69 @@ export const REPORT_COUNT_KEYS = [
   'handshake_total',
   'handshake_needed_ooo',
   'handshake_done',
+  'handshake_failed_wh',
+  'handshake_needed_or_requested',
+  'handshake_requested',
+  ...HANDSHAKE_FAILED_REASONS.map(([reason]) => `handshake_failed_wh_${reason}`),
   'bot_csat_triggered',
   'bot_csat_yes',
   'bot_csat_no',
   'bot_csat_no_to_human',
   'bot_csat_na',
+  'bot_csat_after_inactivity',
+  'bot_csat_yes_inactive',
+  'bot_csat_no_inactive',
+  'bot_csat_na_inactive',
+  'bot_csat_after_ack',
+  'bot_csat_yes_ack',
+  'bot_csat_no_ack',
+  'bot_csat_na_ack',
   'human_csat_triggered',
   'human_csat_yes',
   'human_csat_no',
   'human_csat_na',
+  'human_csat_on_joined',
+  ...HUMAN_CSAT_NOT_SENT.map(([, , key]) => key),
+  'ooo_message_correct',
 ];
+
+function col(key, group) {
+  const m = METRICS[key];
+  return { key, label: m ? m.label : key, group };
+}
 
 // On-screen table, left to right. Date is not a count.
 export const REPORT_COLUMNS = [
-  { key: 'date', label: 'Date' },
-  { key: 'total_chats', label: 'Total chats' },
-  { key: 'bot_resolved', label: 'Total Bot Resolved', group: 'Bot resolved' },
-  { key: 'bot_resolved_ooo', label: 'Bot Resolved OOO', group: 'Bot resolved' },
-  { key: 'bot_resolved_wh', label: 'Bot Resolved Working hrs', group: 'Bot resolved' },
-  { key: 'handshake_total', label: 'Total Handshake / Handshake needed', group: 'Handshake' },
-  { key: 'handshake_needed_ooo', label: 'Handshake needed OOO', group: 'Handshake' },
-  { key: 'handshake_done', label: 'Handshake done (working hrs)', group: 'Handshake' },
-  { key: 'bot_csat_triggered', label: 'Total CSAT triggered for bot conversation', group: 'Bot CSAT' },
-  { key: 'bot_csat_yes', label: 'CSAT Yes', group: 'Bot CSAT' },
-  { key: 'bot_csat_no', label: 'CSAT No', group: 'Bot CSAT' },
-  { key: 'bot_csat_no_to_human', label: 'CSAT No passed to human', group: 'Bot CSAT' },
-  { key: 'bot_csat_na', label: 'CSAT NA', group: 'Bot CSAT' },
-  { key: 'human_csat_triggered', label: 'Human connect CSAT triggered', group: 'Human connect CSAT' },
-  { key: 'human_csat_yes', label: 'CSAT Yes', group: 'Human connect CSAT' },
-  { key: 'human_csat_no', label: 'CSAT No', group: 'Human connect CSAT' },
-  { key: 'human_csat_na', label: 'CSAT NA', group: 'Human connect CSAT' },
+  col('date', ''),
+  col('typed_chats', ''),
+  col('bot_resolved', 'Bot Resolved'),
+  col('bot_resolved_ooo', 'Bot Resolved'),
+  col('bot_resolved_wh', 'Bot Resolved'),
+  col('handshake_total', 'Handshake'),
+  col('handshake_needed_ooo', 'Handshake'),
+  col('handshake_done', 'Handshake'),
+  col('bot_csat_triggered', 'Bot CSAT'),
+  col('bot_csat_yes', 'Bot CSAT'),
+  col('bot_csat_no', 'Bot CSAT'),
+  col('bot_csat_no_to_human', 'Bot CSAT'),
+  col('bot_csat_na', 'Bot CSAT'),
+  col('human_csat_triggered', 'Human connect CSAT'),
+  col('human_csat_yes', 'Human connect CSAT'),
+  col('human_csat_no', 'Human connect CSAT'),
+  col('human_csat_na', 'Human connect CSAT'),
 ];
 
 export const REPORT_GROUPS = [
   { title: '', span: 2 },
-  { title: 'Bot resolved', span: 3 },
+  { title: 'Bot Resolved', span: 3 },
   { title: 'Handshake', span: 3 },
   { title: 'Bot CSAT', span: 5 },
   { title: 'Human connect CSAT', span: 4 },
 ];
 
-export const REPORT_CELL_LABELS = {
-  date: 'Date',
-  opened: 'Opened, no message',
-  total_chats: 'Total chats',
-  ooo_chats: 'OOO chat count',
-  wh_chats: 'Working hours chat count',
-  bot_resolved: 'Total Bot Resolved',
-  bot_resolved_ooo: 'Bot Resolved OOO',
-  bot_resolved_wh: 'Bot Resolved Working hrs',
-  handshake_total: 'Total Handshake / Handshake needed',
-  handshake_needed_ooo: 'Handshake needed OOO',
-  handshake_done: 'Handshake done (working hrs)',
-  bot_csat_triggered: 'Total CSAT triggered for bot conversation',
-  bot_csat_yes: 'CSAT Yes',
-  bot_csat_no: 'CSAT No',
-  bot_csat_no_to_human: 'CSAT No passed to human',
-  bot_csat_na: 'CSAT NA',
-  human_csat_triggered: 'Human connect CSAT triggered',
-  human_csat_yes: 'CSAT Yes',
-  human_csat_no: 'CSAT No',
-  human_csat_na: 'CSAT NA',
-};
+export const REPORT_CELL_LABELS = Object.fromEntries(
+  Object.values(METRICS).map((m) => [m.key, m.label]),
+);
 
 export const REPORT_DRILL_KEYS = [
   'conversation_id',
@@ -98,6 +132,42 @@ export const REPORT_DRILL_KEYS = [
   'human_csat_response',
 ];
 
+export const DASHBOARD_GROUPS = [
+  {
+    id: 'bot_inactive',
+    title: 'Total CSAT triggered for bot conversation after inactivity',
+    keys: ['bot_csat_after_inactivity', 'bot_csat_yes_inactive', 'bot_csat_no_inactive', 'bot_csat_na_inactive'],
+  },
+  {
+    id: 'bot_ack',
+    title: 'Total CSAT triggered for bot conversation after acknowledgement',
+    keys: ['bot_csat_after_ack', 'bot_csat_yes_ack', 'bot_csat_no_ack', 'bot_csat_na_ack'],
+  },
+  {
+    id: 'failed_wh',
+    title: 'Handshake failed working hrs Count',
+    keys: ['handshake_failed_wh', ...HANDSHAKE_FAILED_REASONS.map(([reason]) => `handshake_failed_wh_${reason}`)],
+  },
+  {
+    id: 'ooo_message',
+    title: 'Out-of-hours message',
+    keys: ['ooo_message_correct'],
+  },
+  {
+    id: 'human_not_sent',
+    title: 'Human CSAT not sent',
+    keys: HUMAN_CSAT_NOT_SENT.map(([, , key]) => key),
+  },
+];
+
+export const DASHBOARD_FIELDS = DASHBOARD_GROUPS.flatMap((g) => g.keys.map((key) => {
+  const m = METRICS[key] || {};
+  const shared = DASHBOARD_GROUPS.flatMap((group) => group.keys)
+    .filter((k) => (METRICS[k] || {}).label === m.label).length > 1;
+  const header = shared && m.group ? `${m.group} · ${m.label}` : (m.label || key);
+  return { key, label: m.label || key, help: m.help || '', group: g.title, header, csv: header };
+}));
+
 function disp(c) {
   return (c && c.disposition) || {};
 }
@@ -117,6 +187,22 @@ export function handshakeNeededOoo(c) {
   return (c.handoffRequests || []).some((r) => r.notHappenedReason === 'support_closed');
 }
 
+function personNeededOrRequested(c) {
+  const d = disp(c);
+  if (d.needed && d.needed !== 'not_needed') return true;
+  if (d.requested && d.requested !== 'not_needed') return true;
+  return (c.handoffRequests || []).length > 0;
+}
+
+export function handshakeFailedWh(c) {
+  return isEngaged(c) && !agentJoined(c) && !handshakeNeededOoo(c) && personNeededOrRequested(c);
+}
+
+function failedReasonKey(c) {
+  const reason = disp(c).notHappenedReason || 'other';
+  return HANDSHAKE_FAILED_REASONS.some(([key]) => key === reason) ? reason : 'other';
+}
+
 function botCsatTriggered(c) {
   return isEngaged(c) && !!c.botCsatState && c.botCsatState !== 'not_asked';
 }
@@ -125,42 +211,40 @@ function humanCsatTriggered(c) {
   return isEngaged(c) && Number(c.csatAsked) > 0;
 }
 
-function personNeededOrRequested(c) {
+function sessionJoined(s) {
+  return !!(s && (s.humanActiveAt || s.agentMessages > 0 || s.outcome === 'resolved' || s.outcome === 'agent_unresolved'));
+}
+
+export function humanCsatNotSentReason(c) {
+  if (!c || Number(c.csatAsked) > 0) return null;
+  const joined = (c.agentSessions || []).filter(sessionJoined);
+  if (!agentJoined(c) || !joined.length) return 'no_agent';
+  const last = joined[joined.length - 1];
+  return NOT_SENT_FROM_OUTCOME[last.outcome] || 'no_agent';
+}
+
+export function humanCsatNotSentLabel(c) {
+  if (!c || Number(c.csatAsked) > 0) return DASH;
+  const reason = humanCsatNotSentReason(c);
+  const row = HUMAN_CSAT_NOT_SENT.find(([key]) => key === reason);
+  return row ? row[1] : 'No agent';
+}
+
+function handshakeRequested(c) {
+  if (!isEngaged(c)) return false;
   const d = disp(c);
-  return (!!d.needed && d.needed !== 'not_needed') || (!!d.requested && d.requested !== 'not_needed');
+  if (d.requested === 'bot' || d.requested === 'platform_csat_no') return true;
+  return (c.handoffRequests || []).some((r) => r.source === 'bot' || r.source === 'csat_no');
 }
 
-function issueText(issue) {
-  if (issue == null) return '';
-  if (typeof issue !== 'object') return String(issue);
-  return [issue.text, issue.error, issue.lookup, issue.tool, issue.name, issue.type].filter(Boolean).join(' ');
-}
-
-function isModelFallbackIssue(issue) {
-  const text = issueText(issue);
-  const kind = String((issue && (issue.type || issue.kind)) || '');
-  return /AI model fallback/i.test(text) || /dr_fallback/i.test(kind);
-}
-
-function isHandoffIssue(issue) {
-  const lookup = String((issue && (issue.lookup || issue.tool || issue.name)) || '').toLowerCase();
-  if (lookup === 'handoff' || lookup === 'agent_handoff') return true;
-  const text = issueText(issue).toLowerCase();
-  return /\bagent_handoff\b/.test(text) && !/\b(get_|lookup|query|apna_chat)\b/.test(text);
-}
-
-function lookupFailed(c) {
-  const issues = (c.systemIssues || []).filter((s) => issueText(s).trim() && !isModelFallbackIssue(s) && !isHandoffIssue(s));
-  if (issues.length) return true;
-  const tags = [
-    ...(c.failureTags || []),
-    ...(c.turns || []).flatMap((t) => t.tags || []),
-  ];
-  return tags.includes('TOOL_ERROR') || tags.includes('SESSION_ERROR');
+function botTrigger(c, trigger) {
+  return botCsatTriggered(c) && c.botCsatTrigger === trigger;
 }
 
 const PREDICATES = {
-  total_chats: (c) => isEngaged(c),
+  total_chats: () => true,
+  typed_chats: (c) => isEngaged(c),
+  opened: (c) => !isEngaged(c),
   ooo_chats: (c) => isEngaged(c) && c.inSupportHours === false,
   wh_chats: (c) => isEngaged(c) && c.inSupportHours === true,
   bot_resolved: (c) => isEngaged(c) && !agentJoined(c),
@@ -168,19 +252,38 @@ const PREDICATES = {
   bot_resolved_wh: (c) => isEngaged(c) && !agentJoined(c) && c.inSupportHours === true,
   handshake_needed_ooo: (c) => isEngaged(c) && handshakeNeededOoo(c),
   handshake_done: (c) => isEngaged(c) && agentJoined(c),
+  handshake_failed_wh: (c) => handshakeFailedWh(c),
   handshake_total: (c) => (isEngaged(c) && handshakeNeededOoo(c)) || (isEngaged(c) && agentJoined(c)),
+  handshake_needed_or_requested: (c) => (isEngaged(c) && handshakeNeededOoo(c)) || handshakeFailedWh(c) || (isEngaged(c) && agentJoined(c)),
+  handshake_requested: (c) => handshakeRequested(c),
   bot_csat_triggered: (c) => botCsatTriggered(c),
   bot_csat_yes: (c) => botCsatTriggered(c) && c.botCsatState === 'yes',
   bot_csat_no: (c) => botCsatTriggered(c) && c.botCsatState === 'no',
   bot_csat_no_to_human: (c) => botCsatTriggered(c) && c.botCsatState === 'no'
     && (c.handoffRequests || []).some((r) => r.source === 'csat_no' && r.happened === true),
   bot_csat_na: (c) => botCsatTriggered(c) && c.botCsatState !== 'yes' && c.botCsatState !== 'no',
+  bot_csat_after_inactivity: (c) => botTrigger(c, 'timer'),
+  bot_csat_yes_inactive: (c) => botTrigger(c, 'timer') && c.botCsatState === 'yes',
+  bot_csat_no_inactive: (c) => botTrigger(c, 'timer') && c.botCsatState === 'no',
+  bot_csat_na_inactive: (c) => botTrigger(c, 'timer') && c.botCsatState !== 'yes' && c.botCsatState !== 'no',
+  bot_csat_after_ack: (c) => botTrigger(c, 'after_ack'),
+  bot_csat_yes_ack: (c) => botTrigger(c, 'after_ack') && c.botCsatState === 'yes',
+  bot_csat_no_ack: (c) => botTrigger(c, 'after_ack') && c.botCsatState === 'no',
+  bot_csat_na_ack: (c) => botTrigger(c, 'after_ack') && c.botCsatState !== 'yes' && c.botCsatState !== 'no',
   human_csat_triggered: (c) => humanCsatTriggered(c),
   human_csat_yes: (c) => humanCsatTriggered(c) && c.agentCsatState === 'yes',
   human_csat_no: (c) => humanCsatTriggered(c) && c.agentCsatState === 'no',
   human_csat_na: (c) => humanCsatTriggered(c) && c.agentCsatState !== 'yes' && c.agentCsatState !== 'no',
-  opened: (c) => !isEngaged(c),
+  human_csat_on_joined: (c) => isEngaged(c) && agentJoined(c) && Number(c.csatAsked) > 0,
+  ooo_message_correct: (c) => isEngaged(c) && !!disp(c).neededWhileClosed && disp(c).oooHandling === 'correct',
 };
+
+for (const [reason] of HANDSHAKE_FAILED_REASONS) {
+  PREDICATES[`handshake_failed_wh_${reason}`] = (c) => handshakeFailedWh(c) && failedReasonKey(c) === reason;
+}
+for (const [reason, , key] of HUMAN_CSAT_NOT_SENT) {
+  PREDICATES[key] = (c) => isEngaged(c) && agentJoined(c) && !humanCsatTriggered(c) && humanCsatNotSentReason(c) === reason;
+}
 
 function emptyCounts() {
   return Object.fromEntries(REPORT_COUNT_KEYS.map((key) => [key, 0]));
@@ -226,8 +329,6 @@ function istToday() {
   return new Date(Date.now() + 5.5 * 3600 * 1000).toISOString().slice(0, 10);
 }
 
-// A chosen From/To is every calendar day in that window (zeros included).
-// With no dates selected, only days that actually have a chat.
 function daysInRange(universe, from, to) {
   const present = [...new Set(universe.map((c) => c.dateIST))].sort();
   if (!from && !to) return present;
@@ -264,6 +365,11 @@ export function reportRows(convs, { from = '', to = '', hideTests = false } = {}
   };
 }
 
+export function dashboardKpis(convs) {
+  const report = reportRows(convs, { hideTests: false });
+  return { ...report.total, days: report.days };
+}
+
 export function reportCellChats(convs, opts, { day, key } = {}) {
   const { from = '', to = '', hideTests = false } = opts || {};
   const predicate = PREDICATES[key];
@@ -287,6 +393,35 @@ export function reportCategory(c) {
   if (lookupFailed(c)) return 'Edge case (API failure)';
   if (String(c.outcome || '').toLowerCase() === 'unresolved') return 'Edge case (Unresolved by bot)';
   return 'BOT resolved';
+}
+
+function issueText(issue) {
+  if (issue == null) return '';
+  if (typeof issue !== 'object') return String(issue);
+  return [issue.text, issue.error, issue.lookup, issue.tool, issue.name, issue.type].filter(Boolean).join(' ');
+}
+
+function isModelFallbackIssue(issue) {
+  const text = issueText(issue);
+  const kind = String((issue && (issue.type || issue.kind)) || '');
+  return /AI model fallback/i.test(text) || /dr_fallback/i.test(kind);
+}
+
+function isHandoffIssue(issue) {
+  const lookup = String((issue && (issue.lookup || issue.tool || issue.name)) || '').toLowerCase();
+  if (lookup === 'handoff' || lookup === 'agent_handoff') return true;
+  const text = issueText(issue).toLowerCase();
+  return /\bagent_handoff\b/.test(text) && !/\b(get_|lookup|query|apna_chat)\b/.test(text);
+}
+
+function lookupFailed(c) {
+  const issues = (c.systemIssues || []).filter((s) => issueText(s).trim() && !isModelFallbackIssue(s) && !isHandoffIssue(s));
+  if (issues.length) return true;
+  const tags = [
+    ...(c.failureTags || []),
+    ...(c.turns || []).flatMap((t) => t.tags || []),
+  ];
+  return tags.includes('TOOL_ERROR') || tags.includes('SESSION_ERROR');
 }
 
 function dash(v) {
@@ -330,13 +465,28 @@ export function reportIdentityErrors(row) {
   const err = [];
   const eq = (a, b, msg) => { if (a !== b) err.push(`${msg}: ${a} !== ${b}`); };
   const lte = (a, b, msg) => { if (a > b) err.push(`${msg}: ${a} > ${b}`); };
-  eq(row.total_chats, row.bot_resolved + row.handshake_done, 'total_chats = bot_resolved + handshake_done');
-  eq(row.bot_resolved, row.bot_resolved_ooo + row.bot_resolved_wh, 'bot_resolved = bot_resolved_ooo + bot_resolved_wh');
-  eq(row.total_chats, row.ooo_chats + row.wh_chats, 'total_chats = ooo_chats + wh_chats');
-  eq(row.handshake_total, row.handshake_needed_ooo + row.handshake_done, 'handshake_total = handshake_needed_ooo + handshake_done');
-  lte(row.handshake_needed_ooo, row.bot_resolved, 'handshake_needed_ooo ≤ bot_resolved');
-  eq(row.bot_csat_triggered, row.bot_csat_yes + row.bot_csat_no + row.bot_csat_na, 'bot_csat_triggered = yes + no + na');
-  lte(row.bot_csat_no_to_human, row.bot_csat_no, 'bot_csat_no_to_human ≤ bot_csat_no');
-  eq(row.human_csat_triggered, row.human_csat_yes + row.human_csat_no + row.human_csat_na, 'human_csat_triggered = yes + no + na');
+  const sum = (keys) => keys.reduce((n, key) => n + (row[key] || 0), 0);
+  eq(row.total_chats, row.typed_chats + row.opened, 'Total Chats = Chats where employer typed + opened with no message');
+  eq(row.typed_chats, row.bot_resolved + row.handshake_done, 'Chats where employer typed = Total Bot Resolved + No. of Handshake done working hrs');
+  eq(row.typed_chats, row.ooo_chats + row.wh_chats, 'Chats where employer typed = OOO chat count + Working hours chat count');
+  eq(row.bot_resolved, row.bot_resolved_ooo + row.bot_resolved_wh, 'Total Bot Resolved = OOO + Working hrs');
+  eq(row.handshake_total, row.handshake_needed_ooo + row.handshake_done, 'Total Handshake / Handshake needed Count = Count OOO + done');
+  eq(row.handshake_needed_or_requested, row.handshake_needed_ooo + row.handshake_failed_wh + row.handshake_done, 'Handshake needed or requested = Count OOO + Handshake failed working hrs Count + done');
+  lte(row.handshake_needed_ooo, row.bot_resolved, 'Handshake / Handshake needed Count OOO ≤ Total Bot Resolved');
+  lte(row.handshake_failed_wh, row.bot_resolved, 'Handshake failed working hrs Count ≤ Total Bot Resolved');
+  eq(row.handshake_failed_wh, sum(HANDSHAKE_FAILED_REASONS.map(([reason]) => `handshake_failed_wh_${reason}`)), 'Handshake failed working hrs Count = reasons');
+  eq(row.bot_csat_triggered, row.bot_csat_yes + row.bot_csat_no + row.bot_csat_na, 'Total CSAT triggered for bot conversation = Yes + No + NA');
+  lte(row.bot_csat_no_to_human, row.bot_csat_no, 'CSAT No passed to human Count ≤ CSAT No');
+  eq(row.human_csat_triggered, row.human_csat_yes + row.human_csat_no + row.human_csat_na, 'Human connect CSAT triggered = Yes + No + NA');
+  eq(row.handshake_done, row.human_csat_on_joined + sum(HUMAN_CSAT_NOT_SENT.map(([, , key]) => key)), 'Human connect CSAT triggered + not-sent reasons = No. of Handshake done working hrs');
+  eq(row.bot_csat_after_inactivity, row.bot_csat_yes_inactive + row.bot_csat_no_inactive + row.bot_csat_na_inactive, 'after inactivity = Yes + No + NA');
+  eq(row.bot_csat_after_ack, row.bot_csat_yes_ack + row.bot_csat_no_ack + row.bot_csat_na_ack, 'after acknowledgement = Yes + No + NA');
   return err;
+}
+
+export function sheetLine(row) {
+  return REPORT_COLUMNS
+    .filter((c) => c.key !== 'date')
+    .map((c) => `${c.label}=${row[c.key]}`)
+    .join(' | ');
 }
