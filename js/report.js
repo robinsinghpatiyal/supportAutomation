@@ -130,6 +130,27 @@ export const REPORT_DRILL_KEYS = [
   'bot_csat_response',
   'human_csat_triggered',
   'human_csat_response',
+  'human_csat_not_sent_reason',
+];
+
+export const REPORT_DRILL_HEADERS = [
+  'conversation_id',
+  'date_ist',
+  'time_ist',
+  'conversation_seconds',
+  'employer_name',
+  'employer_number',
+  'apna_employer_id',
+  'company_name',
+  'entry_page',
+  'handoff',
+  'Transcript',
+  'Chat type',
+  'BOT CSAT Sent',
+  'BOT CSAT response',
+  'Human CSAT Triggered',
+  'Human CSAT Response',
+  'Human CSAT not sent reason',
 ];
 
 export const DASHBOARD_GROUPS = [
@@ -452,11 +473,12 @@ export function reportDrillRow(c) {
     entry_page: entry === '–' ? DASH : entry,
     handoff: reportCategory(chat),
     transcript: cleanTranscript(chat),
-    chat_type: chat.inSupportHours === true ? 'Working hours' : 'Non working hours',
+    chat_type: chat.inSupportHours === true ? 'Working hours' : 'Non Working hours',
     bot_csat_sent: bot.sent,
     bot_csat_response: bot.response,
     human_csat_triggered: human.sent,
     human_csat_response: human.response,
+    human_csat_not_sent_reason: humanCsatNotSentLabel(chat),
   };
 }
 

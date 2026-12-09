@@ -397,6 +397,7 @@ export function csatCounts(sessions) {
     failed: n((s) => s.outcome === 'failed'),
     open: n((s) => s.outcome === 'open'),
     agentUnresolved: n((s) => s.outcome === 'agent_unresolved'),
+    agentJoined: n((s) => !!(s.humanActiveAt || s.agentMessages > 0 || s.outcome === 'resolved' || s.outcome === 'agent_unresolved')),
     noAgent: n((s) => s.outcome === 'no_agent' || s.outcome === 'no_reply'),
     csatAskedSessions: asked.length,
     csatAskedTimes: sessions.reduce((t, s) => t + (s.csatAsked || 0), 0),

@@ -224,6 +224,7 @@ assert.equal(drill.bot_csat_sent, 'Sent');
 assert.equal(drill.bot_csat_response, 'Yes');
 assert.equal(drill.human_csat_triggered, 'Sent');
 assert.equal(drill.human_csat_response, 'No');
+assert.equal(drill.human_csat_not_sent_reason, '—');
 
 const sparse = reportDrillRow({
   id: '',
@@ -237,7 +238,8 @@ assert.equal(sparse.conversation_id, '—');
 assert.equal(sparse.date_ist, '—');
 assert.equal(sparse.company_name, '—');
 assert.equal(sparse.entry_page, '—');
-assert.equal(sparse.chat_type, 'Non working hours');
+assert.equal(sparse.chat_type, 'Non Working hours');
+assert.equal(sparse.human_csat_not_sent_reason, 'No agent');
 assert.equal(sparse.bot_csat_sent, 'Not Sent');
 assert.equal(sparse.bot_csat_response, '—');
 assert.equal(sparse.human_csat_triggered, 'Not Sent');

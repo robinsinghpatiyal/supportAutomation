@@ -251,6 +251,28 @@ function wasRequested(c) {
   return ACTUALLY_REQUESTED.has(disp(c).requested);
 }
 
+function topicHandshakeOoo(c) {
+  if (!c || (c.disposition && c.disposition.happened)) return false;
+  const d = disp(c);
+  if (d.neededWhileClosed) return true;
+  return (c.handoffRequests || []).some((r) => r.notHappenedReason === 'support_closed');
+}
+
+function topicPerson(c) {
+  const d = disp(c);
+  if (d.needed && d.needed !== 'not_needed') return true;
+  if (d.requested && d.requested !== 'not_needed') return true;
+  return (c.handoffRequests || []).length > 0;
+}
+
+function topicNeededOrRequested(c) {
+  if (!c || !c.engaged) return false;
+  const joined = !!(c.disposition && c.disposition.happened);
+  if (joined) return true;
+  if (topicHandshakeOoo(c)) return true;
+  return !topicHandshakeOoo(c) && topicPerson(c);
+}
+
 function uniqueTopicLabels() {
   return [...new Set(Object.values(HANDOFF_TOPIC_LABEL))];
 }
@@ -455,11 +477,14 @@ export function botQuality(convs) {
   const byIntent = new Map();
   for (const c of engaged) {
     const name = c.primaryIntent || 'other';
-    const r = byIntent.get(name) || { name, chats: 0, scores: [], needed: 0, notResolved: 0, tags: new Map() };
+    const r = byIntent.get(name) || { name, chats: 0, scores: [], needed: 0, joined: 0, unresolved: 0, botYes: 0, botNo: 0, tags: new Map() };
     r.chats++;
     if (c.botScorePct !== null) r.scores.push(c.botScorePct);
-    if (wasNeeded(c)) r.needed++;
-    if (notResolvedChat(c)) r.notResolved++;
+    if (topicNeededOrRequested(c)) r.needed++;
+    if (c.disposition && c.disposition.happened) r.joined++;
+    if (String(c.outcome || '').toLowerCase() === 'unresolved') r.unresolved++;
+    if (c.botCsatState === 'yes') r.botYes++;
+    if (c.botCsatState === 'no') r.botNo++;
     for (const t of new Set(c.failureTags || [])) r.tags.set(t, (r.tags.get(t) || 0) + 1);
     byIntent.set(name, r);
   }
@@ -470,7 +495,11 @@ export function botQuality(convs) {
       chats: r.chats,
       avgScore: avg(r.scores),
       neededPct: pct(r.needed, r.chats),
-      notResolvedPct: pct(r.notResolved, r.chats),
+      joinedPct: pct(r.joined, r.chats),
+      unresolvedPct: pct(r.unresolved, r.chats),
+      botCsatYes: r.botYes,
+      botCsatNo: r.botNo,
+      botCsatYesPct: (r.botYes + r.botNo) >= THRESHOLDS.minCsatAnswers ? pct(r.botYes, r.botYes + r.botNo) : null,
       topFailure: top ? top[0] : '',
     };
   }).sort((a, b) => b.chats - a.chats);
@@ -485,8 +514,8 @@ export function botQuality(convs) {
   const versions = versionIds.map((v) => {
     const list = engaged.filter((c) => c.evalVersion === v);
     const ev = list.filter((c) => c.hasEval);
-    const answers = list.filter((c) => !c.botCsatNoMessage && (c.botCsat === 'yes' || c.botCsat === 'no'));
-    const yes = answers.filter((c) => c.botCsat === 'yes').length;
+    const answers = list.filter((c) => c.botCsatState === 'yes' || c.botCsatState === 'no');
+    const yes = answers.filter((c) => c.botCsatState === 'yes').length;
     const tagCounts = new Map();
     for (const c of ev) for (const t of new Set(c.failureTags || [])) tagCounts.set(t, (tagCounts.get(t) || 0) + 1);
     const topFailures = [...tagCounts.entries()].sort((a, b) => b[1] - a[1]).slice(0, 3).map(([name, n]) => ({ name, n }));
@@ -494,8 +523,9 @@ export function botQuality(convs) {
       version: v,
       chats: list.length,
       avgScore: avg(ev.map((c) => c.botScorePct).filter((x) => x !== null)),
-      neededPct: pct(list.filter(wasNeeded).length, list.length),
+      neededPct: pct(list.filter(topicNeededOrRequested).length, list.length),
       joinedPct: pct(list.filter((c) => disp(c).happened).length, list.length),
+      unresolvedPct: pct(list.filter((c) => String(c.outcome || '').toLowerCase() === 'unresolved').length, list.length),
       botCsatYes: yes,
       botCsatAnswers: answers.length,
       botCsatYesPct: answers.length >= THRESHOLDS.minCsatAnswers ? pct(yes, answers.length) : null,

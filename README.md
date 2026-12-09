@@ -3,10 +3,10 @@
 A small web app for the support team to audit Apna Expert (support bot) chats from a MongoDB export of the `supportPostChat` collection, until the analytics tables are ready.
 
 - Drop a MongoDB export (JSON/NDJSON) or a transcripts CSV downloaded from BlueMachines and it shows 9 audit queues, headline numbers, and every chat with its transcript and the evaluator's turn-by-turn notes.
-- The **Reports** tab (`#/dashboard`) is the daily report: Total chats, OOO chats, working-hours chats, and "Opened, no message" (not counted above). The date table is Bot resolved, Handshake, Bot CSAT, and Human connect CSAT, one row per day plus Total. Every number opens those chats in Review. **Download report (CSV)** is that table. **Detailed metrics** keeps the previous metrics-by-day table and its CSV.
+- The **Reports** tab (`#/dashboard`) is the daily report. The top block is Total Chats, Chats where employer typed, OOO chat count, and Working hours chat count. The date table uses the sheet names under Bot Resolved, Handshake, Bot CSAT, and Human connect CSAT, one row per day plus Total. Every number opens those chats in Review. **Download report (CSV)** is that table. **Detailed metrics** is the split that is not a column (CSAT after inactivity and after acknowledgement, Handshake failed working hrs Count by reason, the out-of-hours message, and Human CSAT not sent by reason) and its CSV uses those names.
 - The **Review** tab (`#/list`) is the daily audit list, with an Audit | Report layout switch. Saved views (Needs a check, Not reviewed, Handoff didn't happen, CSAT No, Out of hours, All) sit above the Audit list with counts for the current date range; the last view is remembered in this browser. A report number opens `#/list?report=<day|total>:<key>` on the Report layout and hides the saved views until it is cleared. Search (name, phone, user id, conversation id) is always visible on the Audit list; other filters sit under More filters and show as removable chips. Compact rows, review status, and downloads: **Export for audit**, **Full data export**, **Download transcripts (.txt)**, and on the Report layout **Export these rows (CSV)**. `#/transcripts` redirects here.
 - Review status is stored in this browser (Pass · Minor issue · Major issue · Critical, with an issue owner and note). **Export for audit** fills `audit_result`, `issue_owner`, `auditor_notes`, `audited_by`, `audit_date` from saved reviews, and leaves them empty when a chat has not been reviewed. ⋯ → Import reviews / Export reviews shares that work as a CSV; a newer `audit_date` wins on import. Chat page shortcuts: J / K next / previous, 1–4 for Pass / Minor / Major / Critical (not while typing).
-- The **Agents** tab splits every BlueMachines human-support transcript into agent chats (one per handoff request) and shows a compact table (More columns for the rest). Slowest 20% first reply / handle time and top 20% came back (agents with at least 5 chats) get a small highlight. Click an agent for their page; each chat row shows review status.
+- The **Agents** tab splits every BlueMachines human-support transcript into agent sessions (one per handoff request) and shows a compact table (More columns for the rest). Slowest 20% first reply / handle time and top 20% came back (agents with at least 5 sessions) get a small highlight. Click an agent for their page; each session row shows review status. The outcome filter includes Agent didn't resolve (no CSAT sent).
 - **Data never leaves the browser.** Files are read locally. Nothing is uploaded or stored on a server, so the Vercel deployment holds no chat data. Refreshing the tab clears the loaded chats.
 - No build step, no dependencies: plain HTML, CSS and JavaScript modules.
 
@@ -67,13 +67,13 @@ It understands both record shapes in the collection:
 | Frustration & Negative Sentiment | Employer used a frustration, abuse, legal or social-media word (English or Hinglish), typed `!!`/`???` or all caps, or the evaluator rated end sentiment negative | Pain points, tone, broken experience |
 | Repetitive Answers & Loops | Two consecutive bot replies ≥ 85% similar, the closing line is sent twice in succession, or the evaluator reports a loop. Lines the bot may repeat on purpose (waiting for an agent, support closed, handoff failed, the platform's handback message) are not counted | Dead ends where the bot does not progress |
 | Human Agent Requests | Employer asked for a human, agent, call or support team. **⚠** when the next reply did not hand off, or only *said* it would connect with no handoff call. A call about plans answered with the Sales lead line is correct (it goes to Sales, not support) | Escalation recognised immediately |
-| Unresolved Queries (Resolve = No) | From prompt v124, the employer answered No to the platform's "Was your query resolved?". Older chats: no to "Did this resolve your query?", CSAT no, or evaluator outcome `unresolved`. Checked: was it passed to support? | Handoff integrity |
+| Bot CSAT No | From prompt v124, the employer answered No to the platform's "Was your query resolved?". Older chats: no to "Did this resolve your query?", CSAT no, or evaluator outcome `unresolved`. Checked: was it passed to support? | Handoff integrity |
 | Early Drop-off | Employer left after ≥ 3 bot replies (welcome not counted) and ≤ 5 messages of their own, last message from the bot, no resolution, no handoff | Answers too long, irrelevant or unhelpful |
 | High-Volume Abandonment | Employer sent > 5 messages, no resolution, no handoff | Complex queries the bot could not solve |
 | Support Team Escalations | Marked in the app (detail page) or imported from a CSV with a `conversation_id` column (optional `note`, `by`) | Issues reported by the support team |
 | Chat Flow & Handoff Checks | Missing replies, handoff calls with no reply, requested handoffs with no agent in hours or Freshchat failed, fake connect lines, premature closing, and language: a message with Devanagari or a clear Hindi word should get Hinglish and any other full message English (short words such as "ji" or "h" do not count), a short reply ("ok", "ye", "?", an attachment) keeps the chat's language, "speak in Hindi" or "English please" holds for the rest of the chat, and one reply never mixes both; Sales leads: "which plan should I take" makes the lead in the same turn, and a yes to the Sales Team question makes one unless it was made earlier. Support offers out of hours use the evaluator's out-of-hours rule broken tag, or the chat-start clock when there is no evaluation | Broken flow and operational handoff failures |
 
-"Resolution" on the Overview (the older combined meaning) is: the employer answered the resolve question with yes (older chats), answered Yes to the platform CSAT, the closing line was sent, or agent/eval CSAT was yes.
+"Resolution" on the Overview (the older combined meaning) is: the employer answered the resolve question with yes (older chats), answered Yes to the platform CSAT, the closing line was sent, or the human or evaluator CSAT was yes.
 
 On the **audit and full exports**, `explicitly_resolved` is only the platform "Was your query resolved?" question: **CSAT** (Yes, clicked or typed), **DSAT** (No, clicked or typed), or **Not captured** (asked with no answer, the employer wrote something else, or never asked). If that platform question was never asked, the employer's answer to the bot's older "Did this resolve your query?" is used the same way.
 
@@ -85,13 +85,15 @@ All thresholds, keyword lists and fixed bot lines are in **`js/config.js`**.
 
 | Number | Definition |
 |---|---|
-| Engaged chats | Chats where the employer typed at least one message. Platform lines (timers, CSAT clicks, idle timeout) do not count |
-| No agent joined | Engaged chats where a human agent did not join. Sub-line: how many needed a human but did not get one |
-| Handoff funnel | Engaged chats → handoff needed → requested → agent joined, then didn't-happen rows by why it didn't happen. Counts are chats from the disposition |
-| Bot quality | By topic (chats, avg bot score, needed a human %, not resolved %, most common failure), failure types with a Review link, and prompt versions when the range has two or more |
-| Out of hours | Chats that needed help while support was closed, how many got the correct out-of-hours message, and each issue type. Support closed is from the platform reply, not the clock |
-| Bot CSAT | Yes share of platform "Was your query resolved?" answers (button or typed) on chats where the employer typed. A share needs 20 answers; below that the tile shows counts. Asked with no employer message is not scored. The bot's own resolve question never counts |
-| Agent CSAT | Yes share of Yes/No answers after the agent feedback question (button or typed). Dated by the handoff request. A share needs 20 answers. Overview also has a two-column CSAT panel (Asked · Answered · Yes · No · Other reply · No answer · Typed answers) |
+| Chats where employer typed | Chats where the employer typed at least one message, shown as "of N Total Chats". Platform lines (timers, CSAT clicks, idle timeout) do not count. Total Chats also includes chats the employer opened and never typed in |
+| No. of Handshake done working hrs | A human agent joined |
+| Handshake failed working hrs Count | A person was needed or requested, no human agent joined, and it is not Handshake / Handshake needed Count OOO. Base: of N needed or requested. Inside Total Bot Resolved |
+| Handshake funnel | Handshake needed or requested → Handshake requested → No. of Handshake done working hrs. Not done is Handshake / Handshake needed Count OOO plus Handshake failed working hrs Count split by reason, and those parts sum to needed or requested minus done |
+| Bot quality | By topic (chats, avg bot score, Handshake needed or requested %, No. of Handshake done working hrs %, Unresolved by bot %, Bot CSAT Yes %, most common failure), failure types with a Review link, and prompt versions when the range has two or more |
+| Handshake / Handshake needed Count OOO | Chats where the platform said support was closed and no agent joined, how many got the correct out-of-hours message, and each issue type. Support closed is from the platform reply, not the clock |
+| Bot CSAT Yes % | CSAT Yes ÷ (CSAT Yes + CSAT No) on chats where the employer typed. A share needs 20 answers; below that the tile shows counts. The bot's own resolve question never counts |
+| Human connect CSAT | CSAT Yes · CSAT No after the agent feedback question, counted in chats. The question is sent only when the agent resolves the chat. When it was not sent the reasons are customer ended, agent didn't resolve, no agent, still open, and timed out |
+| Needs a check | Chats with a ⚠ audit alert |
 | Median chat length | BlueMachines duration; includes waiting for an agent and idle time |
 | Avg bot score | 100 × sum of turn scores ÷ (5 × turns), averaged over evaluated chats |
 
@@ -99,35 +101,36 @@ Disposition labels — **needed:** Employer asked for a person; Needed by a rule
 
 ## Daily report
 
-Reports uses the chat start date in IST. Test chats follow the Hide test chats filter. **Opened, no message** is a chat in the range where the employer never typed. It is not counted in any other number.
+Reports uses the chat start date in IST. Test chats follow the Hide test chats filter. **Total Chats** is every chat in the range, including chats the employer opened and never typed in. **Chats where employer typed** is the rest of the report.
 
-**OOO** is the clock, 9:00–19:00 IST, by chat start. It is not the platform's "support closed" reply. **Working hours** is the rest of the engaged chats.
+**OOO chat count** and **Working hours chat count** use the clock, 9:00–19:00 IST, by chat start, and only count chats where the employer typed. The clock is not the platform's "support closed" reply.
 
 | Column | What it counts |
 |---|---|
-| Total chats | Engaged chats (the employer typed). Total chats = Bot resolved + Handshake done |
-| Total Bot Resolved | No human agent joined. Includes Handshake needed OOO |
-| Bot Resolved OOO / Working hrs | That split of Bot resolved, by the chat-start clock |
-| Total Handshake / Handshake needed | Handshake needed OOO + Handshake done |
-| Handshake needed OOO | No agent joined, and the platform said support was closed. Also inside Bot resolved |
-| Handshake done (working hrs) | A human agent joined |
-| Total CSAT triggered for bot conversation | Platform CSAT was sent, on every engaged chat, not only bot-resolved chats |
-| Bot CSAT Yes | Clicked Yes, typed yes, or a typed affirmation |
-| Bot CSAT No | Clicked or typed No. CSAT No passed to human is part of this |
-| CSAT No passed to human | The employer said No, the platform passed the chat to a human, and an agent joined |
-| Bot CSAT NA | Sent, then no answer or some other reply |
-| Human connect CSAT triggered | The agent feedback question was sent. Dated by the chat date, not the handoff request |
-| Human CSAT Yes / No / NA | Clicked or typed Yes (including an affirmation), No, or no answer / another reply |
+| Total Chats | Every chat in the range, including chats where the employer never typed |
+| Chats where employer typed | At least one employer message. Equals Total Bot Resolved + No. of Handshake done working hrs, and OOO chat count + Working hours chat count |
+| Total Bot Resolved | No human agent joined. Includes Handshake / Handshake needed Count OOO and Handshake failed working hrs Count |
+| Total Bot Resolved OOO / Working hrs | That split of Total Bot Resolved, by the chat-start clock |
+| Total Handshake / Handshake needed Count | Handshake / Handshake needed Count OOO + No. of Handshake done working hrs |
+| Handshake / Handshake needed Count OOO | No human agent joined, and the platform said support was closed. Also inside Total Bot Resolved |
+| No. of Handshake done working hrs | A human agent joined |
+| Total CSAT triggered for bot conversation | Platform CSAT was sent, on every chat where the employer typed |
+| CSAT Yes (Bot CSAT) | Clicked Yes, typed yes, or a typed affirmation |
+| CSAT No (Bot CSAT) | Clicked or typed No. CSAT No passed to human Count is part of this |
+| CSAT No passed to human Count | The employer said No, the platform passed the chat to a human, and an agent joined |
+| CSAT NA (Bot CSAT) | Sent, then no answer or some other reply |
+| Human connect CSAT triggered | Chats where the agent feedback question was sent. It is sent only when the agent resolves the chat. Dated by the chat date |
+| CSAT Yes / CSAT No / CSAT NA (Human connect CSAT) | Clicked or typed Yes (including an affirmation), No, or no answer / another reply |
 
-The same identities hold for each day and for Total, and Total is the sum of the days. A cell’s count is the number of chats that open from it.
+The same identities hold for each day and for Total, and Total is the sum of the days. A cell’s count is the number of chats that open from it. On chats where an agent joined, Human connect CSAT triggered plus the not-sent reasons equals No. of Handshake done working hrs. The not-sent reasons are Customer ended, Agent didn't resolve, No agent, Still open, and Timed out.
 
-The Report layout in Review is that cell (or the current list, if you switch layout yourself). Columns: When (date and time) · Chat length · Employer (name and number; company and ids on hover) · Opened from · Handoff · Chat type (Working hours or Non working hours) · Bot CSAT (Sent or Not Sent, then Yes, No, or NA; — if not sent) · Human CSAT the same way · Transcript (first line, Show for the rest) · Open chat. A typed CSAT answer shows the typed text on hover. **Export these rows (CSV)** is those columns with the full transcript.
+The Report layout in Review is that cell (or the current list, if you switch layout yourself). Columns, the sheet headers: conversation_id, date_ist, time_ist, conversation_seconds, employer_name, employer_number, apna_employer_id, company_name, entry_page, handoff, Transcript, Chat type (Working hours or Non Working hours), BOT CSAT Sent (Sent or Not Sent), BOT CSAT response (Yes, No, or NA; — if not sent), Human CSAT Triggered, Human CSAT Response, and Human CSAT not sent reason (— when the question was sent). The conversation id opens the chat. Transcript shows the first line, then Show for the rest. A typed CSAT answer shows the typed text on hover. **Export these rows (CSV)** uses the same headers with the full transcript.
 
-Handoff on that row, first match: **Agent joined**; **Handshake needed - OOO**; **Edge case (Handshake failure: …)** when a person was needed or requested, no agent joined, and the reason is not the out-of-hours handshake; **Edge case (API failure)** when a lookup failed (a system issue other than the handoff itself, or an evaluator lookup or session error — an AI model fallback alone is not a failure); **Edge case (Unresolved by bot)** when the evaluator outcome is unresolved; otherwise **BOT resolved**.
+handoff on that row, first match: **Agent joined**; **Handshake needed - OOO**; **Edge case (Handshake failure: …)** when a person was needed or requested, no human agent joined, and the reason is not the out-of-hours handshake; **Edge case (API failure)** when a lookup failed (a system issue other than the handoff itself, or an evaluator lookup or session error — an AI model fallback alone is not a failure); **Edge case (Unresolved by bot)** when the evaluator outcome is unresolved; otherwise **BOT resolved**.
 
 ## CSAT
 
-Bot CSAT is the platform "Was your query resolved?" question. Agent CSAT is the `feedback_prompt` after a support agent resolves the chat. Each counts an answer whether the employer clicked Yes/No or typed it, and is shown as **one value** everywhere (filters, chat page, Agents list, Review, export).
+Bot CSAT is the platform "Was your query resolved?" question (Total CSAT triggered for bot conversation). Human connect CSAT is the `feedback_prompt`, sent only after a support agent resolves the chat. Each counts an answer whether the employer clicked Yes/No or typed it, and is shown as **one value** everywhere (filters, chat page, Agents list, Review, export).
 
 - **Button wins.** If a Yes/No click is in the same question window, that is the answer even if they also typed.
 - **Typed "ok" = Yes.** Whole-message yes also includes ok, okay, okk, k, done, solved, ho gaya, hogaya, thanks, thank you, thankyou, yes it is, yes done, plus the existing yes/y/haan/👍 list. No adds not solved, not done, still not, abhi bhi nahi, nahi hua hai, plus the existing no/nahi/not resolved list. Short messages (≤ 6 words) that start with a yes/no term, or that contain "not resolved", "not done", "still not", "nahi hua" or "nhi hua", also count. No is checked before yes, so "ok but not resolved" is No. Anything else is not an answer (the employer asked something else).
@@ -160,7 +163,7 @@ This `tool/handoff-disposition` branch is the handoff and CSAT work before it la
 - **Disposition.** Each chat now has needed / requested / happened, why a human was asked (topic + trigger), why it didn't happen, and out-of-hours handling. Support closed comes only from the platform reply, never the clock. Screens, filters, the Overview funnel and Dashboard use these fields. Outcome never shows the raw evaluator values `handed_off` / `handoff_closed_hours`.
 - **Typed CSAT.** Bot and agent CSAT count a button click or a typed yes/no (typed "ok" is Yes). Shown as Yes, Yes (typed), No, No (typed), Asked, no answer, Asked, employer asked something else, or Not asked.
 - **Two exports** of the currently filtered chats: **Export for audit** (the auditor sheet) and **Full data export** (every column plus the disposition as plain labels). Both start with a UTF-8 BOM, guard formula injection, use the readable transcript, and never emit raw codes. Temporary `disp_*` columns are gone.
-- **UI-1.** One METRICS registry (Overview Bot CSAT is engaged typed answers; Dashboard CSAT is chats with no agent plus CSAT No that brought an agent). Failure tags, intents, evaluator checks, reply types and tool results are plain words. Shared sticky filter bar (All · Today · Yesterday · 7 days · 30 days). Tiles: label, value, one base line, optional previous-period change, ⓘ help.
+- **UI-1.** One METRICS registry. Sheet names are the labels on every screen, CSV and Help. Failure tags, intents, evaluator checks, reply types and tool results are plain words. Shared sticky filter bar (All · Today · Yesterday · 7 days · 30 days). Tiles: label, value, one base line, optional previous-period change, ⓘ help.
 - **UI-2.** Conversations is now Review: saved views, compact rows, review status in this browser, import/export of reviews, chat-page shortcuts (J/K, 1–4). The Transcript generator tab is gone; `#/transcripts` redirects to Review.
 - **UI-3.** Overview: six tiles, CSS funnel bars, CSAT panel, bot quality tables, compact out-of-hours and queues. Dashboard is Reports (same CSV). How it works is Help (daily routine, METRICS glossary).
 
@@ -176,7 +179,7 @@ Column definitions (audit export; labels only, `—` if not applicable; only the
 | bot_csat_reason / agent_csat_reason | How CSAT was asked and answered, in plain words |
 | handoff_results | Each request in order: Agent joined or why it didn't happen, joined with `; ` |
 | handoff_reason | Topic (Trigger), consecutive repeats collapsed (`×2`); Needed, not requested; or `—` |
-| not_happened_reason / ooo_handling | Why no agent joined / how out-of-hours was handled |
+| not_happened_reason / ooo_handling | Why the handshake was not done / how out-of-hours was handled |
 | transcript | Readable Employer/Bot lines, platform events in brackets, then `--- Human support ---` |
 | audit_result | Pass · Minor issue · Major issue · Critical |
 | issue_owner | Bot prompt · Handoff & routing · Agent · Platform or system · Policy or process |
@@ -194,7 +197,7 @@ Column definitions (audit export; labels only, `—` if not applicable; only the
 | `js/data.js` | Reads exports and turns both record shapes into one conversation object |
 | `js/handoffs.js` | Handoff requests, disposition and outcome labels |
 | `js/audit.js` | The 9 queue rules and the reasons shown for each chat |
-| `js/metrics.js` | Headline numbers, dashboard KPIs, daily volume, top intents and failure tags |
+| `js/metrics.js` | Metric registry (sheet names), headline helpers, daily volume, top intents and failure tags |
 | `js/report.js` | Daily report counts, the chat behind each cell, and the Report-layout row |
 | `js/exports.js` | Audit and full CSV rows, plus the readable transcript (no DOM) |
 | `js/main.js` | Screens (upload, overview, dashboard, conversations, transcript generator, chat detail, how it works), routing, downloads, escalations |
