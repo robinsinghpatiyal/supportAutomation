@@ -20,7 +20,7 @@ function topRounded(x, y, w, h, r) {
 
 export function dailyChart(container, rows) {
   if (!rows.length) {
-    container.innerHTML = '<p class="muted">No chats with an employer message in this range.</p>';
+    container.innerHTML = '<p class="muted">No chats where the employer responded in this range.</p>';
     return;
   }
   const W = Math.max(container.clientWidth || 640, 320);
@@ -67,7 +67,7 @@ export function dailyChart(container, rows) {
   wrap.querySelectorAll('.hit').forEach((el) => {
     el.addEventListener('mouseenter', () => {
       const r = rows[Number(el.dataset.i)];
-      tip.innerHTML = `<b>${esc(dayLabel(r.date))}</b>${r.total} chats where the employer typed<br>${r.botResolved} Total Bot Resolved · ${r.handshakeDone} No. of Handshake done working hrs (${Math.round((100 * r.handshakeDone) / r.total)}%)`;
+      tip.innerHTML = `<b>${esc(dayLabel(r.date))}</b>${r.total} chats where the employer responded<br>${r.botResolved} Total Bot Resolved · ${r.handshakeDone} No. of Handshake done working hrs (${Math.round((100 * r.handshakeDone) / r.total)}%)`;
       tip.classList.remove('hidden');
       const bx = Number(el.getAttribute('x')) + Number(el.getAttribute('width')) / 2;
       const left = Math.min(Math.max(bx - tip.offsetWidth / 2, 0), W - tip.offsetWidth);

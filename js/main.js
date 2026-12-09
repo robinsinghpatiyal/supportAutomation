@@ -627,7 +627,7 @@ function renderOverviewBody() {
   const noAnswer = convs.filter((c) => c.engaged && c.botCsatState === 'no_answer').length;
   const tiles = [
     metricTile('typed_chats', t.typed_chats, `of ${t.total_chats} Total Chats`, countDelta(t.typed_chats, pt && pt.typed_chats), reportHref('total', 'typed_chats')),
-    metricTile('handshake_done', t.handshake_done, `of ${t.typed_chats} Chats where employer typed`, countDelta(t.handshake_done, pt && pt.handshake_done), reportHref('total', 'handshake_done')),
+    metricTile('handshake_done', t.handshake_done, `of ${t.typed_chats} Chats where employer responded`, countDelta(t.handshake_done, pt && pt.handshake_done), reportHref('total', 'handshake_done')),
     metricTile('handshake_failed_wh', t.handshake_failed_wh, `of ${t.handshake_needed_or_requested} needed or requested`, countDelta(t.handshake_failed_wh, pt && pt.handshake_failed_wh), reportHref('total', 'handshake_failed_wh')),
     metricTile('bot_csat_yes_pct', botTile.value, botTile.base, pctDelta(botPct, prevBotPct), reportHref('total', 'bot_csat_yes')),
     metricTile('overviewAgentCsat', humanValue, `${t.human_csat_triggered} Human connect CSAT triggered`, countDelta(t.human_csat_yes, pt && pt.human_csat_yes), reportHref('total', 'human_csat_triggered')),
@@ -855,7 +855,7 @@ function renderDashboardBody() {
           ${reportTableRow(report.total, 'total')}
         </tbody>
       </table></div>
-      <p class="muted small report-note">Handshake / Handshake needed Count OOO chats had no human agent, so they are also counted in Total Bot Resolved. Chats where employer typed = Total Bot Resolved + No. of Handshake done working hrs.</p>
+      <p class="muted small report-note">Handshake / Handshake needed Count OOO chats had no human agent, so they are also counted in Total Bot Resolved. Chats where employer responded = Total Bot Resolved + No. of Handshake done working hrs.</p>
     </div>
     <details class="section card details-metrics">
       <summary>Detailed metrics</summary>
@@ -873,7 +873,7 @@ function renderDashboardBody() {
               ${d.days.map((row) => `<td class="num">${row[f.key]}</td>`).join('')}
               <td class="num"><b>${d[f.key]}</b></td>
             </tr>`).join('')}`;
-        }).join('') || `<tr><td colspan="${colCount}" class="muted">No chats with an employer message in this range.</td></tr>`}</tbody>
+        }).join('') || `<tr><td colspan="${colCount}" class="muted">No chats where the employer responded in this range.</td></tr>`}</tbody>
       </table></div>
       ${d.days.some((row) => row.date === String(RULES_LIVE_FROM.v124).slice(0, 10)) ? '<p class="muted small" style="padding:8px 12px 12px">Platform CSAT started with prompt v124 on 4 Dec at about 16:15 IST. CSAT counts for 4 Dec cover only the time after that.</p>' : ''}
     </details>`;
@@ -1003,7 +1003,7 @@ function filterChipItems() {
   if (f.agentCsat) add('agentCsat', `Human connect CSAT: ${CSAT_FILTERS.find((o) => o.value === f.agentCsat)?.label || f.agentCsat}`);
   if (f.tag) add('tag', plainLabel(f.tag, FAILURE_TAG_LABEL));
   if (f.yesRequest === 'yes') add('yesRequest', 'Agent asked for a Yes');
-  if (!f.engagedOnly) add('engagedOnly', 'Including chats with no employer message');
+  if (!f.engagedOnly) add('engagedOnly', 'Including chats with no employer response');
   return items;
 }
 
@@ -1122,7 +1122,7 @@ function renderList(params) {
               <option value="">Any</option>
               ${Object.entries(FAILURE_TAG_LABEL).map(([k, v]) => `<option value="${esc(k)}" ${f.tag === k ? 'selected' : ''}>${esc(v)}</option>`).join('')}
             </select></div>
-          <label class="check"><input type="checkbox" id="f-engaged" ${f.engagedOnly ? 'checked' : ''}> Only chats with an employer message</label>
+          <label class="check"><input type="checkbox" id="f-engaged" ${f.engagedOnly ? 'checked' : ''}> Only chats where the employer responded</label>
         </div>
       </details>
     </div>
@@ -1874,8 +1874,8 @@ function renderRules() {
       <h2 style="margin-top:24px">Glossary</h2>
       <p class="muted">Sheet names. Each entry is the name, what it counts, the unit, where it appears, and the identity it has to satisfy.</p>
       ${helpSections().map(({ title, rows }) => `<h3>${esc(title)}</h3><dl>${rows.map((m) => `<dt>${esc(m.group && m.group !== m.label ? `${m.group} · ${m.label}` : m.label)}</dt><dd>${esc(m.help)}${m.unit ? ` Unit: ${esc(m.unit)}.` : ''}${m.where ? ` Shown on ${esc(m.where)}.` : ''}${m.identity ? ` ${esc(m.identity)}` : ''}</dd>`).join('')}</dl>`).join('')}
-      <p>These identities hold for each day and for Total, and Total is the sum of the days. A cell's count is the number of chats that open from it. Total Chats = Chats where employer typed + opened with no message. Chats where employer typed = Total Bot Resolved + No. of Handshake done working hrs = OOO chat count + Working hours chat count. Total Bot Resolved = Total Bot Resolved OOO + Total Bot Resolved Working hrs. Total Handshake / Handshake needed Count = Handshake / Handshake needed Count OOO + No. of Handshake done working hrs. Handshake needed or requested = Handshake / Handshake needed Count OOO + Handshake failed working hrs Count + No. of Handshake done working hrs. Total CSAT triggered for bot conversation = CSAT Yes + CSAT No + CSAT NA. CSAT No passed to human Count is part of CSAT No. Human connect CSAT triggered = CSAT Yes + CSAT No + CSAT NA. On chats where an agent joined, Human connect CSAT triggered + the not-sent reasons = No. of Handshake done working hrs.</p>
-      <p class="muted">OOO is the clock, 9:00–19:00 IST, by chat start. Handshake / Handshake needed Count OOO means the platform said support was closed. Total Bot Resolved means no human agent joined. Bot CSAT counts every chat where it was sent, not only Total Bot Resolved. CSAT Yes includes a click, a typed yes, and a typed affirmation. CSAT NA is no answer or another reply. Human connect CSAT is dated by the chat date. Opened, no message is inside Total Chats and in no other count.</p>
+      <p>These identities hold for each day and for Total, and Total is the sum of the days. A cell's count is the number of chats that open from it. Total Chats = Chats where employer responded + Opened, no response. Chats where employer responded = Total Bot Resolved + No. of Handshake done working hrs = OOO chat count + Working hours chat count. Total Bot Resolved = Total Bot Resolved OOO + Total Bot Resolved Working hrs. Total Handshake / Handshake needed Count = Handshake / Handshake needed Count OOO + No. of Handshake done working hrs. Handshake needed or requested = Handshake / Handshake needed Count OOO + Handshake failed working hrs Count + No. of Handshake done working hrs. Total CSAT triggered for bot conversation = CSAT Yes + CSAT No + CSAT NA. CSAT No passed to human Count is part of CSAT No. Human connect CSAT triggered = CSAT Yes + CSAT No + CSAT NA. On chats where an agent joined, Human connect CSAT triggered + the not-sent reasons = No. of Handshake done working hrs.</p>
+      <p class="muted">OOO is the clock, 9:00–19:00 IST, by chat start. Handshake / Handshake needed Count OOO means the platform said support was closed. Total Bot Resolved means no human agent joined. Bot CSAT counts every chat where it was sent, not only Total Bot Resolved. CSAT Yes includes a click, a typed yes, and a typed affirmation. CSAT NA is no answer or another reply. Human connect CSAT is dated by the chat date. Opened, no response is inside Total Chats and in no other count.</p>
       <p>Human connect CSAT is sent only when the agent resolves the chat. When it was not sent, the reason is one of: Customer ended (the employer closed the last joined session), Agent didn't resolve (the chat was completed with no resolve, close, timeout, failure, or return to the bot), No agent, Still open, or Timed out. The cell is — when the question was sent.</p>
       <h3>Report drill-down</h3>
       <p class="muted">Review → Report, and the rows behind a report number. Export these rows uses these headers, with the full transcript: ${REPORT_DRILL_HEADERS.map(esc).join(', ')}.</p>

@@ -488,9 +488,9 @@ export function reportIdentityErrors(row) {
   const eq = (a, b, msg) => { if (a !== b) err.push(`${msg}: ${a} !== ${b}`); };
   const lte = (a, b, msg) => { if (a > b) err.push(`${msg}: ${a} > ${b}`); };
   const sum = (keys) => keys.reduce((n, key) => n + (row[key] || 0), 0);
-  eq(row.total_chats, row.typed_chats + row.opened, 'Total Chats = Chats where employer typed + opened with no message');
-  eq(row.typed_chats, row.bot_resolved + row.handshake_done, 'Chats where employer typed = Total Bot Resolved + No. of Handshake done working hrs');
-  eq(row.typed_chats, row.ooo_chats + row.wh_chats, 'Chats where employer typed = OOO chat count + Working hours chat count');
+  eq(row.total_chats, row.typed_chats + row.opened, 'Total Chats = Chats where employer responded + Opened, no response');
+  eq(row.typed_chats, row.bot_resolved + row.handshake_done, 'Chats where employer responded = Total Bot Resolved + No. of Handshake done working hrs');
+  eq(row.typed_chats, row.ooo_chats + row.wh_chats, 'Chats where employer responded = OOO chat count + Working hours chat count');
   eq(row.bot_resolved, row.bot_resolved_ooo + row.bot_resolved_wh, 'Total Bot Resolved = OOO + Working hrs');
   eq(row.handshake_total, row.handshake_needed_ooo + row.handshake_done, 'Total Handshake / Handshake needed Count = Count OOO + done');
   eq(row.handshake_needed_or_requested, row.handshake_needed_ooo + row.handshake_failed_wh + row.handshake_done, 'Handshake needed or requested = Count OOO + Handshake failed working hrs Count + done');
