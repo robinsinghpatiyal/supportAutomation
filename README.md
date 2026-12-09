@@ -3,8 +3,8 @@
 A small web app for the support team to audit Apna Expert (support bot) chats from a MongoDB export of the `supportPostChat` collection, until the analytics tables are ready.
 
 - Drop a MongoDB export (JSON/NDJSON) or a transcripts CSV downloaded from BlueMachines and it shows 9 audit queues, headline numbers, and every chat with its transcript and the evaluator's turn-by-turn notes.
-- The **Reports** tab (`#/dashboard`) is the reporting view: one table of metrics (Volume · Handoff · Bot CSAT (no agent)) by day plus Total. Export CSV keeps the same columns as before. Those CSAT rows count chats with no agent, plus chats where a CSAT No brought an agent.
-- The **Review** tab (`#/list`) is the daily audit list. Saved views (Needs a check, Not reviewed, Handoff didn't happen, CSAT No, Out of hours, All) sit above the list with counts for the current date range; the last view is remembered in this browser. Search (name, phone, user id, conversation id) is always visible; other filters sit under More filters and show as removable chips. Compact rows, review status, and downloads: **Export for audit**, **Full data export**, and **Download transcripts (.txt)**. `#/transcripts` redirects here.
+- The **Reports** tab (`#/dashboard`) is the daily report: Total chats, OOO chats, working-hours chats, and "Opened, no message" (not counted above). The date table is Bot resolved, Handshake, Bot CSAT, and Human connect CSAT, one row per day plus Total. Every number opens those chats in Review. **Download report (CSV)** is that table. **Detailed metrics** keeps the previous metrics-by-day table and its CSV.
+- The **Review** tab (`#/list`) is the daily audit list, with an Audit | Report layout switch. Saved views (Needs a check, Not reviewed, Handoff didn't happen, CSAT No, Out of hours, All) sit above the Audit list with counts for the current date range; the last view is remembered in this browser. A report number opens `#/list?report=<day|total>:<key>` on the Report layout and hides the saved views until it is cleared. Search (name, phone, user id, conversation id) is always visible on the Audit list; other filters sit under More filters and show as removable chips. Compact rows, review status, and downloads: **Export for audit**, **Full data export**, **Download transcripts (.txt)**, and on the Report layout **Export these rows (CSV)**. `#/transcripts` redirects here.
 - Review status is stored in this browser (Pass · Minor issue · Major issue · Critical, with an issue owner and note). **Export for audit** fills `audit_result`, `issue_owner`, `auditor_notes`, `audited_by`, `audit_date` from saved reviews, and leaves them empty when a chat has not been reviewed. ⋯ → Import reviews / Export reviews shares that work as a CSV; a newer `audit_date` wins on import. Chat page shortcuts: J / K next / previous, 1–4 for Pass / Minor / Major / Critical (not while typing).
 - The **Agents** tab splits every BlueMachines human-support transcript into agent chats (one per handoff request) and shows a compact table (More columns for the rest). Slowest 20% first reply / handle time and top 20% came back (agents with at least 5 chats) get a small highlight. Click an agent for their page; each chat row shows review status.
 - **Data never leaves the browser.** Files are read locally. Nothing is uploaded or stored on a server, so the Vercel deployment holds no chat data. Refreshing the tab clears the loaded chats.
@@ -97,6 +97,34 @@ All thresholds, keyword lists and fixed bot lines are in **`js/config.js`**.
 
 Disposition labels — **needed:** Employer asked for a person; Needed by a rule; Not needed. **Requested:** Bot requested; Platform requested (CSAT No); Agent session only; Bot said 'connecting' but didn't request; Needed, not requested; Not requested. **Why it didn't happen:** Support closed (out of hours); No agent picked up (support hours); Freshchat failed; Chat closed before an agent joined; Handoff notice not accepted; Still waiting at export; Needed, but the bot didn't request it; Bot said 'connecting' but didn't request it; Other. **Out-of-hours handling:** Correct out-of-hours message; Sent the raw platform text; Out-of-hours message in the wrong language; No message after support was closed; Said an agent will join; Out-of-hours message without a handoff call; Offered support out of hours; Other reply after support was closed.
 
+## Daily report
+
+Reports uses the chat start date in IST. Test chats follow the Hide test chats filter. **Opened, no message** is a chat in the range where the employer never typed. It is not counted in any other number.
+
+**OOO** is the clock, 9:00–19:00 IST, by chat start. It is not the platform's "support closed" reply. **Working hours** is the rest of the engaged chats.
+
+| Column | What it counts |
+|---|---|
+| Total chats | Engaged chats (the employer typed). Total chats = Bot resolved + Handshake done |
+| Total Bot Resolved | No human agent joined. Includes Handshake needed OOO |
+| Bot Resolved OOO / Working hrs | That split of Bot resolved, by the chat-start clock |
+| Total Handshake / Handshake needed | Handshake needed OOO + Handshake done |
+| Handshake needed OOO | No agent joined, and the platform said support was closed. Also inside Bot resolved |
+| Handshake done (working hrs) | A human agent joined |
+| Total CSAT triggered for bot conversation | Platform CSAT was sent, on every engaged chat, not only bot-resolved chats |
+| Bot CSAT Yes | Clicked Yes, typed yes, or a typed affirmation |
+| Bot CSAT No | Clicked or typed No. CSAT No passed to human is part of this |
+| CSAT No passed to human | The employer said No, the platform passed the chat to a human, and an agent joined |
+| Bot CSAT NA | Sent, then no answer or some other reply |
+| Human connect CSAT triggered | The agent feedback question was sent. Dated by the chat date, not the handoff request |
+| Human CSAT Yes / No / NA | Clicked or typed Yes (including an affirmation), No, or no answer / another reply |
+
+The same identities hold for each day and for Total, and Total is the sum of the days. A cell’s count is the number of chats that open from it.
+
+The Report layout in Review is that cell (or the current list, if you switch layout yourself). Columns: When (date and time) · Chat length · Employer (name and number; company and ids on hover) · Opened from · Handoff · Chat type (Working hours or Non working hours) · Bot CSAT (Sent or Not Sent, then Yes, No, or NA; — if not sent) · Human CSAT the same way · Transcript (first line, Show for the rest) · Open chat. A typed CSAT answer shows the typed text on hover. **Export these rows (CSV)** is those columns with the full transcript.
+
+Handoff on that row, first match: **Agent joined**; **Handshake needed - OOO**; **Edge case (Handshake failure: …)** when a person was needed or requested, no agent joined, and the reason is not the out-of-hours handshake; **Edge case (API failure)** when a lookup failed (a system issue other than the handoff itself, or an evaluator lookup or session error — an AI model fallback alone is not a failure); **Edge case (Unresolved by bot)** when the evaluator outcome is unresolved; otherwise **BOT resolved**.
+
 ## CSAT
 
 Bot CSAT is the platform "Was your query resolved?" question. Agent CSAT is the `feedback_prompt` after a support agent resolves the chat. Each counts an answer whether the employer clicked Yes/No or typed it, and is shown as **one value** everywhere (filters, chat page, Agents list, Review, export).
@@ -167,6 +195,7 @@ Column definitions (audit export; labels only, `—` if not applicable; only the
 | `js/handoffs.js` | Handoff requests, disposition and outcome labels |
 | `js/audit.js` | The 9 queue rules and the reasons shown for each chat |
 | `js/metrics.js` | Headline numbers, dashboard KPIs, daily volume, top intents and failure tags |
+| `js/report.js` | Daily report counts, the chat behind each cell, and the Report-layout row |
 | `js/exports.js` | Audit and full CSV rows, plus the readable transcript (no DOM) |
 | `js/main.js` | Screens (upload, overview, dashboard, conversations, transcript generator, chat detail, how it works), routing, downloads, escalations |
 | `js/chart.js` | Daily stacked bar chart (SVG) |
