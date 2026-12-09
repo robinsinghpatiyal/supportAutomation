@@ -879,7 +879,7 @@ function enrich(c) {
   // bot replies after the employer's first message (the welcome line is not a reply)
   const firstUser = msgs.findIndex((m) => m.speaker === 'User');
   c.botReplies = firstUser < 0 ? 0 : msgs.slice(firstUser).filter((m) => m.speaker === 'Bot').length;
-  c.engaged = c.userMessages > 0;
+  // Set again once bot and human CSAT clicks are known. A click is not a typed message.
   const lastSpoken = [...msgs].reverse().find((m) => m.speaker !== 'Platform');
   c.lastSpeaker = lastSpoken ? lastSpoken.speaker : null;
   c.platformEvents = msgs.map((m, index) => (m.speaker === 'Platform'
@@ -971,6 +971,9 @@ function enrich(c) {
   c.agentCsatTypedText = chatCsatTypedText(c.agentSessions);
   const botAnswers = c.platformEvents.filter((e) => e.kind === 'csat_answer');
   applyBotCsatCapture(c);
+  const botClick = botAnswers.some((e) => e.answer === 'yes' || e.answer === 'no');
+  const humanClick = c.agentSessions.some((s) => s.csatAnswerSource === 'button' && (s.csatAnswer === 'yes' || s.csatAnswer === 'no'));
+  c.engaged = c.userMessages > 0 || botClick || humanClick;
   c.botCsatAsked = c.platformEvents.filter((e) => e.kind === 'csat_asked').length;
   c.botCsatNoMessage = c.userMessages === 0 && (c.botCsatAsked > 0 || c.botCsat !== null);
   c.botCsatTrigger = botCsatTriggerFromTranscript(c);

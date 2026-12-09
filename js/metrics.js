@@ -48,23 +48,23 @@ const G = {
 // may repeat under a different group (CSAT Yes / CSAT No / CSAT NA).
 export const METRICS = Object.fromEntries([
   metric('date', 'Date', 'Chat start date (IST).', { section: G.volume, unit: '' }),
-  metric('total_chats', 'Total Chats', 'Every chat in the range, including chats where the employer never typed.', {
-    section: G.volume, where: 'Reports', identity: 'Total Chats = Chats where employer typed + opened with no message',
+  metric('total_chats', 'Total Chats', 'Every chat in the range, including chats where the employer never responded.', {
+    section: G.volume, where: 'Reports', identity: 'Total Chats = Chats where employer responded + Opened, no response',
   }),
-  metric('typed_chats', 'Chats where employer typed', 'Chats where the employer sent at least one message.', {
+  metric('typed_chats', 'Chats where employer responded', 'The employer typed at least one message or clicked a CSAT button.', {
     section: G.volume, where: 'Reports, Overview',
-    identity: 'Chats where employer typed = Total Bot Resolved + No. of Handshake done working hrs = OOO chat count + Working hours chat count',
+    identity: 'Chats where employer responded = Total Bot Resolved + No. of Handshake done working hrs = OOO chat count + Working hours chat count',
   }),
-  metric('opened', 'Opened, no message', 'Chats in the range where the employer never typed. They sit inside Total Chats and in no other count.', {
+  metric('opened', 'Opened, no response', 'Chats in the range where the employer never typed and never clicked a CSAT button. They sit inside Total Chats and in no other count.', {
     section: G.volume, where: 'Reports',
   }),
-  metric('ooo_chats', 'OOO chat count', 'Chats where the employer typed whose start is outside 9:00–19:00 IST. The clock is the chat start, not the platform support-closed reply.', {
-    section: G.volume, where: 'Reports', identity: 'OOO chat count + Working hours chat count = Chats where employer typed',
+  metric('ooo_chats', 'OOO chat count', 'Chats where the employer responded whose start is outside 9:00–19:00 IST. The clock is the chat start, not the platform support-closed reply.', {
+    section: G.volume, where: 'Reports', identity: 'OOO chat count + Working hours chat count = Chats where employer responded',
   }),
-  metric('wh_chats', 'Working hours chat count', 'Chats where the employer typed whose start is from 9:00 to before 19:00 IST.', {
+  metric('wh_chats', 'Working hours chat count', 'Chats where the employer responded whose start is from 9:00 to before 19:00 IST.', {
     section: G.volume, where: 'Reports',
   }),
-  metric('bot_resolved', 'Total Bot Resolved', 'Chats where the employer typed and no human agent joined. Includes Handshake / Handshake needed Count OOO and Handshake failed working hrs Count.', {
+  metric('bot_resolved', 'Total Bot Resolved', 'Chats where the employer responded and no human agent joined. Includes Handshake / Handshake needed Count OOO and Handshake failed working hrs Count.', {
     section: G.bot, group: 'Bot Resolved', where: 'Reports, Overview',
     identity: 'Total Bot Resolved = Total Bot Resolved OOO + Total Bot Resolved Working hrs',
   }),
@@ -83,7 +83,7 @@ export const METRICS = Object.fromEntries([
   }),
   metric('handshake_done', 'No. of Handshake done working hrs', 'A human agent joined. Counted on every such chat, including one that started outside 9:00–19:00 IST.', {
     section: G.hand, group: 'Handshake', where: 'Reports, Overview',
-    identity: 'Chats where employer typed = Total Bot Resolved + No. of Handshake done working hrs',
+    identity: 'Chats where employer responded = Total Bot Resolved + No. of Handshake done working hrs',
   }),
   metric('handshake_failed_wh', 'Handshake failed working hrs Count', 'A person was needed or requested, no agent joined, and it is not Handshake / Handshake needed Count OOO. Inside Total Bot Resolved. Reasons: no agent picked up, Freshchat failed, chat closed before an agent joined, notice not accepted, bot didn\'t request, bot said \'connecting\' only.', {
     section: G.hand, group: 'Handshake', where: 'Overview, Detailed metrics',
@@ -95,7 +95,7 @@ export const METRICS = Object.fromEntries([
   metric('handshake_requested', 'Handshake requested', 'The bot or the platform requested a human.', {
     section: G.overview, where: 'Overview',
   }),
-  metric('bot_csat_triggered', 'Total CSAT triggered for bot conversation', 'The platform CSAT was sent. Counts every chat where the employer typed and it was sent, not only Total Bot Resolved.', {
+  metric('bot_csat_triggered', 'Total CSAT triggered for bot conversation', 'The platform CSAT was sent. Counts every chat where the employer responded and it was sent, not only Total Bot Resolved.', {
     section: G.botCsat, group: 'Bot CSAT', where: 'Reports, Overview',
     identity: 'Total CSAT triggered for bot conversation = CSAT Yes + CSAT No + CSAT NA',
   }),
@@ -208,7 +208,7 @@ export const METRICS = Object.fromEntries([
     section: G.overview, where: 'Overview', unit: 'seconds',
   }),
   metric('inAuditQueue', 'In an audit queue', 'Chats in at least one audit queue.', {
-    section: G.audit, where: 'Overview', base: 'of chats where the employer typed',
+    section: G.audit, where: 'Overview', base: 'of chats where the employer responded',
   }),
   metric('agentChats', 'Agent sessions (one per handoff request)', 'One agent session per handoff request in the human-support transcript. Dated by the handoff request.', {
     section: G.agents, where: 'Agents', unit: 'agent sessions', base: 'one per handoff request',
@@ -416,7 +416,7 @@ export function summarize(convs) {
   };
 }
 
-// Chats where the employer typed, per IST day: Total Bot Resolved vs No. of Handshake done working hrs.
+// Chats where the employer responded, per IST day: Total Bot Resolved vs No. of Handshake done working hrs.
 export function daily(convs) {
   const days = new Map();
   for (const c of convs) {

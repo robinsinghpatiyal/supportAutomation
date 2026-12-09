@@ -882,7 +882,7 @@ const csatNoNeverTyped = v124({
     'AI agent: Human support is closed right now and reopens at 9:00 AM on Monday (Asia/Kolkata).',
   ],
 });
-assert.equal(csatNoNeverTyped.engaged, false);
+assert.equal(csatNoNeverTyped.engaged, true);
 assert.equal(csatNoNeverTyped.handoffRequests.length, 1);
 assert.equal(csatNoNeverTyped.handoffRequests[0].source, 'csat_no');
 assert.equal(csatNoNeverTyped.handoffRequests[0].result, 'support_closed');
@@ -1055,6 +1055,31 @@ assert.equal(csatNoThenAgentKpis.bot_csat_after_ack, 1);
 assert.equal(csatNoThenAgentKpis.bot_csat_no, 1);
 assert.equal(csatNoThenAgentKpis.bot_csat_no_ack, 1);
 assert.equal(csatNoThenAgentKpis.bot_csat_no_to_human, 1);
+
+const csatClickOnlyThenAgent = v124({
+  parts: [
+    'AI agent: Welcome to Apna Support! I am Apna Expert. Let\'s get your hiring sorted.',
+    'User: Inactivity timer: CSAT_QUESTION after 300s of silence',
+    'AI agent: Was your query resolved?',
+    'User: CSAT question asked: Was your query resolved?',
+    'User: No',
+    'User: CSAT answered: NO (NEGATIVE)',
+  ],
+  humanTranscript: [
+    '[2026-12-05T06:02:00.000Z] agent_handoff.requested',
+    '[2026-12-05T06:02:03.000Z] agent_handoff.human_active',
+    '[2026-12-05T06:02:04.000Z] Priya (Agent): Hello, how can I help?',
+  ].join('\n'),
+});
+const csatClickOnlyKpis = dashboardKpis([csatClickOnlyThenAgent]);
+assert.equal(csatClickOnlyThenAgent.userMessages, 0);
+assert.equal(csatClickOnlyThenAgent.engaged, true);
+assert.equal(csatClickOnlyThenAgent.botCsat, 'no');
+assert.equal(csatClickOnlyThenAgent.botCsatSource, 'button');
+assert.equal(csatClickOnlyKpis.typed_chats, 1);
+assert.equal(csatClickOnlyKpis.bot_csat_no, 1);
+assert.equal(csatClickOnlyKpis.bot_csat_no_to_human, 1);
+assert.equal(csatClickOnlyKpis.handshake_done, 1);
 
 const timerThenLateCsatCall = v124({
   parts: [
@@ -1999,11 +2024,11 @@ assert.equal(METRICS.bot_csat_after_ack.label, 'Total CSAT triggered for bot con
 assert.equal(DASHBOARD_GROUPS.find((g) => g.id === 'bot_ack').title, 'Total CSAT triggered for bot conversation after acknowledgement');
 assert.equal(DASHBOARD_FIELDS.find((f) => f.key === 'bot_csat_yes_ack').header, 'Bot CSAT after acknowledgement · CSAT Yes');
 assert.match(METRICS.medianChatLength.help, /BlueMachines duration; includes waiting for an agent and idle time/);
-assert.equal(METRICS.inAuditQueue.base, 'of chats where the employer typed');
+assert.equal(METRICS.inAuditQueue.base, 'of chats where the employer responded');
 assert.equal(METRICS.overviewAgentCsat.label, 'Human connect CSAT');
 assert.equal(METRICS.human_csat_yes.label, 'CSAT Yes');
 assert.equal(METRICS.human_csat_yes.group, 'Human connect CSAT');
-assert.equal(METRICS.typed_chats.label, 'Chats where employer typed');
+assert.equal(METRICS.typed_chats.label, 'Chats where employer responded');
 assert.equal(METRICS.handshake_done.label, 'No. of Handshake done working hrs');
 assert.equal(METRICS.needsCheck.label, 'Needs a check');
 assert.equal(METRICS.total_chats.label, 'Total Chats');

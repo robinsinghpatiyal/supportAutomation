@@ -3,7 +3,7 @@
 A small web app for the support team to audit Apna Expert (support bot) chats from a MongoDB export of the `supportPostChat` collection, until the analytics tables are ready.
 
 - Drop a MongoDB export (JSON/NDJSON) or a transcripts CSV downloaded from BlueMachines and it shows 9 audit queues, headline numbers, and every chat with its transcript and the evaluator's turn-by-turn notes.
-- The **Reports** tab (`#/dashboard`) is the daily report. The top block is Total Chats, Chats where employer typed, OOO chat count, and Working hours chat count. The date table uses the sheet names under Bot Resolved, Handshake, Bot CSAT, and Human connect CSAT, one row per day plus Total. Every number opens those chats in Review. **Download report (CSV)** is that table. **Detailed metrics** is the split that is not a column (CSAT after inactivity and after acknowledgement, Handshake failed working hrs Count by reason, the out-of-hours message, and Human CSAT not sent by reason) and its CSV uses those names.
+- The **Reports** tab (`#/dashboard`) is the daily report. The top block is Total Chats, Chats where employer responded, OOO chat count, and Working hours chat count. The date table uses the sheet names under Bot Resolved, Handshake, Bot CSAT, and Human connect CSAT, one row per day plus Total. Every number opens those chats in Review. **Download report (CSV)** is that table. **Detailed metrics** is the split that is not a column (CSAT after inactivity and after acknowledgement, Handshake failed working hrs Count by reason, the out-of-hours message, and Human CSAT not sent by reason) and its CSV uses those names.
 - The **Review** tab (`#/list`) is the daily audit list, with an Audit | Report layout switch. Saved views (Needs a check, Not reviewed, Handoff didn't happen, CSAT No, Out of hours, All) sit above the Audit list with counts for the current date range; the last view is remembered in this browser. A report number opens `#/list?report=<day|total>:<key>` on the Report layout and hides the saved views until it is cleared. Search (name, phone, user id, conversation id) is always visible on the Audit list; other filters sit under More filters and show as removable chips. Compact rows, review status, and downloads: **Export for audit**, **Full data export**, **Download transcripts (.txt)**, and on the Report layout **Export these rows (CSV)**. `#/transcripts` redirects here.
 - Review status is stored in this browser (Pass · Minor issue · Major issue · Critical, with an issue owner and note). **Export for audit** fills `audit_result`, `issue_owner`, `auditor_notes`, `audited_by`, `audit_date` from saved reviews, and leaves them empty when a chat has not been reviewed. ⋯ → Import reviews / Export reviews shares that work as a CSV; a newer `audit_date` wins on import. Chat page shortcuts: J / K next / previous, 1–4 for Pass / Minor / Major / Critical (not while typing).
 - The **Agents** tab splits every BlueMachines human-support transcript into agent sessions (one per handoff request) and shows a compact table (More columns for the rest). Slowest 20% first reply / handle time and top 20% came back (agents with at least 5 sessions) get a small highlight. Click an agent for their page; each session row shows review status. The outcome filter includes Agent didn't resolve (no CSAT sent).
@@ -85,13 +85,13 @@ All thresholds, keyword lists and fixed bot lines are in **`js/config.js`**.
 
 | Number | Definition |
 |---|---|
-| Chats where employer typed | Chats where the employer typed at least one message, shown as "of N Total Chats". Platform lines (timers, CSAT clicks, idle timeout) do not count. Total Chats also includes chats the employer opened and never typed in |
+| Chats where employer responded | The employer typed at least one message or clicked a CSAT button (bot CSAT or human connect CSAT, Yes or No), shown as "of N Total Chats". Platform lines (timers, idle timeout) do not count. Total Chats also includes chats the employer opened and never responded in |
 | No. of Handshake done working hrs | A human agent joined |
 | Handshake failed working hrs Count | A person was needed or requested, no human agent joined, and it is not Handshake / Handshake needed Count OOO. Base: of N needed or requested. Inside Total Bot Resolved |
 | Handshake funnel | Handshake needed or requested → Handshake requested → No. of Handshake done working hrs. Not done is Handshake / Handshake needed Count OOO plus Handshake failed working hrs Count split by reason, and those parts sum to needed or requested minus done |
 | Bot quality | By topic (chats, avg bot score, Handshake needed or requested %, No. of Handshake done working hrs %, Unresolved by bot %, Bot CSAT Yes %, most common failure), failure types with a Review link, and prompt versions when the range has two or more |
 | Handshake / Handshake needed Count OOO | Chats where the platform said support was closed and no agent joined, how many got the correct out-of-hours message, and each issue type. Support closed is from the platform reply, not the clock |
-| Bot CSAT Yes % | CSAT Yes ÷ (CSAT Yes + CSAT No) on chats where the employer typed. A share needs 20 answers; below that the tile shows counts. The bot's own resolve question never counts |
+| Bot CSAT Yes % | CSAT Yes ÷ (CSAT Yes + CSAT No) on chats where the employer responded. A share needs 20 answers; below that the tile shows counts. The bot's own resolve question never counts |
 | Human connect CSAT | CSAT Yes · CSAT No after the agent feedback question, counted in chats. The question is sent only when the agent resolves the chat. When it was not sent the reasons are customer ended, agent didn't resolve, no agent, still open, and timed out |
 | Needs a check | Chats with a ⚠ audit alert |
 | Median chat length | BlueMachines duration; includes waiting for an agent and idle time |
@@ -101,20 +101,20 @@ Disposition labels — **needed:** Employer asked for a person; Needed by a rule
 
 ## Daily report
 
-Reports uses the chat start date in IST. Test chats follow the Hide test chats filter. **Total Chats** is every chat in the range, including chats the employer opened and never typed in. **Chats where employer typed** is the rest of the report.
+Reports uses the chat start date in IST. Test chats follow the Hide test chats filter. **Total Chats** is every chat in the range, including chats the employer opened and never responded in. **Chats where employer responded** is the rest of the report.
 
-**OOO chat count** and **Working hours chat count** use the clock, 9:00–19:00 IST, by chat start, and only count chats where the employer typed. The clock is not the platform's "support closed" reply.
+**OOO chat count** and **Working hours chat count** use the clock, 9:00–19:00 IST, by chat start, and only count chats where the employer responded. The clock is not the platform's "support closed" reply.
 
 | Column | What it counts |
 |---|---|
-| Total Chats | Every chat in the range, including chats where the employer never typed |
-| Chats where employer typed | At least one employer message. Equals Total Bot Resolved + No. of Handshake done working hrs, and OOO chat count + Working hours chat count |
+| Total Chats | Every chat in the range, including chats where the employer never responded |
+| Chats where employer responded | The employer typed at least one message or clicked a CSAT button. Equals Total Bot Resolved + No. of Handshake done working hrs, and OOO chat count + Working hours chat count |
 | Total Bot Resolved | No human agent joined. Includes Handshake / Handshake needed Count OOO and Handshake failed working hrs Count |
 | Total Bot Resolved OOO / Working hrs | That split of Total Bot Resolved, by the chat-start clock |
 | Total Handshake / Handshake needed Count | Handshake / Handshake needed Count OOO + No. of Handshake done working hrs |
 | Handshake / Handshake needed Count OOO | No human agent joined, and the platform said support was closed. Also inside Total Bot Resolved |
 | No. of Handshake done working hrs | A human agent joined |
-| Total CSAT triggered for bot conversation | Platform CSAT was sent, on every chat where the employer typed |
+| Total CSAT triggered for bot conversation | Platform CSAT was sent, on every chat where the employer responded |
 | CSAT Yes (Bot CSAT) | Clicked Yes, typed yes, or a typed affirmation |
 | CSAT No (Bot CSAT) | Clicked or typed No. CSAT No passed to human Count is part of this |
 | CSAT No passed to human Count | The employer said No, the platform passed the chat to a human, and an agent joined |
