@@ -222,12 +222,27 @@ function eachDay(start, end) {
   return out;
 }
 
+function istToday() {
+  return new Date(Date.now() + 5.5 * 3600 * 1000).toISOString().slice(0, 10);
+}
+
+// A chosen From/To is every calendar day in that window (zeros included).
+// With no dates selected, only days that actually have a chat.
+function daysInRange(universe, from, to) {
+  const present = [...new Set(universe.map((c) => c.dateIST))].sort();
+  if (!from && !to) return present;
+  const start = from || present[0] || to;
+  const end = to || istToday();
+  const days = eachDay(start, end);
+  for (const date of present) {
+    if (date && !days.includes(date)) days.push(date);
+  }
+  return days.sort();
+}
+
 export function reportRows(convs, { from = '', to = '', hideTests = false } = {}) {
   const universe = (convs || []).filter((c) => inUniverse(c, from, to, hideTests));
-  const dates = universe.map((c) => c.dateIST).sort();
-  const start = from || dates[0] || '';
-  const end = to || dates[dates.length - 1] || '';
-  const days = eachDay(start, end);
+  const days = daysInRange(universe, from, to);
   const byDay = new Map(days.map((date) => [date, []]));
   for (const c of universe) {
     if (!byDay.has(c.dateIST)) byDay.set(c.dateIST, []);

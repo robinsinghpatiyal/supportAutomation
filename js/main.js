@@ -4,6 +4,10 @@
 import { parseExport, parseBlueMachinesExport, mergeConversations } from './data.js';
 import { runAudit, explicitlyResolved, turnForUserMessage } from './audit.js';
 import { summarize, daily, botQuality, dashboardKpis, DASHBOARD_FIELDS, METRICS } from './metrics.js';
+import {
+  REPORT_COLUMNS, REPORT_GROUPS as REPORT_HEAD_GROUPS, REPORT_CELL_LABELS, REPORT_DRILL_KEYS,
+  reportRows, reportCellChats, reportDrillRow,
+} from './report.js';
 import { outcomeLabel } from './handoffs.js';
 import { BUILD } from './version.js';
 import {
@@ -55,6 +59,8 @@ const state = {
   agentPage: 1,
   agentChatPage: 1,
   reviewView: loadSavedView(),
+  listLayout: 'audit',
+  reportKey: '',
   moreFiltersOpen: false,
   hideEvalNotes: false,
   agentMoreCols: false,
@@ -271,6 +277,12 @@ function matchesListFilters(c) {
 function listFiltered() {
   const view = state.reviewView || 'alerts';
   return state.convs.filter((c) => matchesListFilters(c) && matchesView(c, view, getReview(c.id)));
+}
+
+function listRows() {
+  const report = parseReportParam(listParams());
+  if (report) return reportCellChats(reportUniverse(), reportFilterOpts(), report);
+  return listFiltered();
 }
 
 function viewCounts() {
@@ -716,9 +728,88 @@ const REPORT_GROUPS = [
   { id: 'csat', title: 'Bot CSAT (no agent)', keys: ['csatSent', 'csatSentInactive', 'csatSentOnResolved', 'csatYes', 'csatYesInactive', 'csatYesOnResolved', 'csatNo', 'csatNoInactive', 'csatNoOnResolved'] },
 ];
 
+function listParams() {
+  const q = (location.hash || '').split('?')[1] || '';
+  return new URLSearchParams(q);
+}
+
+function parseReportParam(params) {
+  const raw = params.get('report') || '';
+  const idx = raw.indexOf(':');
+  if (idx <= 0) return null;
+  const day = decodeURIComponent(raw.slice(0, idx));
+  const key = decodeURIComponent(raw.slice(idx + 1));
+  if (!day || !key || key === 'date' || !REPORT_CELL_LABELS[key]) return null;
+  return { day, key };
+}
+
+function reportFilterOpts() {
+  const f = state.filters;
+  return { from: f.from || '', to: f.to || '', hideTests: !!f.hideTests };
+}
+
+function reportUniverse() {
+  const f = state.filters;
+  return state.convs.filter((c) => !f.evalVersion || c.evalVersion === f.evalVersion);
+}
+
+function currentReport() {
+  const built = reportRows(reportUniverse(), reportFilterOpts());
+  return built;
+}
+
+function reportHref(day, key) {
+  return `#/list?report=${day}:${key}`;
+}
+
+function reportNumber(n, day, key) {
+  const value = Number(n) || 0;
+  if (!value) return '0';
+  return `<a href="${esc(reportHref(day, key))}">${value}</a>`;
+}
+
+function infoBtn(help, label) {
+  if (!help) return '';
+  return ` <button type="button" class="info" title="${esc(help)}" aria-label="${esc(label)}">ⓘ</button>`;
+}
+
+function metricHelp(key) {
+  return METRICS[key]?.help || '';
+}
+
+function reportKpi(label, key, value) {
+  const n = Number(value) || 0;
+  const num = n
+    ? `<a class="value num" href="${esc(reportHref('total', key))}">${n}</a>`
+    : '<div class="value num">0</div>';
+  return `<div class="card tile">
+    <div class="tile-head"><div class="label">${esc(label)}</div>${infoBtn(metricHelp(key), label)}</div>
+    ${num}
+  </div>`;
+}
+
+function reportTableHead() {
+  const groups = REPORT_HEAD_GROUPS.map((g) => `<th colspan="${g.span}">${g.title ? esc(g.title) : ''}</th>`).join('');
+  const cols = REPORT_COLUMNS.map((col) => {
+    const help = col.key === 'date' ? metricHelp('date') : metricHelp(col.key);
+    return `<th>${esc(col.label)}${infoBtn(help, col.label)}</th>`;
+  }).join('');
+  return `<thead><tr class="report-groups">${groups}</tr><tr>${cols}</tr></thead>`;
+}
+
+function reportTableRow(row, day) {
+  const cells = REPORT_COLUMNS.map((col) => {
+    if (col.key === 'date') {
+      return `<td class="when">${day === 'total' ? 'Total' : esc(fmtDate(row.date))}</td>`;
+    }
+    return `<td class="num">${reportNumber(row[col.key], day, col.key)}</td>`;
+  }).join('');
+  return `<tr class="${day === 'total' ? 'report-total' : ''}">${cells}</tr>`;
+}
+
 function renderDashboard() {
   app.innerHTML = `
-    <div class="section-head"><h2>Reports</h2><span class="muted small">Bot volume, handoff and platform CSAT for the selected dates. Agent CSAT is on the Agents tab.</span></div>
+    <div class="section-head"><h2>Reports</h2><span class="muted small">Daily report for the selected dates. Every number opens those chats in Review.</span></div>
     <div id="dash-body"></div>`;
   renderDashboardBody();
 }
@@ -726,10 +817,34 @@ function renderDashboard() {
 function renderDashboardBody() {
   const convs = state.convs.filter(inRange);
   const d = dashboardKpis(convs);
+  const report = currentReport();
   const body = app.querySelector('#dash-body');
   const colCount = d.days.length + 2;
+  const opened = report.opened.total;
+  const openedHtml = opened ? `<a href="${esc(reportHref('total', 'opened'))}">${opened}</a>` : '0';
   body.innerHTML = `
+    <div class="section tiles report-kpis">
+      ${reportKpi('Total chats', 'total_chats', report.total.total_chats)}
+      ${reportKpi('OOO chat count', 'ooo_chats', report.total.ooo_chats)}
+      ${reportKpi('Working hours chat count', 'wh_chats', report.total.wh_chats)}
+    </div>
+    <p class="muted report-opened">Opened, no message: ${openedHtml} (not counted above)</p>
     <div class="section card">
+      <div class="pager" style="justify-content:space-between">
+        <b>Daily report (IST)</b>
+        <button class="btn" id="report-export">Download report (CSV)</button>
+      </div>
+      <div class="table-wrap"><table class="list compact report-daily">
+        ${reportTableHead()}
+        <tbody>
+          ${report.days.map((row) => reportTableRow(row, row.date)).join('')}
+          ${reportTableRow(report.total, 'total')}
+        </tbody>
+      </table></div>
+      <p class="muted small report-note">Handshake needed OOO chats had no agent, so they are also counted in Bot resolved. Total chats = Bot resolved + Handshake done.</p>
+    </div>
+    <details class="section card details-metrics">
+      <summary>Detailed metrics</summary>
       <div class="pager" style="justify-content:space-between">
         <b>By day (IST)</b>
         <button class="btn" id="dash-export">Export CSV</button>
@@ -747,8 +862,24 @@ function renderDashboardBody() {
         }).join('') || `<tr><td colspan="${colCount}" class="muted">No chats with an employer message in this range.</td></tr>`}</tbody>
       </table></div>
       ${d.days.some((row) => row.date === String(RULES_LIVE_FROM.v124).slice(0, 10)) ? '<p class="muted small" style="padding:8px 12px 12px">Platform CSAT started with prompt v124 on 4 Dec at about 16:15 IST. CSAT counts for 4 Dec cover only the time after that.</p>' : ''}
-    </div>`;
+    </details>`;
+  body.querySelector('#report-export').addEventListener('click', () => exportReportCSV(report));
   body.querySelector('#dash-export').addEventListener('click', () => exportDashboardCSV(d));
+}
+
+function exportReportCSV(report) {
+  const head = REPORT_COLUMNS.map((col) => col.label);
+  const line = (row, day) => REPORT_COLUMNS.map((col) => (
+    col.key === 'date' ? (day === 'total' ? 'Total' : fmtDate(row.date)) : row[col.key]
+  ));
+  const rows = [
+    head,
+    ...report.days.map((row) => line(row, row.date)),
+    line(report.total, 'total'),
+  ];
+  const f = state.filters;
+  const range = f.from || f.to ? `-${f.from || 'start'}-to-${f.to || 'now'}` : '';
+  download(`apna-expert-report${range}-${istToday()}.csv`, csvText(rows));
 }
 
 function exportDashboardCSV(d) {
@@ -915,16 +1046,36 @@ function renderFilterChips() {
   });
 }
 
+function reportBanner(report, count) {
+  const when = report.day === 'total' ? 'Total' : fmtDate(report.day);
+  const label = REPORT_CELL_LABELS[report.key] || report.key;
+  const chats = `${count} chat${count === 1 ? '' : 's'}`;
+  return `<div class="report-banner">From Reports: ${esc(when)} · ${esc(label)} · ${chats} <a href="#/list" id="report-clear">× clear</a></div>`;
+}
+
 function renderList(params) {
+  const report = parseReportParam(listParams());
+  const reportKey = report ? `${report.day}:${report.key}` : '';
+  if (reportKey !== state.reportKey) {
+    state.page = 1;
+    if (reportKey) state.listLayout = 'report';
+  }
+  state.reportKey = reportKey;
   applyListParams(params);
   const f = state.filters;
   const counts = viewCounts();
+  const banner = report ? reportBanner(report, reportCellChats(reportUniverse(), reportFilterOpts(), report).length) : '';
   app.innerHTML = `
     <div class="section-head"><h2>Review</h2></div>
-    <div class="views" id="review-views">
+    <div class="views" id="layout-switch">
+      <button type="button" class="view-tab ${state.listLayout === 'report' ? '' : 'on'}" data-layout="audit">Audit</button>
+      <button type="button" class="view-tab ${state.listLayout === 'report' ? 'on' : ''}" data-layout="report">Report</button>
+    </div>
+    ${banner}
+    <div class="views ${report ? 'hidden' : ''}" id="review-views">
       ${REVIEW_VIEWS.map((v) => `<button type="button" class="view-tab ${state.reviewView === v.id ? 'on' : ''}" data-view="${v.id}">${esc(v.label)} <span class="view-count">${counts[v.id]}</span></button>`).join('')}
     </div>
-    <div class="card pad" id="list-filters">
+    <div class="card pad ${report ? 'hidden' : ''}" id="list-filters">
       <div class="filters">
         <div class="field grow"><label for="f-q">Search</label><input type="search" id="f-q" placeholder="Name, phone, user id, conversation id or any text" value="${esc(f.q)}"></div>
       </div>
@@ -960,6 +1111,12 @@ function renderList(params) {
     </div>
     <div id="cat-note"></div>
     <div class="section card" id="list-body"></div>`;
+  app.querySelectorAll('#layout-switch [data-layout]').forEach((b) => b.addEventListener('click', () => {
+    state.listLayout = b.dataset.layout === 'report' ? 'report' : 'audit';
+    state.page = 1;
+    renderList(listParams());
+  }));
+  app.querySelector('#report-clear')?.addEventListener('click', () => { state.listLayout = 'audit'; });
   const root = app.querySelector('#list-filters');
   app.querySelectorAll('#review-views [data-view]').forEach((b) => b.addEventListener('click', () => {
     state.reviewView = b.dataset.view;
@@ -1089,13 +1246,129 @@ function queueChips(c, { max = 0 } = {}) {
   return chips.length ? `<div class="chips">${chips.join('')}</div>` : '';
 }
 
+function csatResponseChip(response, tip) {
+  if (!response || response === '—') return '<span class="muted">—</span>';
+  const cls = response === 'Yes' ? 'good' : response === 'No' ? 'alert' : '';
+  const title = tip ? ` title="${esc(tip)}"` : '';
+  return `<span class="chip ${cls}"${title}>${esc(response)}</span>`;
+}
+
+function typedCsatTip(c, which) {
+  if (which === 'bot' && c.botCsatSource === 'typed' && c.botCsatTypedText) return String(c.botCsatTypedText);
+  if (which === 'human' && c.agentCsatSource === 'typed' && c.agentCsatTypedText) return String(c.agentCsatTypedText);
+  return '';
+}
+
+function reportHandoffChip(label) {
+  let cls = '';
+  if (label === 'Agent joined' || label === 'BOT resolved') cls = 'good';
+  else if (String(label).startsWith('Handshake needed')) cls = 'warn';
+  else if (String(label).startsWith('Edge case')) cls = 'alert';
+  return `<span class="chip ${cls}">${esc(label)}</span>`;
+}
+
+function transcriptPreview(text) {
+  const first = String(text || '').split('\n').map((line) => line.trim()).find(Boolean) || '—';
+  return first.length > 90 ? `${first.slice(0, 89)}…` : first;
+}
+
+function chatLengthLabel(c) {
+  if (c.durationSeconds === null || c.durationSeconds === undefined || c.durationSeconds === '') return '—';
+  const shown = fmtDuration(c.durationSeconds);
+  return shown === '–' ? '—' : shown;
+}
+
+function renderReportListBody(rows) {
+  const pages = Math.max(1, Math.ceil(rows.length / PAGE_SIZE));
+  state.page = Math.min(state.page, pages);
+  const slice = rows.slice((state.page - 1) * PAGE_SIZE, state.page * PAGE_SIZE);
+  const body = app.querySelector('#list-body');
+  body.innerHTML = `
+    <div class="pager" style="justify-content:space-between">
+      <span class="muted">${rows.length} chat${rows.length === 1 ? '' : 's'}</span>
+      <div class="row-actions" style="margin-top:0">
+        <button class="btn" id="export-report-rows" ${rows.length ? '' : 'disabled'}>Export these rows (CSV)</button>
+      </div>
+    </div>
+    <div class="table-wrap compact-wrap"><table class="list compact report-review">
+      <thead><tr><th>When</th><th>Chat length</th><th>Employer</th><th>Opened from</th><th>Handoff</th><th>Chat type</th><th>Bot CSAT</th><th>Human CSAT</th><th>Transcript</th><th></th></tr></thead>
+      <tbody>${slice.map((c) => {
+        const row = reportDrillRow(c);
+        return `<tr>
+          <td class="when-one num">${esc(c.dateIST ? fmtDate(c.dateIST) : '—')} · ${esc(c.timeIST || '—')}</td>
+          <td class="num">${esc(chatLengthLabel(c))}</td>
+          <td class="employer">
+            <span class="employer-name">${esc(c.userName || '—')}</span>
+            <span class="employer-phone muted small">${esc(c.phoneNumber || '')}</span>
+            <div class="hover-card">
+              <div><b>${esc(c.userName || '—')}</b></div>
+              <div>${esc(c.phoneNumber || '—')}</div>
+              <div>${esc(c.companyName || '—')}</div>
+              <div class="muted small">Apna employer ${esc(c.apnaEmployerId || '—')}</div>
+              ${c.employerId ? `<div class="muted small">Employer id ${esc(c.employerId)}</div>` : ''}
+              <div class="muted small">Conversation ${esc(c.id || '—')}</div>
+            </div>
+          </td>
+          <td>${esc(row.entry_page)}</td>
+          <td class="handoff-cell">${reportHandoffChip(row.handoff)}</td>
+          <td>${esc(row.chat_type)}</td>
+          <td>${esc(row.bot_csat_sent)} ${csatResponseChip(row.bot_csat_response, typedCsatTip(c, 'bot'))}</td>
+          <td>${esc(row.human_csat_triggered)} ${csatResponseChip(row.human_csat_response, typedCsatTip(c, 'human'))}</td>
+          <td class="report-transcript">
+            <span class="report-transcript-preview">${esc(transcriptPreview(row.transcript))}</span>
+            <button type="button" class="btn small" data-show-transcript>Show</button>
+            <div class="report-transcript-full hidden">${esc(row.transcript)}</div>
+          </td>
+          <td><a href="#/c/${encodeURIComponent(c.id)}" data-open>Open chat →</a></td>
+        </tr>`;
+      }).join('') || '<tr><td colspan="10" class="muted" style="padding:24px">No chats in this report cell.</td></tr>'}</tbody>
+    </table></div>
+    ${pages > 1 ? `<div class="pager"><button class="btn" id="prev" ${state.page === 1 ? 'disabled' : ''}>Previous</button><span class="muted">Page ${state.page} of ${pages}</span><button class="btn" id="next" ${state.page === pages ? 'disabled' : ''}>Next</button></div>` : ''}`;
+  body.querySelectorAll('[data-show-transcript]').forEach((btn) => btn.addEventListener('click', (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    const full = btn.parentElement.querySelector('.report-transcript-full');
+    const hidden = full.classList.toggle('hidden');
+    btn.textContent = hidden ? 'Show' : 'Hide';
+  }));
+  body.querySelectorAll('[data-open]').forEach((a) => a.addEventListener('click', () => {
+    state.detailBack = { href: location.hash || '#/list', label: 'Back to Review' };
+  }));
+  body.querySelector('#export-report-rows')?.addEventListener('click', () => exportReportRows(rows));
+  body.querySelector('#prev')?.addEventListener('click', () => { state.page--; renderListBody(); window.scrollTo(0, 0); });
+  body.querySelector('#next')?.addEventListener('click', () => { state.page++; renderListBody(); window.scrollTo(0, 0); });
+  renderViewCounts();
+}
+
+function exportReportRows(rows) {
+  const table = [
+    REPORT_DRILL_KEYS,
+    ...rows.map((c) => {
+      const row = reportDrillRow(c);
+      return REPORT_DRILL_KEYS.map((key) => row[key]);
+    }),
+  ];
+  download(`apna-expert-report-rows-${istToday()}.csv`, csvText(table));
+}
+
 function renderListBody() {
-  const rows = listFiltered();
+  const rows = listRows();
+  if (parseReportParam(listParams())) {
+    const note = app.querySelector('#cat-note');
+    if (note) note.innerHTML = '';
+  }
+  if (state.listLayout === 'report') {
+    renderReportListBody(rows);
+    return;
+  }
   const f = state.filters;
   const cat = CATEGORIES.find((c) => c.key === f.cat);
-  app.querySelector('#cat-note').innerHTML = cat
-    ? `<div class="section card pad"><b>${esc(cat.name)}</b><div class="muted small">Rule: ${esc(cat.rule)}</div><div class="muted small">What to check: ${esc(cat.objective)}</div></div>`
-    : '';
+  const note = app.querySelector('#cat-note');
+  if (note && !parseReportParam(listParams())) {
+    note.innerHTML = cat
+      ? `<div class="section card pad"><b>${esc(cat.name)}</b><div class="muted small">Rule: ${esc(cat.rule)}</div><div class="muted small">What to check: ${esc(cat.objective)}</div></div>`
+      : '';
+  }
   const pages = Math.max(1, Math.ceil(rows.length / PAGE_SIZE));
   state.page = Math.min(state.page, pages);
   const slice = rows.slice((state.page - 1) * PAGE_SIZE, state.page * PAGE_SIZE);
@@ -1150,7 +1423,7 @@ function renderListBody() {
     </table></div>
     ${pages > 1 ? `<div class="pager"><button class="btn" id="prev" ${state.page === 1 ? 'disabled' : ''}>Previous</button><span class="muted">Page ${state.page} of ${pages}</span><button class="btn" id="next" ${state.page === pages ? 'disabled' : ''}>Next</button></div>` : ''}`;
   body.querySelectorAll('tr.row').forEach((tr) => tr.addEventListener('click', () => {
-    state.detailBack = { href: '#/list', label: 'Back to Review' };
+    state.detailBack = { href: location.hash || '#/list', label: 'Back to Review' };
     location.hash = `#/c/${encodeURIComponent(tr.dataset.id)}`;
   }));
   body.querySelector('#export-esc')?.addEventListener('click', () => exportEscalations(rows));
@@ -1259,7 +1532,9 @@ function exportFiltered(rows, kind) {
 }
 
 function chatNav(id) {
-  const rows = listFiltered();
+  const back = (state.detailBack && state.detailBack.href) || '';
+  const report = parseReportParam(new URLSearchParams(back.split('?')[1] || ''));
+  const rows = report ? reportCellChats(reportUniverse(), reportFilterOpts(), report) : listFiltered();
   const i = rows.findIndex((x) => x.id === id);
   return {
     rows,
@@ -1558,6 +1833,30 @@ function renderRules() {
       <h2 style="margin-top:24px">Glossary</h2>
       <p class="muted">Every number the app shows. Label, what it counts, and the base line on the tile.</p>
       <dl>${Object.values(METRICS).map((m) => `<dt>${esc(m.label)}</dt><dd>${esc(m.help)}${m.base ? ` <span class="muted">Base: ${esc(m.base)}</span>` : ''}</dd>`).join('')}</dl>
+      <h2 style="margin-top:24px">Daily report</h2>
+      <p class="muted">Reports (<code>#/dashboard</code>) is one row per day in the selected range, then a Total row. A number opens those chats in Review on the Report layout. Zero is not a link. Opened chats with no employer message are not in the table.</p>
+      <dl>
+        <dt>Date</dt><dd>${esc(METRICS.date.help)}</dd>
+        ${REPORT_COLUMNS.filter((col) => col.key !== 'date').map((col) => `<dt>${esc(col.group ? `${col.group} · ${col.label}` : col.label)}</dt><dd>${esc(METRICS[col.key]?.help || '')}</dd>`).join('')}
+        <dt>OOO chat count</dt><dd>${esc(METRICS.ooo_chats.help)}</dd>
+        <dt>Working hours chat count</dt><dd>${esc(METRICS.wh_chats.help)}</dd>
+        <dt>Opened, no message</dt><dd>${esc(METRICS.opened.help)}</dd>
+      </dl>
+      <p>These identities always hold, for each day and for Total: Total chats = Bot resolved + Handshake done. Bot resolved = Bot resolved OOO + Bot resolved working hours. Total chats = OOO chats + working-hours chats. Total Handshake = Handshake needed OOO + Handshake done. Handshake needed OOO is also inside Bot resolved. Bot CSAT sent = Yes + No + NA. CSAT No passed to human is part of CSAT No. Human CSAT sent = Yes + No + NA. The Total row is the sum of the days.</p>
+      <p class="muted">OOO is the clock, 9:00–19:00 IST, by chat start. Handshake needed OOO means the platform said support was closed. Bot resolved means no agent joined. Bot CSAT counts every engaged chat where it was sent. CSAT Yes includes a click, a typed yes, and a typed affirmation (helpful, theek hai, shukriya, and the other yes words). NA is no answer or another reply. Human CSAT is dated by the chat date.</p>
+      <h3>Report drill-down</h3>
+      <p class="muted">Review → Report, and the rows behind a report number. Export these rows uses the same columns, with the full transcript.</p>
+      <dl>
+        <dt>When</dt><dd>Chat start date and time (IST).</dd>
+        <dt>Chat length</dt><dd>BlueMachines duration, including waiting for an agent and idle time. — when it is missing.</dd>
+        <dt>Employer</dt><dd>Name and number. The hover card has the company and ids.</dd>
+        <dt>Opened from</dt><dd>The entry page, or —.</dd>
+        <dt>Handoff</dt><dd>Agent joined; Handshake needed - OOO; Edge case (Handshake failure: the reason); Edge case (API failure) when a lookup failed (a system issue other than the handoff itself, or an evaluator lookup or session error — an AI model fallback alone is not a failure); Edge case (Unresolved by bot); otherwise BOT resolved.</dd>
+        <dt>Chat type</dt><dd>Working hours or Non working hours, from the 9:00–19:00 IST chat-start clock.</dd>
+        <dt>Bot CSAT</dt><dd>Sent or Not Sent, then Yes, No, or NA. — when it was not sent. A typed answer shows the typed text on hover.</dd>
+        <dt>Human CSAT</dt><dd>Sent or Not Sent, then Yes, No, or NA. — when it was not sent. A typed answer shows the typed text on hover.</dd>
+        <dt>Transcript</dt><dd>The first line, then Show for the full readable transcript.</dd>
+      </dl>
       <h2 style="margin-top:24px">Labels</h2>
       <dl>
         <dt>Needed</dt><dd>${Object.values(DISPOSITION_NEEDED).map(esc).join('; ')}.</dd>
@@ -1586,7 +1885,7 @@ function renderRules() {
       <h2 style="margin-top:24px">Export columns</h2>
       <p class="muted">Audit export: ${AUDIT_HEADERS.map(esc).join(', ')}.</p>
       <p class="muted">Full data export: ${FULL_HEADERS.map(esc).join(', ')}.</p>
-      <p class="muted">The five auditor columns come from saved reviews, or stay empty when the chat has not been reviewed. Reports → Export CSV keeps the same dashboard columns as before.</p>
+      <p class="muted">The five auditor columns come from saved reviews, or stay empty when the chat has not been reviewed. Reports → Download report (CSV) is the daily report (17 columns, Total last). Detailed metrics → Export CSV keeps the previous dashboard columns.</p>
       <h2 style="margin-top:24px">Data notes</h2>
       <ul>
         <li>Support hours vary — "support closed" comes from the platform reply, never the clock.</li>
