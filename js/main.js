@@ -607,12 +607,12 @@ function renderOverviewBody() {
   const q = botQuality(convs);
   const t = report.total;
   const pt = prevReport ? prevReport.total : null;
-  const botTile = csatValueAndBase(t.bot_csat_yes, t.bot_csat_no, t.bot_csat_yes + t.bot_csat_no);
+  const botTile = csatValueAndBase(t.bot_csat_yes, t.bot_csat_no, t.bot_csat_triggered);
   const prevBotPct = pt && (pt.bot_csat_yes + pt.bot_csat_no) >= THRESHOLDS.minCsatAnswers
     ? (100 * pt.bot_csat_yes) / (pt.bot_csat_yes + pt.bot_csat_no) : null;
   const botPct = (t.bot_csat_yes + t.bot_csat_no) >= THRESHOLDS.minCsatAnswers
     ? (100 * t.bot_csat_yes) / (t.bot_csat_yes + t.bot_csat_no) : null;
-  const humanValue = `${t.human_csat_yes} CSAT Yes · ${t.human_csat_no} CSAT No`;
+  const humanValue = `${t.human_csat_yes} Yes · ${t.human_csat_no} No`;
   const funnelMax = Math.max(t.handshake_needed_or_requested, t.handshake_requested, t.handshake_done, 1);
   const notDone = [
     { key: 'handshake_needed_ooo', label: METRICS.handshake_needed_ooo.label, chats: t.handshake_needed_ooo },
@@ -927,7 +927,10 @@ function applyListParams(params) {
   } else if (funnel) {
     state.reviewView = 'all';
   }
-  if (params.has('cat')) f.cat = params.get('cat');
+  if (params.has('cat')) {
+    f.cat = params.get('cat');
+    f.engagedOnly = true;
+  }
   if (params.has('handoffHappened')) f.handoffHappened = params.get('handoffHappened');
   if (params.has('notHappened')) f.notHappened = params.get('notHappened');
   if (params.has('oooHandling')) f.oooHandling = params.get('oooHandling');

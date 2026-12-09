@@ -112,6 +112,9 @@ export const METRICS = Object.fromEntries([
   metric('bot_csat_na', 'CSAT NA', 'Platform CSAT was sent and there was no answer, or the employer typed something other than yes or no.', {
     section: G.botCsat, group: 'Bot CSAT', where: 'Reports, Overview',
   }),
+  metric('unresolvedByBotPct', 'Unresolved by bot %', 'Chats the evaluator marked Not resolved ÷ chats.', {
+    section: G.overview, where: 'the topic table and prompt versions', unit: 'percent',
+  }),
   metric('bot_csat_yes_pct', 'Bot CSAT Yes %', 'CSAT Yes divided by CSAT Yes + CSAT No. Below 20 answers the tile shows the counts.', {
     section: G.overview, where: 'Overview, topic table, prompt versions', unit: 'percent',
     identity: 'Bot CSAT Yes % = CSAT Yes ÷ (CSAT Yes + CSAT No)',
@@ -340,7 +343,7 @@ export function summarize(convs) {
   const categoryCounts = {};
   const categoryAlerts = {};
   for (const cat of CATEGORIES) {
-    const inCat = convs.filter((c) => c.audit[cat.key]);
+    const inCat = convs.filter((c) => c.engaged && c.audit[cat.key]);
     categoryCounts[cat.key] = inCat.length;
     categoryAlerts[cat.key] = inCat.filter((c) => c.audit[cat.key].alert).length;
   }

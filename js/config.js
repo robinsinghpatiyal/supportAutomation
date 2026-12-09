@@ -51,7 +51,7 @@ export const FRUSTRATION_TERMS = [
   /\buse (ni|nahi|nhi) (kr|kar)(e|en)ge\b/i,
 ];
 
-// Human Agent Requests: words or phrases in the EMPLOYER's messages asking for a person.
+// Employer asked for a person: words or phrases in the EMPLOYER's messages asking for a person.
 export const AGENT_REQUEST_TERMS = [
   'human', 'real person', 'live person', 'speak to someone', 'talk to someone', 'speak with someone',
   'talk to a person', 'customer care', 'customer support', 'support team', 'call me', 'callback',
@@ -612,7 +612,7 @@ export const CATEGORIES = [
   },
   {
     key: 'agent_request',
-    name: 'Human Agent Requests',
+    name: 'Employer asked for a person',
     rule: 'The employer asked for a human, agent, call or support team. Checked: did the very next bot reply hand off?',
     objective: 'Ensure the bot recognises escalation requests immediately without forcing more conversation.',
   },
