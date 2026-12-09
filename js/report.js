@@ -2,7 +2,7 @@
 // Every cell count uses the same predicate as the chat list behind it.
 // Display names come from METRICS (the sheet names).
 
-import { NOT_HAPPENED_LABEL, plainLabel } from './config.js';
+import { NOT_HAPPENED_LABEL, OOO_HANDLING_LABEL, plainLabel } from './config.js';
 import { cleanTranscript } from './exports.js';
 import { METRICS } from './metrics.js';
 
@@ -17,6 +17,13 @@ export const HANDSHAKE_FAILED_REASONS = [
   ['said_connecting_only', "Bot said 'connecting' only"],
   ['other', 'Other'],
 ];
+
+export const OOO_MESSAGE_ISSUES = Object.entries(OOO_HANDLING_LABEL)
+  .filter(([key]) => key !== 'correct')
+  .map(([key, label]) => [`ooo_issue_${key}`, label]);
+
+export const OOO_NOT_JUDGED_KEY = 'ooo_not_judged';
+export const OOO_NOT_JUDGED_LABEL = 'Not judged (platform CSAT No)';
 
 export const HUMAN_CSAT_NOT_SENT = [
   ['customer_ended', 'Customer ended', 'human_csat_not_sent_customer_ended'],
@@ -73,6 +80,8 @@ export const REPORT_COUNT_KEYS = [
   'human_csat_on_joined',
   ...HUMAN_CSAT_NOT_SENT.map(([, , key]) => key),
   'ooo_message_correct',
+  ...OOO_MESSAGE_ISSUES.map(([key]) => key),
+  OOO_NOT_JUDGED_KEY,
 ];
 
 function col(key, group) {
@@ -109,9 +118,11 @@ export const REPORT_GROUPS = [
   { title: 'Human connect CSAT', span: 4 },
 ];
 
-export const REPORT_CELL_LABELS = Object.fromEntries(
-  Object.values(METRICS).map((m) => [m.key, m.label]),
-);
+export const REPORT_CELL_LABELS = {
+  ...Object.fromEntries(Object.values(METRICS).map((m) => [m.key, m.label])),
+  ...Object.fromEntries(OOO_MESSAGE_ISSUES),
+  [OOO_NOT_JUDGED_KEY]: OOO_NOT_JUDGED_LABEL,
+};
 
 export const REPORT_DRILL_KEYS = [
   'conversation_id',
@@ -208,6 +219,14 @@ export function handshakeNeededOoo(c) {
   return (c.handoffRequests || []).some((r) => r.notHappenedReason === 'support_closed');
 }
 
+function oooMessagePart(c) {
+  if (!isEngaged(c) || !handshakeNeededOoo(c)) return null;
+  const handling = disp(c).oooHandling;
+  if (handling === 'correct') return 'correct';
+  if (handling && OOO_HANDLING_LABEL[handling]) return handling;
+  return 'not_judged';
+}
+
 function personNeededOrRequested(c) {
   const d = disp(c);
   if (d.needed && d.needed !== 'not_needed') return true;
@@ -296,7 +315,8 @@ const PREDICATES = {
   human_csat_no: (c) => humanCsatTriggered(c) && c.agentCsatState === 'no',
   human_csat_na: (c) => humanCsatTriggered(c) && c.agentCsatState !== 'yes' && c.agentCsatState !== 'no',
   human_csat_on_joined: (c) => isEngaged(c) && agentJoined(c) && Number(c.csatAsked) > 0,
-  ooo_message_correct: (c) => isEngaged(c) && !!disp(c).neededWhileClosed && disp(c).oooHandling === 'correct',
+  ooo_message_correct: (c) => oooMessagePart(c) === 'correct',
+  [OOO_NOT_JUDGED_KEY]: (c) => oooMessagePart(c) === 'not_judged',
 };
 
 for (const [reason] of HANDSHAKE_FAILED_REASONS) {
@@ -304,6 +324,10 @@ for (const [reason] of HANDSHAKE_FAILED_REASONS) {
 }
 for (const [reason, , key] of HUMAN_CSAT_NOT_SENT) {
   PREDICATES[key] = (c) => isEngaged(c) && agentJoined(c) && !humanCsatTriggered(c) && humanCsatNotSentReason(c) === reason;
+}
+for (const [key] of OOO_MESSAGE_ISSUES) {
+  const handling = key.slice('ooo_issue_'.length);
+  PREDICATES[key] = (c) => oooMessagePart(c) === handling;
 }
 
 function emptyCounts() {
@@ -500,7 +524,8 @@ export function reportIdentityErrors(row) {
   eq(row.bot_csat_triggered, row.bot_csat_yes + row.bot_csat_no + row.bot_csat_na, 'Total CSAT triggered for bot conversation = Yes + No + NA');
   lte(row.bot_csat_no_to_human, row.bot_csat_no, 'CSAT No passed to human Count ≤ CSAT No');
   eq(row.human_csat_triggered, row.human_csat_yes + row.human_csat_no + row.human_csat_na, 'Human connect CSAT triggered = Yes + No + NA');
-  eq(row.handshake_done, row.human_csat_on_joined + sum(HUMAN_CSAT_NOT_SENT.map(([, , key]) => key)), 'Human connect CSAT triggered + not-sent reasons = No. of Handshake done working hrs');
+  eq(row.handshake_done, row.human_csat_triggered + sum(HUMAN_CSAT_NOT_SENT.map(([, , key]) => key)), 'Human connect CSAT triggered + not-sent reasons = No. of Handshake done working hrs');
+  eq(row.handshake_needed_ooo, row.ooo_message_correct + sum(OOO_MESSAGE_ISSUES.map(([key]) => key)) + row[OOO_NOT_JUDGED_KEY], 'Out-of-hours message correct + issue chips + not judged = Handshake / Handshake needed Count OOO');
   eq(row.bot_csat_after_inactivity, row.bot_csat_yes_inactive + row.bot_csat_no_inactive + row.bot_csat_na_inactive, 'after inactivity = Yes + No + NA');
   eq(row.bot_csat_after_ack, row.bot_csat_yes_ack + row.bot_csat_no_ack + row.bot_csat_na_ack, 'after acknowledgement = Yes + No + NA');
   return err;

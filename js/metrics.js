@@ -195,8 +195,9 @@ export const METRICS = Object.fromEntries([
   metric('handshake_failed_wh_other', 'Other', 'Handshake failed working hrs Count with any other reason.', {
     section: G.failed, group: 'Handshake failed working hrs Count', where: 'Detailed metrics',
   }),
-  metric('ooo_message_correct', 'Out-of-hours message correct', 'Chats that needed help while support was closed and got the correct out-of-hours message.', {
+  metric('ooo_message_correct', 'Out-of-hours message correct', 'Chats in Handshake / Handshake needed Count OOO that got the correct out-of-hours message. Base: Handshake / Handshake needed Count OOO.', {
     section: G.overview, where: 'Detailed metrics, Overview',
+    identity: 'Out-of-hours message correct + the issue chips + not judged = Handshake / Handshake needed Count OOO',
   }),
   metric('needsCheck', 'Needs a check', 'Chats with an alert that needs a human check (handoff, review, Sales lead or file).', {
     section: G.audit, where: 'Overview, Review', unit: 'chats',
@@ -330,15 +331,19 @@ export function summarize(convs) {
     };
   }).filter((r) => r.chats);
 
-  const oooNeeded = engaged.filter((c) => disp(c).neededWhileClosed);
+  const oooNeeded = engaged.filter((c) => topicHandshakeOoo(c));
   const oooCorrect = oooNeeded.filter((c) => disp(c).oooHandling === 'correct');
   const oooIssueRows = Object.entries(OOO_HANDLING_LABEL)
     .filter(([key]) => key !== 'correct')
     .map(([key, label]) => ({
       key,
       label,
-      chats: engaged.filter((c) => disp(c).oooHandling === key).length,
+      chats: oooNeeded.filter((c) => disp(c).oooHandling === key).length,
     })).filter((r) => r.chats);
+  const oooNotJudged = oooNeeded.filter((c) => {
+    const handling = disp(c).oooHandling;
+    return handling !== 'correct' && !OOO_HANDLING_LABEL[handling];
+  }).length;
 
   const categoryCounts = {};
   const categoryAlerts = {};
@@ -380,6 +385,7 @@ export function summarize(convs) {
       correct: oooCorrect.length,
       correctPct: pct(oooCorrect.length, oooNeeded.length),
       issueRows: oooIssueRows,
+      notJudged: oooNotJudged,
     },
     botCsatAsked: botAskedTyped.length,
     botCsatAskedNoMessage: botAskedNoMsg.length,

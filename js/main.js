@@ -6,7 +6,8 @@ import { runAudit, explicitlyResolved, turnForUserMessage } from './audit.js';
 import { summarize, daily, botQuality, METRICS } from './metrics.js';
 import {
   REPORT_COLUMNS, REPORT_GROUPS as REPORT_HEAD_GROUPS, REPORT_CELL_LABELS, REPORT_DRILL_KEYS, REPORT_DRILL_HEADERS,
-  DASHBOARD_FIELDS, DASHBOARD_GROUPS, HANDSHAKE_FAILED_REASONS,
+  DASHBOARD_FIELDS, DASHBOARD_GROUPS, HANDSHAKE_FAILED_REASONS, HUMAN_CSAT_NOT_SENT,
+  OOO_MESSAGE_ISSUES, OOO_NOT_JUDGED_KEY, OOO_NOT_JUDGED_LABEL,
   reportRows, reportCellChats, reportDrillRow, dashboardKpis,
 } from './report.js';
 import { outcomeLabel } from './handoffs.js';
@@ -576,6 +577,27 @@ function reportCountLink(key, n) {
   return `<a href="${esc(reportHref('total', key))}">${value}</a>`;
 }
 
+function humanNotSentLine(t) {
+  const parts = HUMAN_CSAT_NOT_SENT.map(([, label, key]) => ({
+    label: label.charAt(0).toLowerCase() + label.slice(1),
+    key,
+    n: t[key] || 0,
+  })).filter((part) => part.n > 0);
+  const total = parts.reduce((n, part) => n + part.n, 0);
+  if (!total) return 'Human CSAT not sent 0';
+  const reasons = parts.map((part) => `${part.label} ${reportCountLink(part.key, part.n)}`).join(' · ');
+  return `Human CSAT not sent ${total}: ${reasons}`;
+}
+
+function oooMessageChips(t) {
+  const chips = [
+    ...OOO_MESSAGE_ISSUES.map(([key, label]) => ({ key, label, n: t[key] || 0 })),
+    { key: OOO_NOT_JUDGED_KEY, label: OOO_NOT_JUDGED_LABEL, n: t[OOO_NOT_JUDGED_KEY] || 0 },
+  ].filter((chip) => chip.n > 0);
+  if (!chips.length) return '';
+  return `<span class="chips">${chips.map((chip) => `<a class="chip warn" href="${esc(reportHref('total', chip.key))}">${esc(chip.label)} ${chip.n}</a>`).join('')}</span>`;
+}
+
 function csatPanel(report, otherReply, noAnswer) {
   const t = report.total;
   const line = (label, key, extra) => `<div class="ooo-row"><span>${esc(label)}</span> <b class="num">${reportCountLink(key, t[key])}</b>${extra || ''}</div>`;
@@ -593,7 +615,7 @@ function csatPanel(report, otherReply, noAnswer) {
       ${line('CSAT Yes', 'human_csat_yes')}
       ${line('CSAT No', 'human_csat_no')}
       ${line('CSAT NA', 'human_csat_na')}
-      <p class="muted small">Human CSAT not sent: customer ended ${reportCountLink('human_csat_not_sent_customer_ended', t.human_csat_not_sent_customer_ended)} · agent didn't resolve ${reportCountLink('human_csat_not_sent_agent_unresolved', t.human_csat_not_sent_agent_unresolved)}</p>
+      <p class="muted small">${humanNotSentLine(t)}</p>
     </div>
   </div>`;
 }
@@ -712,8 +734,8 @@ function renderOverviewBody() {
       <h2>Handshake / Handshake needed Count OOO</h2>
       <div class="ooo-row">
         <a href="${esc(reportHref('total', 'handshake_needed_ooo'))}">${METRICS.handshake_needed_ooo.label} <b class="num">${t.handshake_needed_ooo}</b></a>
-        <a href="${esc(reportHref('total', 'ooo_message_correct'))}">Out-of-hours message correct <b>${esc(fmtPct(s.ooo.correctPct))}</b></a>
-        ${s.ooo.issueRows.length ? `<span class="chips">${s.ooo.issueRows.map((r) => `<a class="chip warn" href="${listHref({ oooHandling: r.key })}">${esc(r.label)} ${r.chats}</a>`).join('')}</span>` : '<span class="muted">No issues</span>'}
+        <span>Out-of-hours message correct ${reportCountLink('ooo_message_correct', t.ooo_message_correct)} of ${reportCountLink('handshake_needed_ooo', t.handshake_needed_ooo)}${t.handshake_needed_ooo ? ` (${esc(fmtPct((100 * t.ooo_message_correct) / t.handshake_needed_ooo))})` : ''}</span>
+        ${oooMessageChips(t)}
       </div>
     </div>
     <div class="section">

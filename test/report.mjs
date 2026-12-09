@@ -148,6 +148,79 @@ for (const row of [report.total, ...report.days]) {
   const errors = reportIdentityErrors(row);
   assert.deepEqual(errors, [], where);
 }
+
+const identitySet = [
+  chat({
+    id: 'id-correct',
+    disposition: {
+      happened: false, neededWhileClosed: true, needed: 'employer_asked', requested: 'bot',
+      notHappenedReason: 'support_closed', oooHandling: 'correct',
+    },
+    handoffRequests: [{ source: 'bot', notHappenedReason: 'support_closed', happened: false }],
+  }),
+  chat({
+    id: 'id-wrong-language',
+    disposition: {
+      happened: false, neededWhileClosed: true, needed: 'employer_asked', requested: 'bot',
+      notHappenedReason: 'support_closed', oooHandling: 'wrong_language',
+    },
+    handoffRequests: [{ source: 'bot', notHappenedReason: 'support_closed', happened: false }],
+  }),
+  chat({
+    id: 'id-platform-csat-no',
+    disposition: {
+      happened: false, neededWhileClosed: true, needed: 'not_needed', requested: 'platform_csat_no',
+      notHappenedReason: 'support_closed', oooHandling: null,
+    },
+    handoffRequests: [{ source: 'csat_no', notHappenedReason: 'support_closed', happened: false }],
+  }),
+  chat({
+    id: 'id-joined-later',
+    disposition: { happened: true, neededWhileClosed: true, needed: 'employer_asked', requested: 'bot', oooHandling: 'correct' },
+    csatAsked: 1,
+    agentCsatState: 'yes',
+    agentSessions: [{ outcome: 'resolved', humanActiveAt: '2026-12-07T05:00:00.000Z', agentMessages: 1 }],
+  }),
+  chat({
+    id: 'id-customer-ended',
+    disposition: { happened: true, needed: 'employer_asked', requested: 'bot' },
+    csatAsked: 0,
+    agentSessions: [{ outcome: 'closed', humanActiveAt: '2026-12-07T05:00:00.000Z', agentMessages: 1 }],
+  }),
+  chat({
+    id: 'id-agent-unresolved',
+    disposition: { happened: true },
+    csatAsked: 0,
+    agentSessions: [{ outcome: 'agent_unresolved', humanActiveAt: '2026-12-07T05:00:00.000Z', agentMessages: 1 }],
+  }),
+  chat({
+    id: 'id-timed-out',
+    disposition: { happened: true },
+    csatAsked: 0,
+    agentSessions: [{ outcome: 'timed_out', humanActiveAt: '2026-12-07T05:00:00.000Z', agentMessages: 1 }],
+  }),
+];
+const identity = reportRows(identitySet, { hideTests: false }).total;
+const notSent = identity.human_csat_not_sent_customer_ended
+  + identity.human_csat_not_sent_agent_unresolved
+  + identity.human_csat_not_sent_still_open
+  + identity.human_csat_not_sent_timed_out
+  + identity.human_csat_not_sent_no_agent;
+assert.equal(identity.human_csat_not_sent_customer_ended, 1);
+assert.equal(identity.human_csat_not_sent_agent_unresolved, 1);
+assert.equal(identity.human_csat_not_sent_timed_out, 1);
+assert.equal(identity.human_csat_triggered + notSent, identity.handshake_done);
+assert.equal(identity.ooo_message_correct, 1);
+assert.equal(identity.ooo_issue_wrong_language, 1);
+assert.equal(identity.ooo_not_judged, 1);
+assert.equal(identity.handshake_needed_ooo, 3);
+assert.equal(
+  identity.ooo_message_correct + identity.ooo_issue_wrong_language + identity.ooo_not_judged,
+  identity.handshake_needed_ooo,
+);
+assert.ok(!reportCellChats(identitySet, { hideTests: false }, { day: 'total', key: 'ooo_message_correct' }).some((c) => c.id === 'id-joined-later'));
+assert.ok(!reportCellChats(identitySet, { hideTests: false }, { day: 'total', key: 'handshake_needed_ooo' }).some((c) => c.id === 'id-joined-later'));
+assert.deepEqual(reportIdentityErrors(identity), []);
 for (const key of REPORT_COUNT_KEYS) {
   const sum = report.days.reduce((total, d) => total + d[key], 0);
   assert.equal(sum, report.total[key], key);
