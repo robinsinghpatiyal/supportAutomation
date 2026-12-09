@@ -17,7 +17,8 @@ const NOT_AN_ANSWER = [
 ];
 
 const NO_PHRASES = [
-  'not resolved', 'not solved', 'not done', 'still not', 'not happening', 'not working',
+  'not resolved', 'not solved', 'not done', 'not helpful', 'not useful', 'not satisfied',
+  'still not', 'not happening', 'not working', 'no help', 'koi help nahi',
   'nahi hua', 'nhi hua', 'still under review', 'still pending',
 ];
 
@@ -27,12 +28,15 @@ const YES_WORDS = new Set([
   'yes', 'yess', 'yesss', 'y', 'ya', 'yeah', 'yep', 'haan', 'han', 'ha', 'haa', 'ji',
   'ok', 'okay', 'okk', 'k', 'sure', 'thanks', 'thank', 'thankyou', 'thnks', 'thanx',
   'resolved', 'solved', 'done', 'ho', 'gaya', 'hogaya', '👍',
+  'helpful', 'great', 'nice', 'perfect', 'good', 'understood', 'noted', 'got',
+  'sahi', 'badhiya', 'accha', 'acha', 'achha', 'theek', 'thik',
+  'shukriya', 'dhanyavad', 'dhanyawad',
 ]);
 
 const FILLER_WORDS = new Set([
   'sir', 'mam', 'maam', 'madam', 'ji', 'please', 'plz', 'pls', 'you', 'so', 'much',
   'very', 'now', 'it', 'is', 'its', 'ho', 'gaya', 'hai', 'hua', 'live', 'working',
-  'good', 'great', 'fine', 'for', 'your', 'the', 'all',
+  'good', 'great', 'fine', 'for', 'your', 'the', 'all', 'a', 'lot',
 ]);
 
 const THANKS_PHRASES = [
@@ -68,6 +72,16 @@ function stripThanksPhrases(s) {
   return out.replace(/\s+/g, ' ').trim();
 }
 
+// A "but" that brings in some other topic ("thanks but job still not live") is not a No.
+// "ok but not resolved" stays No: every other word is the phrase or a yes/no/filler word.
+function noPhraseApplies(s, words) {
+  const hit = NO_PHRASES.find((p) => s.includes(p));
+  if (!hit) return false;
+  if (!words.includes('but')) return true;
+  const inPhrase = new Set(hit.split(' '));
+  return words.every((w) => w === 'but' || inPhrase.has(w) || YES_WORDS.has(w) || NO_WORDS.has(w) || FILLER_WORDS.has(w));
+}
+
 export function classifyTypedCsat(text) {
   const original = String(text ?? '');
   const s = normalizeCsat(original);
@@ -76,7 +90,7 @@ export function classifyTypedCsat(text) {
   const words = s.split(' ').filter(Boolean);
   const first = words[0] || '';
   if (!original.includes('?') && !QUESTION_STARTERS.has(first) && words.length <= 6
-    && NO_PHRASES.some((p) => s.includes(p))) return 'no';
+    && noPhraseApplies(s, words)) return 'no';
   const checkWords = stripThanksPhrases(s).split(' ').filter(Boolean);
   if (everyWordAllowed(checkWords, NO_WORDS)) return 'no';
   if (everyWordAllowed(checkWords, YES_WORDS)) return 'yes';

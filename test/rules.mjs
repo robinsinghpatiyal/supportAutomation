@@ -1500,11 +1500,13 @@ const typedYes = [
   'yes', 'Yes', 'YES', 'Ok', 'ok', 'Yess', 'Resolved', 'Ok sure', 'Okay sir',
   'Ok thank you,madam', 'Yes , Thank you .', 'Thank you madam', 'Thanks for your help.',
   'ok Thanks', 'Yes now live', 'yes please', '👍', 'thnks for your support for now',
+  'thank you', 'Thanks, very helpful', 'helpful', 'got it', 'theek hai', 'accha ji', 'shukriya',
 ];
 const typedNo = [
   'no', 'No', 'nahi', 'refund not done yet', 'still not activatyed',
   'Yes not happening', 'nahi hua',
   'The portal is not working', 'Still under review', "It's not working",
+  'not helpful', 'no help',
 ];
 const typedNull = [
   'OK I NEED A CALL', 'ok kindly connect', 'Ok llz send nmb asap', 'Ok let me check',
@@ -1515,6 +1517,7 @@ const typedNull = [
   'what time my job post will get approved',
   'Ok sir. Please help', 'Why my job post is still under review?',
   'My job posting is still pending?', 'why ad is still under review',
+  'thanks but job still not live', 'hi',
 ];
 for (const text of typedYes) assert.equal(classifyTypedCsat(text), 'yes', text);
 for (const text of typedNo) assert.equal(classifyTypedCsat(text), 'no', text);
@@ -2197,6 +2200,11 @@ const leadWhatsapp = makeChat({
   ],
 });
 assert.match(leadWhatsapp.audit.flow_checks.reasons.join(' '), /2 lead calls in one chat/);
+
+const reportTest = spawnSync(process.execPath, [
+  join(dirname(fileURLToPath(import.meta.url)), 'report.mjs'),
+], { stdio: 'inherit' });
+if (reportTest.status !== 0) process.exit(reportTest.status ?? 1);
 
 const exportCheck = spawnSync(process.execPath, [
   join(dirname(fileURLToPath(import.meta.url)), 'export-check.mjs'),
