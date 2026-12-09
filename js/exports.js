@@ -38,9 +38,10 @@ const HUMAN_EVENTS = {
 const AGENT_NO_CSAT_REASON = {
   closed: 'chat closed by the employer',
   timed_out: 'timed out',
-  no_agent: 'no agent joined',
-  no_reply: 'no agent joined',
+  no_agent: 'no agent',
+  no_reply: 'no agent',
   open: 'still open',
+  agent_unresolved: "agent didn't resolve",
   failed: 'Freshchat failed',
   resolved: 'still open',
 };
@@ -393,7 +394,7 @@ function agentCsatButtonMark(text, c) {
 
 function handoffCallLine(c, call) {
   const req = (c.handoffRequests || []).find((r) => r.messageIndex === call.messageIndex);
-  const label = req ? requestResultLabel(req) : 'No agent joined';
+  const label = req ? requestResultLabel(req) : 'No result recorded';
   return `[Handoff requested · ${label}]`;
 }
 

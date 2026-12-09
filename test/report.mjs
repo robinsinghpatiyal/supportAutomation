@@ -1,8 +1,15 @@
 import { default as assert } from 'node:assert/strict';
+import { readFileSync, readdirSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { cleanTranscript } from '../js/exports.js';
+import { agentSessions, OUTCOME_LABEL } from '../js/agents.js';
+import { runAudit } from '../js/audit.js';
+import { METRICS } from '../js/metrics.js';
 import {
-  REPORT_COUNT_KEYS, REPORT_DRILL_KEYS, reportRows, reportCellChats, reportCategory,
-  reportDrillRow, reportIdentityErrors,
+  REPORT_COLUMNS, REPORT_COUNT_KEYS, REPORT_DRILL_KEYS, DASHBOARD_FIELDS,
+  reportRows, reportCellChats, reportCategory, reportDrillRow, reportIdentityErrors,
+  humanCsatNotSentLabel,
 } from '../js/report.js';
 
 let n = 0;
@@ -94,6 +101,21 @@ const convs = [
     inSupportHours: false,
     outcome: 'unresolved',
   }),
+  chat({
+    id: 'agent-unresolved',
+    disposition: { happened: true, needed: 'employer_asked', requested: 'bot' },
+    csatAsked: 0,
+    agentCsatState: 'not_asked',
+    agentSessions: [{ outcome: 'agent_unresolved', humanActiveAt: '2026-12-07T05:00:00.000Z', agentMessages: 1 }],
+  }),
+  chat({
+    id: 'failed-wh',
+    disposition: {
+      happened: false, needed: 'employer_asked', requested: 'bot',
+      neededWhileClosed: false, notHappenedReason: 'no_agent_in_hours',
+    },
+    handoffRequests: [{ source: 'bot', happened: false, notHappenedReason: 'no_agent_in_hours' }],
+  }),
   chat({ id: 'opened', engaged: false, userName: 'Silent', messages: [] }),
   chat({ id: 'test-chat', isTest: true, botCsatState: 'yes' }),
   chat({ id: 'out-of-range', dateIST: '2026-11-01' }),
@@ -106,10 +128,17 @@ assert.deepEqual(report.days.map((d) => d.date), ['2026-12-07', '2026-12-08', '2
 assert.equal(report.days[1].total_chats, 0);
 assert.equal(report.opened.total, 1);
 assert.equal(report.opened.byDay['2026-12-07'], 1);
-assert.equal(report.total.total_chats, 9);
-assert.ok(!reportCellChats(convs, opts, { day: 'total', key: 'total_chats' }).some((c) => c.id === 'opened'));
+assert.equal(report.total.typed_chats, 11);
+assert.equal(report.total.total_chats, 12);
+assert.equal(report.total.human_csat_not_sent_agent_unresolved, 1);
+assert.equal(report.total.handshake_failed_wh_no_agent_in_hours, 1);
+assert.ok(reportCellChats(convs, opts, { day: 'total', key: 'total_chats' }).some((c) => c.id === 'opened'));
+assert.ok(!reportCellChats(convs, opts, { day: 'total', key: 'typed_chats' }).some((c) => c.id === 'opened'));
 assert.ok(!reportCellChats(convs, opts, { day: 'total', key: 'total_chats' }).some((c) => c.id === 'test-chat'));
 assert.ok(!reportCellChats(convs, opts, { day: 'total', key: 'opened' }).some((c) => c.id === 'out-of-range'));
+assert.equal(humanCsatNotSentLabel(convs.find((c) => c.id === 'agent-unresolved')), "Agent didn't resolve");
+assert.equal(humanCsatNotSentLabel(convs.find((c) => c.id === 'opened')), 'No agent');
+assert.equal(humanCsatNotSentLabel(convs.find((c) => c.id === 'agent-yes')), '—');
 
 const shown = reportRows(convs, { hideTests: false });
 assert.ok(shown.total.total_chats > report.total.total_chats);
@@ -195,6 +224,7 @@ assert.equal(drill.bot_csat_sent, 'Sent');
 assert.equal(drill.bot_csat_response, 'Yes');
 assert.equal(drill.human_csat_triggered, 'Sent');
 assert.equal(drill.human_csat_response, 'No');
+assert.equal(drill.human_csat_not_sent_reason, '—');
 
 const sparse = reportDrillRow({
   id: '',
@@ -208,7 +238,8 @@ assert.equal(sparse.conversation_id, '—');
 assert.equal(sparse.date_ist, '—');
 assert.equal(sparse.company_name, '—');
 assert.equal(sparse.entry_page, '—');
-assert.equal(sparse.chat_type, 'Non working hours');
+assert.equal(sparse.chat_type, 'Non Working hours');
+assert.equal(sparse.human_csat_not_sent_reason, 'No agent');
 assert.equal(sparse.bot_csat_sent, 'Not Sent');
 assert.equal(sparse.bot_csat_response, '—');
 assert.equal(sparse.human_csat_triggered, 'Not Sent');
@@ -218,5 +249,120 @@ assert.equal(sparse.handoff, 'BOT resolved');
 const na = reportDrillRow(chat({ botCsatState: 'other', csatAsked: 1, agentCsatState: 'other' }));
 assert.equal(na.bot_csat_response, 'NA');
 assert.equal(na.human_csat_response, 'NA');
+
+const labels = new Map();
+for (const m of Object.values(METRICS)) {
+  const id = `${m.group || ''}|${m.label}`;
+  assert.ok(!labels.has(id), `duplicate metric label ${m.label} in group ${m.group || '(none)'}`);
+  labels.set(id, m.key);
+}
+const byLabel = new Map();
+for (const m of Object.values(METRICS)) {
+  const list = byLabel.get(m.label) || [];
+  list.push(m);
+  byLabel.set(m.label, list);
+}
+for (const [label, list] of byLabel) {
+  if (list.length === 1) {
+    continue;
+  }
+  const groups = list.map((m) => m.group);
+  assert.equal(new Set(groups).size, list.length, `${label} repeats without a distinct group`);
+  assert.ok(groups.every(Boolean), `${label} repeats with an empty group`);
+}
+for (const col of REPORT_COLUMNS) assert.equal(METRICS[col.key].label, col.label, col.key);
+for (const field of DASHBOARD_FIELDS) assert.equal(field.header.includes(field.label) || field.header === field.label, true);
+
+const RETIRED = [
+  'Engaged chats',
+  'Chats handled',
+  'Contained by the bot',
+  'Handed off to support',
+  'Handoff needed',
+  'Needed a human',
+  'Agent CSAT',
+  'Bot CSAT (no agent)',
+  'Resolve = No',
+  'No agent joined',
+  'Handshake done (working hrs)',
+  'Bot CSAT triggered',
+  'CSAT asked',
+];
+const jsDir = join(dirname(fileURLToPath(import.meta.url)), '../js');
+for (const file of readdirSync(jsDir).filter((name) => name.endsWith('.js'))) {
+  const text = readFileSync(join(jsDir, file), 'utf8');
+  for (const phrase of RETIRED) {
+    assert.equal(text.includes(phrase), false, `${file} contains retired name "${phrase}"`);
+  }
+}
+for (const field of DASHBOARD_FIELDS) {
+  for (const phrase of RETIRED) assert.equal(String(field.header).includes(phrase), false, field.header);
+}
+
+function sessionChat(statusType, events) {
+  return {
+    id: 'session',
+    statusType,
+    humanTimeline: events,
+    messages: [],
+    createdAt: new Date('2026-12-07T06:00:00.000Z'),
+  };
+}
+const joinedEvents = [
+  { type: 'event', at: '2026-12-07T06:00:00.000Z', event: 'requested' },
+  { type: 'event', at: '2026-12-07T06:00:10.000Z', event: 'human_active' },
+  { type: 'message', at: '2026-12-07T06:01:00.000Z', speaker: 'Agent', name: 'Priya', text: 'Hello' },
+];
+assert.equal(agentSessions(sessionChat('COMPLETED', joinedEvents))[0].outcome, 'agent_unresolved');
+assert.equal(agentSessions(sessionChat('OPEN', joinedEvents))[0].outcome, 'open');
+assert.equal(agentSessions(sessionChat('COMPLETED', [
+  ...joinedEvents,
+  { type: 'event', at: '2026-12-07T06:02:00.000Z', event: 'ai_resumed' },
+]))[0].outcome, 'open');
+assert.equal(agentSessions(sessionChat('COMPLETED', [
+  ...joinedEvents,
+  { type: 'event', at: '2026-12-07T06:02:00.000Z', event: 'resolved' },
+]))[0].outcome, 'resolved');
+assert.equal(OUTCOME_LABEL.agent_unresolved, "Agent didn't resolve (no CSAT sent)");
+assert.equal(OUTCOME_LABEL.open, 'Still open at export');
+
+const audited = {
+  id: 'audit-unresolved',
+  messages: [{ speaker: 'User', text: 'hello' }, { speaker: 'Bot', text: 'Hi there.' }],
+  turns: [],
+  toolCalls: [],
+  handoffLog: [],
+  handoffRequests: [],
+  humanMessages: [],
+  agentSessions: [{ outcome: 'agent_unresolved' }],
+  failureTags: [],
+  hasEval: false,
+  engaged: true,
+  userMessages: 1,
+  botReplies: 1,
+  handoff: false,
+  lastSpeaker: 'Bot',
+  resolveAnswers: [],
+  closingSent: false,
+  botCsat: null,
+  agentCsat: null,
+  evalCsat: null,
+  resolvedByEmployer: null,
+  score5: null,
+  flagForReview: false,
+  inSupportHours: true,
+  dateIST: '2026-12-07',
+  timeIST: '11:00',
+  evalVersion: 'v100',
+  onUnlimited: false,
+  isBanned: false,
+  jobCount: 1,
+  preloadAccounts: [{}],
+  handoffStatus: 'none',
+  handoffDetail: null,
+  handoffWaitSeconds: null,
+};
+runAudit([audited]);
+assert.equal(audited.audit.flow_checks.alert, "Agent didn't resolve the chat, so no CSAT was sent");
 
 console.log('Report model checks passed.');

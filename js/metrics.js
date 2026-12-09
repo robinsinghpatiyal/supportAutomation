@@ -14,182 +14,229 @@ const median = (xs) => {
 };
 const pct = (n, d) => (d ? (100 * n) / d : null);
 
-const CSAT_BASE_HELP = 'Chats with no agent, plus chats where a CSAT No brought the agent.';
-
-function metric(key, label, short, help, base) {
-  return { key, label, short, help, base };
+function metric(key, label, help, extra = {}) {
+  return {
+    key,
+    label,
+    short: extra.short || label,
+    help,
+    base: extra.base || '',
+    group: extra.group || '',
+    unit: extra.unit || 'chats',
+    where: extra.where || '',
+    identity: extra.identity || '',
+    section: extra.section || '',
+  };
 }
 
-// One definition per number on Overview, Dashboard and Agent CSAT.
+const G = {
+  volume: 'Volume',
+  bot: 'Bot Resolved',
+  hand: 'Handshake',
+  botCsat: 'Bot CSAT',
+  human: 'Human connect CSAT',
+  overview: 'Overview',
+  agents: 'Agents',
+  audit: 'Audit',
+  inactive: 'Bot CSAT after inactivity',
+  ack: 'Bot CSAT after acknowledgement',
+  failed: 'Handshake failed working hrs Count',
+  notSent: 'Human CSAT not sent',
+};
+
+// One definition per number. `label` is the sheet name. The same short label
+// may repeat under a different group (CSAT Yes / CSAT No / CSAT NA).
 export const METRICS = Object.fromEntries([
-  metric('engaged', 'Engaged chats', 'Engaged',
-    'Chats where the employer sent at least one typed message. Platform lines (timers, CSAT clicks, idle timeout) do not count.',
-    'of chats in this range'),
-  metric('noAgentJoined', 'No agent joined', 'No agent',
-    'Engaged chats where a human agent did not join.',
-    'of engaged chats'),
-  metric('botCsat', 'Bot CSAT', 'Bot CSAT',
-    'Yes share of platform "Was your query resolved?" answers (button or typed) on chats where the employer typed. A share needs 20 answers; below that the tile shows counts. Asked with no employer message is not scored. The bot\'s own resolve question never counts.',
-    'answered of asked'),
-  metric('overviewAgentCsat', 'Agent CSAT', 'Agent CSAT',
-    'Yes and No answers after the agent feedback question (button or typed). Dated by the handoff request. A share needs 20 answers.',
-    'answered of asked'),
-  metric('medianChatLength', 'Median chat length', 'Median',
-    'BlueMachines duration; includes waiting for an agent and idle time',
-    ''),
-  metric('avgBotScore', 'Avg bot score', 'Bot score',
-    '100 × sum of the evaluator\'s turn scores ÷ (5 × number of turns), averaged over evaluated chats.',
-    'evaluated chats'),
-  metric('inAuditQueue', 'In an audit queue', 'Queued',
-    'Chats in at least one audit queue.',
-    'of engaged chats'),
-  metric('handoffDidntHappen', "Handoff didn't happen", "Didn't happen",
-    'Chats where a human was needed or requested and no agent joined.',
-    'of N needed'),
-  metric('needsCheck', 'Needs a check', 'Needs a check',
-    'Chats with an alert that needs a human check (handoff, review, Sales lead or file).',
-    'chats'),
-  metric('totalResolved', 'Chats handled', 'Total',
-    'Chats where the employer typed, in this range.',
-    'employer typed in this range'),
-  metric('agentHandoff', 'Agent joined', 'Agent',
-    'Chats handled where a human agent joined (an agent was in the chat).',
-    'of chats handled'),
-  metric('botResolved', 'No agent joined', 'Bot',
-    'Chats handled where a human agent did not join, so the bot handled the chat.',
-    'of chats handled'),
-  metric('botResolvedHandoffNoAgent', 'No agent joined · handoff requested', 'Bot no agent',
-    'Counted in No agent joined, but a handoff was requested and no agent joined.',
-    'of no agent joined'),
-  metric('ooo', 'Chats started out of hours (clock)', 'OOO',
-    'Chats that started outside 9:00 to 19:00 IST. Support closed on a handoff uses the platform reply, not this clock.',
-    'of chats handled'),
-  metric('csatSent', 'Bot CSAT (no agent) · Sent', 'CSAT sent',
-    `${CSAT_BASE_HELP} Counted when the platform CSAT question was sent.`,
-    'sent'),
-  metric('csatSentInactive', 'Bot CSAT (no agent) · Sent · after inactivity', 'Sent inactive',
-    `${CSAT_BASE_HELP} Sent after employer inactivity (the timer).`,
-    'of CSAT sent'),
-  metric('csatSentOnResolved', 'Bot CSAT (no agent) · Sent · after acknowledgement', 'Sent resolved',
-    `${CSAT_BASE_HELP} Sent after the query was addressed (after acknowledgement).`,
-    'of CSAT sent'),
-  metric('csatYes', 'Bot CSAT (no agent) · Yes', 'Yes',
-    `${CSAT_BASE_HELP} Counted when the employer answered Yes (clicked or typed).`,
-    'of answered'),
-  metric('csatYesInactive', 'Bot CSAT (no agent) · Yes · after inactivity', 'Yes inactive',
-    `${CSAT_BASE_HELP} Yes on an inactivity CSAT question. Includes answers typed instead of clicked.`,
-    'of Yes'),
-  metric('csatYesOnResolved', 'Bot CSAT (no agent) · Yes · after acknowledgement', 'Yes resolved',
-    `${CSAT_BASE_HELP} Yes on a CSAT question sent after acknowledgement. Includes answers typed instead of clicked.`,
-    'of Yes'),
-  metric('csatNo', 'Bot CSAT (no agent) · No', 'No',
-    `${CSAT_BASE_HELP} Counted when the employer answered No (clicked or typed), including those where that No then brought an agent.`,
-    'of answered'),
-  metric('csatNoInactive', 'Bot CSAT (no agent) · No · after inactivity', 'No inactive',
-    `${CSAT_BASE_HELP} No on an inactivity CSAT question. Includes answers typed instead of clicked.`,
-    'of No'),
-  metric('csatNoOnResolved', 'Bot CSAT (no agent) · No · after acknowledgement', 'No resolved',
-    `${CSAT_BASE_HELP} No on a CSAT question sent after acknowledgement. Includes answers typed instead of clicked.`,
-    'of No'),
-  metric('handoffNeeded', 'Handoff needed', 'Needed',
-    'Chats where a human was needed (the employer asked, or a rule required it).',
-    'of chats handled'),
-  metric('handoffNeededNotRequested', 'Handoff needed, not requested', 'Missed',
-    'A human was needed and the bot did not request one.',
-    'of needed'),
-  metric('handoffNoAgentInHours', 'Handoff: no agent in hours', 'No agent',
-    'A handoff was requested in support hours and no agent picked up.',
-    'of N handoffs requested'),
-  metric('handoffSupportClosed', 'Handoff support closed (platform)', 'Closed',
-    'The platform said support was closed. Hours vary, so this is not from the clock.',
-    'of N handoffs requested'),
-  metric('oooHandledCorrectly', 'Out-of-hours handled correctly', 'OOO ok',
-    'Chats that needed help while support was closed and got the correct out-of-hours message.',
-    'of N that needed help while closed'),
-  metric('agentChats', 'Agent chats', 'Agent chats',
-    'One row per handoff request in the human-support transcript. Dated by the handoff request.',
-    'handoff requests in N chats'),
-  metric('agentCsatAsked', 'CSAT asked', 'Asked',
-    'Agent chats where BlueMachines sent the feedback question (when the agent resolves the chat).',
-    'of agent chats'),
-  metric('agentCsatYes', 'Agent CSAT', 'Agent CSAT',
-    'Yes share of Yes/No answers after the agent feedback question (button or typed). Dated by the handoff request. A share needs 20 answers; below that the tile shows counts.',
-    'answered of asked'),
-  metric('quietBeforeQuestion', 'Quiet before the question', 'Quiet',
-    'Median time from the employer\'s last message in that agent chat to the feedback question, for answered questions.',
-    'answered questions'),
-  metric('medianFirstReply', 'Median first reply', 'First reply',
-    'Median time from the handoff request to the agent\'s first message.',
-    'from the handoff request'),
-  metric('medianHandleTime', 'Median handle time', 'Handle',
-    'Median time from the agent joining to the chat being resolved.',
-    'agent joined to resolved'),
-  metric('askedForAYes', 'Asked for a Yes', 'Asked Yes',
-    'Agent chats where the agent asked the employer to click Yes on the feedback question.',
-    'of agent chats'),
-  metric('cameBack', 'Came back', 'Came back',
-    'Agent chats where the employer wrote again after the chat went back to the bot, or asked for support again.',
-    ''),
-  metric('date', 'Date', 'Date',
-    'Chat start date (IST).',
-    ''),
-  metric('opened', 'Opened, no message', 'Opened',
-    'Chats in the date range where the employer never typed. Counted only here, and excluded from every other report number.',
-    ''),
-  metric('total_chats', 'Total chats', 'Total chats',
-    'Engaged chats in the range: the employer typed at least one message. Total chats = Bot resolved + Handshake done. Opened chats with no message are excluded.',
-    'engaged chats'),
-  metric('ooo_chats', 'OOO chat count', 'OOO chats',
-    'Engaged chats whose start is outside 9:00–19:00 IST. The clock is the chat start, not the platform support-closed reply.',
-    'of total chats'),
-  metric('wh_chats', 'Working hours chat count', 'Working hours',
-    'Engaged chats whose start is from 9:00 to before 19:00 IST.',
-    'of total chats'),
-  metric('bot_resolved', 'Total Bot Resolved', 'Bot resolved',
-    'Engaged chats where no human agent joined. Handshake needed OOO chats are included.',
-    'of total chats'),
-  metric('bot_resolved_ooo', 'Bot Resolved OOO', 'Bot OOO',
-    'Bot resolved chats that started outside 9:00–19:00 IST.',
-    'of bot resolved'),
-  metric('bot_resolved_wh', 'Bot Resolved Working hrs', 'Bot working hrs',
-    'Bot resolved chats that started from 9:00 to before 19:00 IST.',
-    'of bot resolved'),
-  metric('handshake_total', 'Total Handshake / Handshake needed', 'Handshake',
-    'Handshake needed OOO plus Handshake done.',
-    ''),
-  metric('handshake_needed_ooo', 'Handshake needed OOO', 'Handshake OOO',
-    'No agent joined, and the platform said support was closed (needed while support was closed, or a handoff request came back support closed). These chats are also counted in Bot resolved.',
-    'of bot resolved'),
-  metric('handshake_done', 'Handshake done (working hrs)', 'Handshake done',
-    'Engaged chats where a human agent joined.',
-    'of total chats'),
-  metric('bot_csat_triggered', 'Total CSAT triggered for bot conversation', 'Bot CSAT sent',
-    'Engaged chats where the platform CSAT was sent. Counts every engaged chat it was sent on, not only bot-resolved chats.',
-    'engaged chats'),
-  metric('bot_csat_yes', 'Bot CSAT · Yes', 'Bot Yes',
-    'Platform CSAT answered Yes: clicked, typed yes, or a typed affirmation.',
-    'of bot CSAT sent'),
-  metric('bot_csat_no', 'Bot CSAT · No', 'Bot No',
-    'Platform CSAT answered No, clicked or typed. CSAT No passed to human is part of this number.',
-    'of bot CSAT sent'),
-  metric('bot_csat_no_to_human', 'CSAT No passed to human', 'No to human',
-    'Part of CSAT No: the employer said No, the platform passed the chat to a human and an agent joined.',
-    'of CSAT No'),
-  metric('bot_csat_na', 'Bot CSAT · NA', 'Bot NA',
-    'Platform CSAT was sent and there was no answer, or the employer typed something other than yes or no.',
-    'of bot CSAT sent'),
-  metric('human_csat_triggered', 'Human connect CSAT triggered', 'Human CSAT sent',
-    'Engaged chats where the agent feedback question was sent. Dated by the chat start date, not the handoff request.',
-    'engaged chats'),
-  metric('human_csat_yes', 'Human CSAT · Yes', 'Human Yes',
-    'Agent CSAT answered Yes, clicked or typed, including a typed affirmation.',
-    'of human CSAT sent'),
-  metric('human_csat_no', 'Human CSAT · No', 'Human No',
-    'Agent CSAT answered No, clicked or typed.',
-    'of human CSAT sent'),
-  metric('human_csat_na', 'Human CSAT · NA', 'Human NA',
-    'Agent CSAT was sent and there was no answer, or the employer typed something other than yes or no.',
-    'of human CSAT sent'),
+  metric('date', 'Date', 'Chat start date (IST).', { section: G.volume, unit: '' }),
+  metric('total_chats', 'Total Chats', 'Every chat in the range, including chats where the employer never typed.', {
+    section: G.volume, where: 'Reports', identity: 'Total Chats = Chats where employer typed + opened with no message',
+  }),
+  metric('typed_chats', 'Chats where employer typed', 'Chats where the employer sent at least one message.', {
+    section: G.volume, where: 'Reports, Overview',
+    identity: 'Chats where employer typed = Total Bot Resolved + No. of Handshake done working hrs = OOO chat count + Working hours chat count',
+  }),
+  metric('opened', 'Opened, no message', 'Chats in the range where the employer never typed. They sit inside Total Chats and in no other count.', {
+    section: G.volume, where: 'Reports',
+  }),
+  metric('ooo_chats', 'OOO chat count', 'Chats where the employer typed whose start is outside 9:00–19:00 IST. The clock is the chat start, not the platform support-closed reply.', {
+    section: G.volume, where: 'Reports', identity: 'OOO chat count + Working hours chat count = Chats where employer typed',
+  }),
+  metric('wh_chats', 'Working hours chat count', 'Chats where the employer typed whose start is from 9:00 to before 19:00 IST.', {
+    section: G.volume, where: 'Reports',
+  }),
+  metric('bot_resolved', 'Total Bot Resolved', 'Chats where the employer typed and no human agent joined. Includes Handshake / Handshake needed Count OOO and Handshake failed working hrs Count.', {
+    section: G.bot, group: 'Bot Resolved', where: 'Reports, Overview',
+    identity: 'Total Bot Resolved = Total Bot Resolved OOO + Total Bot Resolved Working hrs',
+  }),
+  metric('bot_resolved_ooo', 'Total Bot Resolved OOO', 'Total Bot Resolved chats that started outside 9:00–19:00 IST.', {
+    section: G.bot, group: 'Bot Resolved', where: 'Reports',
+  }),
+  metric('bot_resolved_wh', 'Total Bot Resolved Working hrs', 'Total Bot Resolved chats that started from 9:00 to before 19:00 IST.', {
+    section: G.bot, group: 'Bot Resolved', where: 'Reports',
+  }),
+  metric('handshake_total', 'Total Handshake / Handshake needed Count', 'Handshake / Handshake needed Count OOO plus No. of Handshake done working hrs.', {
+    section: G.hand, group: 'Handshake', where: 'Reports',
+    identity: 'Total Handshake / Handshake needed Count = Handshake / Handshake needed Count OOO + No. of Handshake done working hrs',
+  }),
+  metric('handshake_needed_ooo', 'Handshake / Handshake needed Count OOO', 'No human agent joined, and the platform said support was closed. These chats are also inside Total Bot Resolved.', {
+    section: G.hand, group: 'Handshake', where: 'Reports, Overview',
+  }),
+  metric('handshake_done', 'No. of Handshake done working hrs', 'A human agent joined. Counted on every such chat, including one that started outside 9:00–19:00 IST.', {
+    section: G.hand, group: 'Handshake', where: 'Reports, Overview',
+    identity: 'Chats where employer typed = Total Bot Resolved + No. of Handshake done working hrs',
+  }),
+  metric('handshake_failed_wh', 'Handshake failed working hrs Count', 'A person was needed or requested, no agent joined, and it is not Handshake / Handshake needed Count OOO. Inside Total Bot Resolved. Reasons: no agent picked up, Freshchat failed, chat closed before an agent joined, notice not accepted, bot didn\'t request, bot said \'connecting\' only.', {
+    section: G.hand, group: 'Handshake', where: 'Overview, Detailed metrics',
+  }),
+  metric('handshake_needed_or_requested', 'Handshake needed or requested', 'Handshake / Handshake needed Count OOO + Handshake failed working hrs Count + No. of Handshake done working hrs.', {
+    section: G.overview, where: 'Overview, topic table',
+    identity: 'Handshake needed or requested = Handshake / Handshake needed Count OOO + Handshake failed working hrs Count + No. of Handshake done working hrs',
+  }),
+  metric('handshake_requested', 'Handshake requested', 'The bot or the platform requested a human.', {
+    section: G.overview, where: 'Overview',
+  }),
+  metric('bot_csat_triggered', 'Total CSAT triggered for bot conversation', 'The platform CSAT was sent. Counts every chat where the employer typed and it was sent, not only Total Bot Resolved.', {
+    section: G.botCsat, group: 'Bot CSAT', where: 'Reports, Overview',
+    identity: 'Total CSAT triggered for bot conversation = CSAT Yes + CSAT No + CSAT NA',
+  }),
+  metric('bot_csat_yes', 'CSAT Yes', 'Platform CSAT answered Yes: clicked, typed yes, or a typed affirmation.', {
+    section: G.botCsat, group: 'Bot CSAT', where: 'Reports, Overview',
+  }),
+  metric('bot_csat_no', 'CSAT No', 'Platform CSAT answered No, clicked or typed. CSAT No passed to human Count is part of this number.', {
+    section: G.botCsat, group: 'Bot CSAT', where: 'Reports, Overview',
+  }),
+  metric('bot_csat_no_to_human', 'CSAT No passed to human Count', 'Part of CSAT No: the employer said No, the platform passed the chat to a human and an agent joined.', {
+    section: G.botCsat, group: 'Bot CSAT', where: 'Reports, Overview',
+    identity: 'CSAT No passed to human Count ≤ CSAT No',
+  }),
+  metric('bot_csat_na', 'CSAT NA', 'Platform CSAT was sent and there was no answer, or the employer typed something other than yes or no.', {
+    section: G.botCsat, group: 'Bot CSAT', where: 'Reports, Overview',
+  }),
+  metric('unresolvedByBotPct', 'Unresolved by bot %', 'Chats the evaluator marked Not resolved ÷ chats.', {
+    section: G.overview, where: 'the topic table and prompt versions', unit: 'percent',
+  }),
+  metric('bot_csat_yes_pct', 'Bot CSAT Yes %', 'CSAT Yes divided by CSAT Yes + CSAT No. Below 20 answers the tile shows the counts.', {
+    section: G.overview, where: 'Overview, topic table, prompt versions', unit: 'percent',
+    identity: 'Bot CSAT Yes % = CSAT Yes ÷ (CSAT Yes + CSAT No)',
+  }),
+  metric('human_csat_triggered', 'Human connect CSAT triggered', 'Chats where the agent feedback question was sent. Dated by the chat date. Sent only when the agent resolves the chat.', {
+    section: G.human, group: 'Human connect CSAT', where: 'Reports, Overview',
+    identity: 'Human connect CSAT triggered = CSAT Yes + CSAT No + CSAT NA',
+  }),
+  metric('human_csat_yes', 'CSAT Yes', 'Human connect CSAT answered Yes, clicked or typed, including a typed affirmation.', {
+    section: G.human, group: 'Human connect CSAT', where: 'Reports, Overview',
+  }),
+  metric('human_csat_no', 'CSAT No', 'Human connect CSAT answered No, clicked or typed.', {
+    section: G.human, group: 'Human connect CSAT', where: 'Reports, Overview',
+  }),
+  metric('human_csat_na', 'CSAT NA', 'Human connect CSAT was sent and there was no answer, or the employer typed something other than yes or no.', {
+    section: G.human, group: 'Human connect CSAT', where: 'Reports, Overview',
+  }),
+  metric('human_csat_not_sent_customer_ended', 'Human CSAT not sent: customer ended', 'An agent joined, the question was not sent, and the last joined session was closed by the employer.', {
+    section: G.notSent, group: 'Human CSAT not sent', where: 'Overview, Detailed metrics, drill-down',
+  }),
+  metric('human_csat_not_sent_agent_unresolved', "Human CSAT not sent: agent didn't resolve", 'An agent joined, the chat was already completed, and there was no resolve, close, timeout, failure, or return to the bot, so the question was not sent.', {
+    section: G.notSent, group: 'Human CSAT not sent', where: 'Overview, Detailed metrics, drill-down',
+  }),
+  metric('human_csat_not_sent_still_open', 'Human CSAT not sent: still open', 'An agent joined, the question was not sent, and the session was still open at export.', {
+    section: G.notSent, group: 'Human CSAT not sent', where: 'Detailed metrics, drill-down',
+  }),
+  metric('human_csat_not_sent_timed_out', 'Human CSAT not sent: timed out', 'An agent joined, the question was not sent, and the session timed out.', {
+    section: G.notSent, group: 'Human CSAT not sent', where: 'Detailed metrics, drill-down',
+  }),
+  metric('human_csat_not_sent_no_agent', 'Human CSAT not sent: no agent', 'The question was not sent because no agent joined that session. On an agent-joined chat this is the leftover bucket; other chats show the same drill-down value.', {
+    section: G.notSent, group: 'Human CSAT not sent', where: 'Detailed metrics, drill-down',
+    identity: 'On agent-joined chats, Human connect CSAT triggered + the not-sent reasons = No. of Handshake done working hrs',
+  }),
+  metric('bot_csat_after_inactivity', 'Total CSAT triggered for bot conversation after inactivity', 'Platform CSAT sent after the employer went quiet (the timer).', {
+    section: G.inactive, group: 'Bot CSAT after inactivity', where: 'Detailed metrics',
+    identity: 'Equals its CSAT Yes + CSAT No + CSAT NA',
+  }),
+  metric('bot_csat_yes_inactive', 'CSAT Yes', 'Yes on a platform CSAT sent after inactivity.', {
+    section: G.inactive, group: 'Bot CSAT after inactivity', where: 'Detailed metrics',
+  }),
+  metric('bot_csat_no_inactive', 'CSAT No', 'No on a platform CSAT sent after inactivity.', {
+    section: G.inactive, group: 'Bot CSAT after inactivity', where: 'Detailed metrics',
+  }),
+  metric('bot_csat_na_inactive', 'CSAT NA', 'No answer, or another reply, on a platform CSAT sent after inactivity.', {
+    section: G.inactive, group: 'Bot CSAT after inactivity', where: 'Detailed metrics',
+  }),
+  metric('bot_csat_after_ack', 'Total CSAT triggered for bot conversation after acknowledgement', 'Platform CSAT sent after the query was addressed.', {
+    section: G.ack, group: 'Bot CSAT after acknowledgement', where: 'Detailed metrics',
+    identity: 'Equals its CSAT Yes + CSAT No + CSAT NA',
+  }),
+  metric('bot_csat_yes_ack', 'CSAT Yes', 'Yes on a platform CSAT sent after acknowledgement.', {
+    section: G.ack, group: 'Bot CSAT after acknowledgement', where: 'Detailed metrics',
+  }),
+  metric('bot_csat_no_ack', 'CSAT No', 'No on a platform CSAT sent after acknowledgement.', {
+    section: G.ack, group: 'Bot CSAT after acknowledgement', where: 'Detailed metrics',
+  }),
+  metric('bot_csat_na_ack', 'CSAT NA', 'No answer, or another reply, on a platform CSAT sent after acknowledgement.', {
+    section: G.ack, group: 'Bot CSAT after acknowledgement', where: 'Detailed metrics',
+  }),
+  metric('handshake_failed_wh_no_agent_in_hours', 'No agent picked up', 'Handshake failed working hrs Count where no agent picked up during support hours.', {
+    section: G.failed, group: 'Handshake failed working hrs Count', where: 'Detailed metrics',
+  }),
+  metric('handshake_failed_wh_freshchat_failed', 'Freshchat failed', 'Handshake failed working hrs Count where Freshchat failed the request.', {
+    section: G.failed, group: 'Handshake failed working hrs Count', where: 'Detailed metrics',
+  }),
+  metric('handshake_failed_wh_closed_before_agent', 'Chat closed before an agent joined', 'Handshake failed working hrs Count where the chat closed before an agent joined.', {
+    section: G.failed, group: 'Handshake failed working hrs Count', where: 'Detailed metrics',
+  }),
+  metric('handshake_failed_wh_notice_not_accepted', 'Notice not accepted', 'Handshake failed working hrs Count where the handoff notice was not accepted.', {
+    section: G.failed, group: 'Handshake failed working hrs Count', where: 'Detailed metrics',
+  }),
+  metric('handshake_failed_wh_needed_not_requested', "Bot didn't request", 'Handshake failed working hrs Count where a person was needed and the bot did not request one.', {
+    section: G.failed, group: 'Handshake failed working hrs Count', where: 'Detailed metrics',
+  }),
+  metric('handshake_failed_wh_said_connecting_only', "Bot said 'connecting' only", 'Handshake failed working hrs Count where the bot said it was connecting and did not request a person.', {
+    section: G.failed, group: 'Handshake failed working hrs Count', where: 'Detailed metrics',
+  }),
+  metric('handshake_failed_wh_other', 'Other', 'Handshake failed working hrs Count with any other reason.', {
+    section: G.failed, group: 'Handshake failed working hrs Count', where: 'Detailed metrics',
+  }),
+  metric('ooo_message_correct', 'Out-of-hours message correct', 'Chats that needed help while support was closed and got the correct out-of-hours message.', {
+    section: G.overview, where: 'Detailed metrics, Overview',
+  }),
+  metric('needsCheck', 'Needs a check', 'Chats with an alert that needs a human check (handoff, review, Sales lead or file).', {
+    section: G.audit, where: 'Overview, Review', unit: 'chats',
+  }),
+  metric('avgBotScore', 'Avg bot score', '100 × sum of the evaluator\'s turn scores ÷ (5 × number of turns), averaged over evaluated chats.', {
+    section: G.overview, where: 'Overview', unit: 'percent',
+  }),
+  metric('medianChatLength', 'Median chat length', 'BlueMachines duration; includes waiting for an agent and idle time', {
+    section: G.overview, where: 'Overview', unit: 'seconds',
+  }),
+  metric('inAuditQueue', 'In an audit queue', 'Chats in at least one audit queue.', {
+    section: G.audit, where: 'Overview', base: 'of chats where the employer typed',
+  }),
+  metric('agentChats', 'Agent sessions (one per handoff request)', 'One agent session per handoff request in the human-support transcript. Dated by the handoff request.', {
+    section: G.agents, where: 'Agents', unit: 'agent sessions', base: 'one per handoff request',
+  }),
+  metric('agentCsatAsked', 'Human connect CSAT triggered (sessions)', 'Agent sessions where the feedback question was sent, which happens when the agent resolves the chat.', {
+    section: G.agents, where: 'Agents', unit: 'agent sessions', base: 'of agent sessions',
+  }),
+  metric('overviewAgentCsat', 'Human connect CSAT', 'Yes and No answers after the agent feedback question, counted in chats on Overview and in agent sessions on Agents.', {
+    section: G.agents, where: 'Overview, Agents', unit: 'chats',
+  }),
+  metric('agentUnresolved', "Agent didn't resolve", 'Agent sessions where an agent joined and the chat was completed with no resolve, close, timeout, failure, or return to the bot, so the feedback question was not sent.', {
+    section: G.agents, where: 'Agents', unit: 'agent sessions', base: 'of sessions where an agent joined',
+  }),
+  metric('quietBeforeQuestion', 'Quiet before the question', 'Median time from the employer\'s last message in that agent session to the feedback question, for answered questions.', {
+    section: G.agents, where: 'Agents', unit: 'agent sessions', base: 'answered questions',
+  }),
+  metric('medianFirstReply', 'Median first reply', 'Median time from the handoff request to the agent\'s first message.', {
+    section: G.agents, where: 'Agents', unit: 'agent sessions', base: 'from the handoff request',
+  }),
+  metric('medianHandleTime', 'Median handle time', 'Median time from the agent joining to the chat being resolved.', {
+    section: G.agents, where: 'Agents', unit: 'agent sessions', base: 'agent joined to resolved',
+  }),
+  metric('askedForAYes', 'Asked for a Yes', 'Agent sessions where the agent asked the employer to click Yes on the feedback question.', {
+    section: G.agents, where: 'Agents', unit: 'agent sessions', base: 'of agent sessions',
+  }),
+  metric('cameBack', 'Came back', 'Agent sessions where the employer wrote again after the chat went back to the bot, or asked for support again.', {
+    section: G.agents, where: 'Agents', unit: 'agent sessions',
+  }),
 ].map((row) => [row.key, row]));
 
 function requestsOf(convs) {
@@ -205,6 +252,28 @@ function wasNeeded(c) {
 
 function wasRequested(c) {
   return ACTUALLY_REQUESTED.has(disp(c).requested);
+}
+
+function topicHandshakeOoo(c) {
+  if (!c || (c.disposition && c.disposition.happened)) return false;
+  const d = disp(c);
+  if (d.neededWhileClosed) return true;
+  return (c.handoffRequests || []).some((r) => r.notHappenedReason === 'support_closed');
+}
+
+function topicPerson(c) {
+  const d = disp(c);
+  if (d.needed && d.needed !== 'not_needed') return true;
+  if (d.requested && d.requested !== 'not_needed') return true;
+  return (c.handoffRequests || []).length > 0;
+}
+
+function topicNeededOrRequested(c) {
+  if (!c || !c.engaged) return false;
+  const joined = !!(c.disposition && c.disposition.happened);
+  if (joined) return true;
+  if (topicHandshakeOoo(c)) return true;
+  return !topicHandshakeOoo(c) && topicPerson(c);
 }
 
 function uniqueTopicLabels() {
@@ -274,7 +343,7 @@ export function summarize(convs) {
   const categoryCounts = {};
   const categoryAlerts = {};
   for (const cat of CATEGORIES) {
-    const inCat = convs.filter((c) => c.audit[cat.key]);
+    const inCat = convs.filter((c) => c.engaged && c.audit[cat.key]);
     categoryCounts[cat.key] = inCat.length;
     categoryAlerts[cat.key] = inCat.filter((c) => c.audit[cat.key].alert).length;
   }
@@ -347,13 +416,14 @@ export function summarize(convs) {
   };
 }
 
-// Engaged chats per IST day, split into contained and handed off (oldest first)
+// Chats where the employer typed, per IST day: Total Bot Resolved vs No. of Handshake done working hrs.
 export function daily(convs) {
   const days = new Map();
   for (const c of convs) {
     if (!c.engaged || !c.dateIST) continue;
-    const d = days.get(c.dateIST) || { date: c.dateIST, contained: 0, handedOff: 0, total: 0 };
-    if (c.handoff) d.handedOff++; else d.contained++;
+    const d = days.get(c.dateIST) || { date: c.dateIST, botResolved: 0, handshakeDone: 0, total: 0 };
+    if (c.disposition && c.disposition.happened) d.handshakeDone++;
+    else d.botResolved++;
     d.total++;
     days.set(c.dateIST, d);
   }
@@ -392,92 +462,6 @@ export function csatBaseChat(c) {
   return joinedReqs.every((r) => r.source === 'csat_no');
 }
 
-const DASHBOARD_CSV = [
-  { key: 'totalResolved', csv: 'total_resolved', group: 'volume' },
-  { key: 'agentHandoff', csv: 'agent_handoff', group: 'volume' },
-  { key: 'botResolved', csv: 'bot_resolved_total', group: 'volume' },
-  { key: 'botResolvedHandoffNoAgent', csv: 'bot_resolved_handoff_asked_no_agent', group: 'volume' },
-  { key: 'ooo', csv: 'ooo_chats', group: 'volume' },
-  { key: 'csatSent', csv: 'bot_resolved_csat_sent_total', group: 'sent' },
-  { key: 'csatSentInactive', csv: 'bot_resolved_csat_sent_inactive', group: 'sent' },
-  { key: 'csatSentOnResolved', csv: 'bot_resolved_csat_sent_on_resolved', group: 'sent' },
-  { key: 'csatYes', csv: 'bot_resolved_csat_yes_total', group: 'yes' },
-  { key: 'csatYesInactive', csv: 'bot_resolved_csat_yes_inactive', group: 'yes' },
-  { key: 'csatYesOnResolved', csv: 'bot_resolved_csat_yes_on_resolved', group: 'yes' },
-  { key: 'csatNo', csv: 'bot_resolved_csat_no_total', group: 'no' },
-  { key: 'csatNoInactive', csv: 'bot_resolved_csat_no_inactive', group: 'no' },
-  { key: 'csatNoOnResolved', csv: 'bot_resolved_csat_no_on_resolved', group: 'no' },
-  { key: 'handoffNeeded', csv: 'handoff_needed', group: 'volume' },
-  { key: 'handoffNeededNotRequested', csv: 'handoff_needed_not_requested', group: 'volume' },
-  { key: 'handoffNoAgentInHours', csv: 'handoff_no_agent_in_hours', group: 'volume' },
-  { key: 'handoffSupportClosed', csv: 'handoff_support_closed', group: 'volume' },
-  { key: 'oooHandledCorrectly', csv: 'ooo_handled_correctly', group: 'volume' },
-];
-
-export const DASHBOARD_FIELDS = DASHBOARD_CSV.map((f) => {
-  const m = METRICS[f.key];
-  return { ...f, short: m.short, label: m.label, help: m.help };
-});
-
-export const DASHBOARD_GROUPS = [
-  { id: 'volume', title: 'Volume' },
-  { id: 'sent', title: 'Bot CSAT (no agent) · sent' },
-  { id: 'yes', title: 'Bot CSAT (no agent) · Yes' },
-  { id: 'no', title: 'Bot CSAT (no agent) · No' },
-];
-
-function kpisFrom(convs) {
-  const engaged = convs.filter((c) => c.engaged);
-  const joined = engaged.filter(agentJoinedChat);
-  const botResolved = engaged.filter((c) => !agentJoinedChat(c));
-  const csatBase = convs.filter(csatBaseChat);
-  const sent = csatBase.filter(botCsatAsked);
-  const yes = csatBase.filter((c) => c.botCsat === 'yes');
-  const no = csatBase.filter((c) => c.botCsat === 'no');
-  const trigger = (list, kind) => list.filter((c) => c.botCsatTrigger === kind);
-  return {
-    totalResolved: engaged.length,
-    agentHandoff: joined.length,
-    botResolved: botResolved.length,
-    botResolvedHandoffNoAgent: botResolved.filter((c) => wasRequested(c) || (c.handoffRequests || []).length).length,
-    ooo: engaged.filter((c) => c.inSupportHours === false).length,
-    handoffNeeded: engaged.filter(wasNeeded).length,
-    handoffNeededNotRequested: engaged.filter((c) => disp(c).notHappenedReason === 'needed_not_requested'
-      || disp(c).requested === 'needed_not_requested').length,
-    handoffRequested: engaged.filter(wasRequested).length,
-    neededWhileClosed: engaged.filter((c) => disp(c).neededWhileClosed).length,
-    handoffNoAgentInHours: engaged.filter((c) => disp(c).notHappenedReason === 'no_agent_in_hours'
-      || (c.handoffRequests || []).some((r) => r.notHappenedReason === 'no_agent_in_hours')).length,
-    handoffSupportClosed: engaged.filter((c) => disp(c).notHappenedReason === 'support_closed'
-      || (c.handoffRequests || []).some((r) => r.notHappenedReason === 'support_closed')).length,
-    oooHandledCorrectly: engaged.filter((c) => disp(c).neededWhileClosed && disp(c).oooHandling === 'correct').length,
-    csatSent: sent.length,
-    csatSentInactive: trigger(sent, 'timer').length,
-    csatSentOnResolved: trigger(sent, 'after_ack').length,
-    csatYes: yes.length,
-    csatYesInactive: trigger(yes, 'timer').length,
-    csatYesOnResolved: trigger(yes, 'after_ack').length,
-    csatNo: no.length,
-    csatNoInactive: trigger(no, 'timer').length,
-    csatNoOnResolved: trigger(no, 'after_ack').length,
-  };
-}
-
-// Volume, bot-resolved CSAT sent/Yes/No split by inactivity timer vs after the query was addressed.
-export function dashboardKpis(convs) {
-  const totals = kpisFrom(convs);
-  const byDay = new Map();
-  for (const c of convs) {
-    if (!c.dateIST) continue;
-    if (!byDay.has(c.dateIST)) byDay.set(c.dateIST, []);
-    byDay.get(c.dateIST).push(c);
-  }
-  const days = [...byDay.entries()]
-    .sort((a, b) => a[0].localeCompare(b[0]))
-    .map(([date, list]) => ({ date, ...kpisFrom(list) }));
-  return { ...totals, days };
-}
-
 export function topTags(convs, limit = 8) {
   const m = new Map();
   for (const c of convs) for (const t of new Set(c.failureTags || [])) m.set(t, (m.get(t) || 0) + 1);
@@ -496,11 +480,14 @@ export function botQuality(convs) {
   const byIntent = new Map();
   for (const c of engaged) {
     const name = c.primaryIntent || 'other';
-    const r = byIntent.get(name) || { name, chats: 0, scores: [], needed: 0, notResolved: 0, tags: new Map() };
+    const r = byIntent.get(name) || { name, chats: 0, scores: [], needed: 0, joined: 0, unresolved: 0, botYes: 0, botNo: 0, tags: new Map() };
     r.chats++;
     if (c.botScorePct !== null) r.scores.push(c.botScorePct);
-    if (wasNeeded(c)) r.needed++;
-    if (notResolvedChat(c)) r.notResolved++;
+    if (topicNeededOrRequested(c)) r.needed++;
+    if (c.disposition && c.disposition.happened) r.joined++;
+    if (String(c.outcome || '').toLowerCase() === 'unresolved') r.unresolved++;
+    if (c.botCsatState === 'yes') r.botYes++;
+    if (c.botCsatState === 'no') r.botNo++;
     for (const t of new Set(c.failureTags || [])) r.tags.set(t, (r.tags.get(t) || 0) + 1);
     byIntent.set(name, r);
   }
@@ -511,7 +498,11 @@ export function botQuality(convs) {
       chats: r.chats,
       avgScore: avg(r.scores),
       neededPct: pct(r.needed, r.chats),
-      notResolvedPct: pct(r.notResolved, r.chats),
+      joinedPct: pct(r.joined, r.chats),
+      unresolvedPct: pct(r.unresolved, r.chats),
+      botCsatYes: r.botYes,
+      botCsatNo: r.botNo,
+      botCsatYesPct: (r.botYes + r.botNo) >= THRESHOLDS.minCsatAnswers ? pct(r.botYes, r.botYes + r.botNo) : null,
       topFailure: top ? top[0] : '',
     };
   }).sort((a, b) => b.chats - a.chats);
@@ -526,8 +517,8 @@ export function botQuality(convs) {
   const versions = versionIds.map((v) => {
     const list = engaged.filter((c) => c.evalVersion === v);
     const ev = list.filter((c) => c.hasEval);
-    const answers = list.filter((c) => !c.botCsatNoMessage && (c.botCsat === 'yes' || c.botCsat === 'no'));
-    const yes = answers.filter((c) => c.botCsat === 'yes').length;
+    const answers = list.filter((c) => c.botCsatState === 'yes' || c.botCsatState === 'no');
+    const yes = answers.filter((c) => c.botCsatState === 'yes').length;
     const tagCounts = new Map();
     for (const c of ev) for (const t of new Set(c.failureTags || [])) tagCounts.set(t, (tagCounts.get(t) || 0) + 1);
     const topFailures = [...tagCounts.entries()].sort((a, b) => b[1] - a[1]).slice(0, 3).map(([name, n]) => ({ name, n }));
@@ -535,8 +526,9 @@ export function botQuality(convs) {
       version: v,
       chats: list.length,
       avgScore: avg(ev.map((c) => c.botScorePct).filter((x) => x !== null)),
-      neededPct: pct(list.filter(wasNeeded).length, list.length),
+      neededPct: pct(list.filter(topicNeededOrRequested).length, list.length),
       joinedPct: pct(list.filter((c) => disp(c).happened).length, list.length),
+      unresolvedPct: pct(list.filter((c) => String(c.outcome || '').toLowerCase() === 'unresolved').length, list.length),
       botCsatYes: yes,
       botCsatAnswers: answers.length,
       botCsatYesPct: answers.length >= THRESHOLDS.minCsatAnswers ? pct(yes, answers.length) : null,

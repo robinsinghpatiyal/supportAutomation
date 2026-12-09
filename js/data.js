@@ -662,6 +662,7 @@ function fromRaw(rec) {
     userName: str(rec.userDisplayName) || str(rec.blueMachines && rec.blueMachines.userDisplayName)
       || str(payload.user_name) || str(ident.user_name) || str(ident.employer_name),
     agentName: str(bm.agentName),
+    statusType: str(bm.statusType),
     interactionEnvironment: str(bm.interactionEnvironment),
     phoneNumber: str(rec.userPhoneNumber) || str(rec.blueMachines && rec.blueMachines.userPhoneNumber)
       || str(payload.user_phone_number) || str(payload.phone_number) || str(ident.phone_number),
@@ -759,6 +760,7 @@ function fromFlat(rec) {
     employerId: str(rec.employer_id) || str(ident.employer_id),
     userName: str(rec.user_display_name) || str(rec.user_name) || str(ident.user_name) || str(ident.employer_name),
     agentName: str(rec.agent_name),
+    statusType: str(rec.status_type) || str(rec.statusType),
     interactionEnvironment: str(rec.interaction_environment),
     phoneNumber: str(rec.user_phone_number) || str(rec.phone_number) || str(ident.phone_number),
     companyName: str(rec.company_name) || str(ident.company_name),

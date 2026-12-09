@@ -51,7 +51,7 @@ export const FRUSTRATION_TERMS = [
   /\buse (ni|nahi|nhi) (kr|kar)(e|en)ge\b/i,
 ];
 
-// Human Agent Requests: words or phrases in the EMPLOYER's messages asking for a person.
+// Employer asked for a person: words or phrases in the EMPLOYER's messages asking for a person.
 export const AGENT_REQUEST_TERMS = [
   'human', 'real person', 'live person', 'speak to someone', 'talk to someone', 'speak with someone',
   'talk to a person', 'customer care', 'customer support', 'support team', 'call me', 'callback',
@@ -323,7 +323,7 @@ export const ATTACHMENT_ONLY = /^\s*(?:\[attached (?:image|file)[^\]]*\]\s*)+$/i
 export const ANSWER_YES = /^\s*(yes|yeah|yep|haan|han|ha|haa|ji|ji haan|ok|okay|okk|k|sure|got it|thanks|thank you|thankyou|thx|resolved|done|solved|nothing|nothing else|no help required|no help needed|no more help|no need|ho gaya|hogaya|theek hai|thik hai|sahi hai)\b/i;
 export const ANSWER_NO = /^\s*(?!(?:no help required|no help needed|no more help|no need)\b)(no|nope|nahi|nahin|nhi|nai|ni|na|not really|not resolved|still not|abhi bhi nahi|nahi hua|nhi hua)\b/i;
 
-// Agent CSAT: the BlueMachines button click, exported as a "Customer: Yes" / "Customer: No" line
+// Human connect CSAT: the BlueMachines button click, exported as a "Customer: Yes" / "Customer: No" line
 // after agent_handoff.feedback_prompt. Typed replies are classified separately (js/csat.js).
 export const AGENT_CSAT_BUTTONS = {
   yes: /^\s*Yes\s*$/,
@@ -612,13 +612,13 @@ export const CATEGORIES = [
   },
   {
     key: 'agent_request',
-    name: 'Human Agent Requests',
+    name: 'Employer asked for a person',
     rule: 'The employer asked for a human, agent, call or support team. Checked: did the very next bot reply hand off?',
     objective: 'Ensure the bot recognises escalation requests immediately without forcing more conversation.',
   },
   {
     key: 'unresolved',
-    name: 'Unresolved Queries (Resolve = No)',
+    name: 'Bot CSAT No',
     rule: 'From prompt v124, the employer answered No to the platform\'s "Was your query resolved?". Older chats: the employer answered no to "Did this resolve your query?", gave a negative CSAT, or the evaluator marked the chat unresolved. Checked: was it passed to support?',
     objective: 'Check handoff integrity: was the unresolved query passed to a support agent?',
   },

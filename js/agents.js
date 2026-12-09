@@ -1,4 +1,4 @@
-// Agent CSAT: splits the human-support part of a BlueMachines chat into agent sessions and
+// Agent sessions: splits the human-support part of a BlueMachines chat into agent sessions and
 // works out, for each one, who handled it, how long things took, whether the CSAT question
 // was sent and what the employer answered. Also builds the per-agent and per-day summaries.
 //
@@ -14,14 +14,15 @@ import { SUPPORT_HOURS_IST, THRESHOLDS, AGENT_CSAT_BUTTONS, AGENT_YES_REQUEST, B
 import { frustrationWords } from './audit.js';
 import { classifyTypedCsat } from './csat.js';
 
-export const NO_AGENT = 'No agent joined';
+export const NO_AGENT = 'No agent';
 
 export const OUTCOME_LABEL = {
   resolved: 'Resolved by agent',
   closed: 'Closed by employer',
   timed_out: 'Timed out',
   failed: 'Handoff failed',
-  open: 'Still open in the export',
+  open: 'Still open at export',
+  agent_unresolved: "Agent didn't resolve (no CSAT sent)",
   no_reply: 'Assigned, no agent reply',
   no_agent: 'No agent assigned',
 };
@@ -224,8 +225,17 @@ export function agentSessions(c) {
       if (waited !== null && (x.longestWaitSeconds === null || waited > x.longestWaitSeconds)) x.longestWaitSeconds = waited;
     }
     const credited = (isLast && c.handoffAgentName) || x.lastAgent || null;
+    const agentPresent = !!(x.humanActiveAt || x.agentMessages > 0);
     let outcome = x.endEvent;
-    if (!outcome) outcome = x.agents.length || x.humanActiveAt ? 'open' : x.assignedAt ? 'no_reply' : 'no_agent';
+    if (!outcome) {
+      if (agentPresent && !x.resumedAt && String(c.statusType || '').toUpperCase() === 'COMPLETED') {
+        outcome = 'agent_unresolved';
+      } else if (agentPresent) {
+        outcome = 'open';
+      } else {
+        outcome = x.assignedAt ? 'no_reply' : 'no_agent';
+      }
+    }
     const startAt = x.requestedAt || x.assignedAt || x.humanActiveAt || x.firstAgentReplyAt;
     const { date, time } = istParts(startAt || (c.createdAt instanceof Date ? c.createdAt.toISOString() : ''));
     const asked = x.feedbackAt.length;
@@ -386,6 +396,8 @@ export function csatCounts(sessions) {
     timedOut: n((s) => s.outcome === 'timed_out'),
     failed: n((s) => s.outcome === 'failed'),
     open: n((s) => s.outcome === 'open'),
+    agentUnresolved: n((s) => s.outcome === 'agent_unresolved'),
+    agentJoined: n((s) => !!(s.humanActiveAt || s.agentMessages > 0 || s.outcome === 'resolved' || s.outcome === 'agent_unresolved')),
     noAgent: n((s) => s.outcome === 'no_agent' || s.outcome === 'no_reply'),
     csatAskedSessions: asked.length,
     csatAskedTimes: sessions.reduce((t, s) => t + (s.csatAsked || 0), 0),
@@ -398,6 +410,7 @@ export function csatCounts(sessions) {
     notAsked: notAsked.length,
     notAskedClosed: notAsked.filter((s) => s.outcome === 'closed').length,
     notAskedOpen: notAsked.filter((s) => s.outcome === 'open').length,
+    notAskedAgentUnresolved: notAsked.filter((s) => s.outcome === 'agent_unresolved').length,
     notAskedNoAgent: notAsked.filter((s) => s.outcome === 'no_agent' || s.outcome === 'no_reply' || s.outcome === 'failed').length,
     notAskedTimedOut: notAsked.filter((s) => s.outcome === 'timed_out').length,
     resolvedNotAsked: n((s) => s.outcome === 'resolved' && !s.csatAsked),
