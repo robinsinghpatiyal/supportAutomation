@@ -73,6 +73,14 @@ export const REPORT_COUNT_KEYS = [
   'bot_csat_yes_ack',
   'bot_csat_no_ack',
   'bot_csat_na_ack',
+  'bot_csat_asked_by_bot',
+  'bot_csat_yes_bot',
+  'bot_csat_no_bot',
+  'bot_csat_na_bot',
+  'bot_csat_after_other',
+  'bot_csat_yes_other',
+  'bot_csat_no_other',
+  'bot_csat_na_other',
   'human_csat_triggered',
   'human_csat_yes',
   'human_csat_no',
@@ -174,6 +182,16 @@ export const DASHBOARD_GROUPS = [
     id: 'bot_ack',
     title: 'Total CSAT triggered for bot conversation after acknowledgement',
     keys: ['bot_csat_after_ack', 'bot_csat_yes_ack', 'bot_csat_no_ack', 'bot_csat_na_ack'],
+  },
+  {
+    id: 'bot_question',
+    title: 'Total CSAT triggered for bot conversation, asked by the bot',
+    keys: ['bot_csat_asked_by_bot', 'bot_csat_yes_bot', 'bot_csat_no_bot', 'bot_csat_na_bot'],
+  },
+  {
+    id: 'bot_other',
+    title: 'Total CSAT triggered for bot conversation after another trigger',
+    keys: ['bot_csat_after_other', 'bot_csat_yes_other', 'bot_csat_no_other', 'bot_csat_na_other'],
   },
   {
     id: 'failed_wh',
@@ -281,6 +299,16 @@ function botTrigger(c, trigger) {
   return botCsatTriggered(c) && c.botCsatTrigger === trigger;
 }
 
+function botCsatNoToHuman(c) {
+  if (!botCsatTriggered(c) || c.botCsatState !== 'no') return false;
+  const reqs = c.handoffRequests || [];
+  if (reqs.some((r) => r.source === 'csat_no' && r.happened === true)) return true;
+  if (c.botCsatAskedBy !== 'bot' || !Number.isInteger(c.botCsatAnswerIndex)) return false;
+  const at = c.botCsatAnswerIndex;
+  return reqs.some((r) => r.source === 'bot' && r.happened === true
+    && Number.isInteger(r.messageIndex) && r.messageIndex >= at);
+}
+
 const PREDICATES = {
   total_chats: () => true,
   typed_chats: (c) => isEngaged(c),
@@ -299,8 +327,7 @@ const PREDICATES = {
   bot_csat_triggered: (c) => botCsatTriggered(c),
   bot_csat_yes: (c) => botCsatTriggered(c) && c.botCsatState === 'yes',
   bot_csat_no: (c) => botCsatTriggered(c) && c.botCsatState === 'no',
-  bot_csat_no_to_human: (c) => botCsatTriggered(c) && c.botCsatState === 'no'
-    && (c.handoffRequests || []).some((r) => r.source === 'csat_no' && r.happened === true),
+  bot_csat_no_to_human: (c) => botCsatNoToHuman(c),
   bot_csat_na: (c) => botCsatTriggered(c) && c.botCsatState !== 'yes' && c.botCsatState !== 'no',
   bot_csat_after_inactivity: (c) => botTrigger(c, 'timer'),
   bot_csat_yes_inactive: (c) => botTrigger(c, 'timer') && c.botCsatState === 'yes',
@@ -310,6 +337,14 @@ const PREDICATES = {
   bot_csat_yes_ack: (c) => botTrigger(c, 'after_ack') && c.botCsatState === 'yes',
   bot_csat_no_ack: (c) => botTrigger(c, 'after_ack') && c.botCsatState === 'no',
   bot_csat_na_ack: (c) => botTrigger(c, 'after_ack') && c.botCsatState !== 'yes' && c.botCsatState !== 'no',
+  bot_csat_asked_by_bot: (c) => botTrigger(c, 'bot_question'),
+  bot_csat_yes_bot: (c) => botTrigger(c, 'bot_question') && c.botCsatState === 'yes',
+  bot_csat_no_bot: (c) => botTrigger(c, 'bot_question') && c.botCsatState === 'no',
+  bot_csat_na_bot: (c) => botTrigger(c, 'bot_question') && c.botCsatState !== 'yes' && c.botCsatState !== 'no',
+  bot_csat_after_other: (c) => botTrigger(c, 'other'),
+  bot_csat_yes_other: (c) => botTrigger(c, 'other') && c.botCsatState === 'yes',
+  bot_csat_no_other: (c) => botTrigger(c, 'other') && c.botCsatState === 'no',
+  bot_csat_na_other: (c) => botTrigger(c, 'other') && c.botCsatState !== 'yes' && c.botCsatState !== 'no',
   human_csat_triggered: (c) => humanCsatTriggered(c),
   human_csat_yes: (c) => humanCsatTriggered(c) && c.agentCsatState === 'yes',
   human_csat_no: (c) => humanCsatTriggered(c) && c.agentCsatState === 'no',
@@ -528,6 +563,13 @@ export function reportIdentityErrors(row) {
   eq(row.handshake_needed_ooo, row.ooo_message_correct + sum(OOO_MESSAGE_ISSUES.map(([key]) => key)) + row[OOO_NOT_JUDGED_KEY], 'Out-of-hours message correct + issue chips + not judged = Handshake / Handshake needed Count OOO');
   eq(row.bot_csat_after_inactivity, row.bot_csat_yes_inactive + row.bot_csat_no_inactive + row.bot_csat_na_inactive, 'after inactivity = Yes + No + NA');
   eq(row.bot_csat_after_ack, row.bot_csat_yes_ack + row.bot_csat_no_ack + row.bot_csat_na_ack, 'after acknowledgement = Yes + No + NA');
+  eq(row.bot_csat_asked_by_bot, row.bot_csat_yes_bot + row.bot_csat_no_bot + row.bot_csat_na_bot, 'asked by the bot = Yes + No + NA');
+  eq(row.bot_csat_after_other, row.bot_csat_yes_other + row.bot_csat_no_other + row.bot_csat_na_other, 'after another trigger = Yes + No + NA');
+  eq(
+    row.bot_csat_triggered,
+    row.bot_csat_after_inactivity + row.bot_csat_after_ack + row.bot_csat_asked_by_bot + row.bot_csat_after_other,
+    'Total CSAT triggered = after inactivity + after acknowledgement + asked by the bot + after another trigger',
+  );
   return err;
 }
 

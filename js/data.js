@@ -514,15 +514,15 @@ function precededByCsatNoThanks(messages, index) {
 // Trigger of the first platform CSAT question: the nearest preceding timer line or
 // request_csat call in transcript order. A later request_csat (skipped because CSAT
 // was already asked) does not flip an inactivity send to after_ack.
+// No platform question, only the bot's own question: bot_question.
+// A platform question with neither trigger: other.
 function botCsatTriggerFromTranscript(c) {
   const events = c.platformEvents || [];
-  const fallback = () => {
-    if ((c.csatRequests || []).length) return 'after_ack';
-    if (events.some((e) => e.kind === 'inactivity_timer' && PLATFORM_LINES.timerCsat.test(e.text || ''))) return 'timer';
-    return null;
-  };
   const asked = events.find((e) => e.kind === 'csat_asked');
-  if (!asked) return fallback();
+  if (!asked) {
+    const botAsked = (c.messages || []).some((m) => m.speaker === 'Bot' && BOT_LINES.resolveQuestion.test(m.text || ''));
+    return botAsked ? 'bot_question' : null;
+  }
   const at = asked.index;
   let timerAt = -Infinity;
   for (const e of events) {
@@ -536,10 +536,14 @@ function botCsatTriggerFromTranscript(c) {
     const i = Number.isInteger(call.messageIndex) ? call.messageIndex : -1;
     if (i >= 0 && i < at && i > ackAt) ackAt = i;
   }
-  if (timerAt === -Infinity && ackAt === -Infinity) return fallback();
-  if (timerAt === -Infinity) return 'after_ack';
-  if (ackAt === -Infinity) return 'timer';
-  return timerAt >= ackAt ? 'timer' : 'after_ack';
+  let trigger = null;
+  if (timerAt === -Infinity && ackAt === -Infinity) {
+    if ((c.csatRequests || []).length) trigger = 'after_ack';
+    else if (events.some((e) => e.kind === 'inactivity_timer' && PLATFORM_LINES.timerCsat.test(e.text || ''))) trigger = 'timer';
+  } else if (timerAt === -Infinity) trigger = 'after_ack';
+  else if (ackAt === -Infinity) trigger = 'timer';
+  else trigger = timerAt >= ackAt ? 'timer' : 'after_ack';
+  return trigger || 'other';
 }
 
 // Reclassify BlueMachines platform events so they never count as employer or bot messages.
@@ -813,29 +817,36 @@ function fromFlat(rec) {
   };
 }
 
-// For each platform "Was your query resolved?" question: a button csat_answer in that
-// window wins; otherwise the first employer message before the next Bot line is classified.
+// Platform "Was your query resolved?" and the bot's own "Did this resolve your query?",
+// in transcript order. A question's window ends at the next question. A platform button
+// in the window wins; otherwise the first employer message before the next Bot line.
 function applyBotCsatCapture(c) {
   const msgs = c.messages || [];
   const events = c.platformEvents || [];
-  const asked = events.filter((e) => e.kind === 'csat_asked');
+  const asked = [
+    ...events.filter((e) => e.kind === 'csat_asked').map((e) => ({ index: e.index, origin: 'platform' })),
+    ...msgs.map((m, index) => (
+      m.speaker === 'Bot' && BOT_LINES.resolveQuestion.test(m.text || '') ? { index, origin: 'bot' } : null
+    )).filter(Boolean),
+  ].sort((a, b) => a.index - b.index);
   const questions = asked.map((q, qi) => {
     const start = q.index;
     const end = qi + 1 < asked.length ? asked[qi + 1].index : msgs.length;
     const button = events.find((e) => e.kind === 'csat_answer' && e.index > start && e.index < end);
-    if (button) return { state: button.answer, source: 'button', text: null };
+    if (button) return { origin: q.origin, state: button.answer, source: 'button', text: null, answerIndex: button.index };
     let typed = null;
+    let typedAt = null;
     for (let i = start + 1; i < end; i++) {
       const m = msgs[i];
       if (m.speaker === 'Bot') break;
-      if (m.speaker === 'User') { typed = m; break; }
+      if (m.speaker === 'User') { typed = m; typedAt = i; break; }
     }
-    if (!typed) return { state: 'no_answer', source: null, text: null };
+    if (!typed) return { origin: q.origin, state: 'no_answer', source: null, text: null, answerIndex: null };
     const classified = classifyTypedCsat(typed.text);
     if (classified === 'yes' || classified === 'no') {
-      return { state: classified, source: 'typed', text: typed.text };
+      return { origin: q.origin, state: classified, source: 'typed', text: typed.text, answerIndex: typedAt };
     }
-    return { state: 'other', source: 'typed', text: typed.text };
+    return { origin: q.origin, state: 'other', source: 'typed', text: typed.text, answerIndex: typedAt };
   });
   const lastYn = [...questions].reverse().find((q) => q.state === 'yes' || q.state === 'no');
   c.botCsat = lastYn ? lastYn.state : null;
@@ -852,6 +863,9 @@ function applyBotCsatCapture(c) {
   else if (questions.some((q) => q.state === 'other')) c.botCsatState = 'other';
   else if (questions.length) c.botCsatState = 'no_answer';
   else c.botCsatState = 'not_asked';
+  const counted = lastYn || questions[0] || null;
+  c.botCsatAskedBy = counted ? counted.origin : null;
+  c.botCsatAnswerIndex = lastYn && Number.isInteger(lastYn.answerIndex) ? lastYn.answerIndex : null;
 }
 
 // Derived facts used by the audit rules and the screens

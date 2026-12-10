@@ -22,7 +22,7 @@ import {
 import { dailyChart } from './chart.js';
 import { agentSummary, csatCounts, csatDaily, OUTCOME_LABEL, ANSWER_LABEL, NO_AGENT } from './agents.js';
 import { csatDisplay, CSAT_FILTERS, matchesCsatFilter } from './csat.js';
-import { auditRows, fullRows, csvText, cleanTranscript, displayPlatformLine, agentCsatReason, AUDIT_HEADERS, FULL_HEADERS } from './exports.js';
+import { auditRows, fullRows, csvText, cleanTranscript, displayPlatformLine, agentCsatReason, botCsatReviewTip, AUDIT_HEADERS, FULL_HEADERS } from './exports.js';
 import { esc, fmtPct, fmtDate, toast, download, toCSV, parseCSV } from './ui.js';
 import {
   REVIEW_RESULTS, REVIEW_OWNERS, REVIEW_RESULT_KEYS, REVIEW_VIEWS,
@@ -1208,6 +1208,7 @@ function botCsatNotes(c) {
   const bits = [];
   if (c.botCsatTrigger === 'after_ack') bits.push('after ok');
   else if (c.botCsatTrigger === 'timer') bits.push('timer');
+  if (c.botCsatAskedBy === 'bot') bits.push('asked by the bot');
   if (c.botCsatAfterClosed) bits.push('after support was closed');
   return bits.length ? ` <span class="muted small">(${esc(bits.join(', '))})</span>` : '';
 }
@@ -1223,17 +1224,18 @@ function handoffChip(c) {
   return '<span class="muted">–</span>';
 }
 
-function csatListChip(stateVal, source, typedText) {
+function csatListChip(stateVal, source, typedText, tip) {
+  const title = (text) => (text ? ` title="${esc(text)}"` : '');
   if (stateVal === 'yes' || stateVal === 'no') {
-    return `<span class="chip ${stateVal === 'yes' ? 'good' : 'alert'}">${esc(csatDisplay(stateVal, source))}</span>`;
+    return `<span class="chip ${stateVal === 'yes' ? 'good' : 'alert'}"${title(tip)}>${esc(csatDisplay(stateVal, source))}</span>`;
   }
-  if (stateVal === 'no_answer') return '<span class="chip">No answer</span>';
+  if (stateVal === 'no_answer') return `<span class="chip"${title(tip)}>No answer</span>`;
   if (stateVal === 'other') {
     const shown = String(typedText || '').replace(/\s+/g, ' ').trim();
-    const tip = shown ? `Asked, employer asked something else: ${shown}` : 'Asked, employer asked something else';
-    return `<span class="chip" title="${esc(tip)}">Other reply</span>`;
+    const fallback = shown ? `Asked, employer asked something else: ${shown}` : 'Asked, employer asked something else';
+    return `<span class="chip"${title(tip || fallback)}>Other reply</span>`;
   }
-  return '<span class="chip">—</span>';
+  return `<span class="chip"${title(tip)}>—</span>`;
 }
 
 function verdictChip(label, value, cls = '') {
@@ -1293,6 +1295,7 @@ function csatResponseChip(response, tip) {
 }
 
 function typedCsatTip(c, which) {
+  if (which === 'bot' && c.botCsatAskedBy === 'bot') return botCsatReviewTip(c);
   if (which === 'bot' && c.botCsatSource === 'typed' && c.botCsatTypedText) return String(c.botCsatTypedText);
   if (which === 'human' && c.agentCsatSource === 'typed' && c.agentCsatTypedText) return String(c.agentCsatTypedText);
   return '';
@@ -1457,7 +1460,7 @@ function renderListBody() {
           <td class="first-msg" title="${esc(firstText || '(no message)')}">${esc(firstText || '(no message)')}</td>
           <td>${esc(plainLabel(c.primaryIntent, INTENT_LABEL))}</td>
           <td>${handoffChip(c)}</td>
-          <td>${csatListChip(c.botCsatState, c.botCsatSource, c.botCsatTypedText)}</td>
+          <td>${csatListChip(c.botCsatState, c.botCsatSource, c.botCsatTypedText, c.botCsatAskedBy === 'bot' ? botCsatReviewTip(c) : '')}</td>
           <td>${csatListChip(c.agentCsatState, c.agentCsatSource, c.agentCsatTypedText)}</td>
           <td>${esc(outcomeLabel(c))}${score}</td>
           <td>${queueChips(c, { max: 2 })}</td>
@@ -1869,7 +1872,7 @@ function helpSections() {
     ['Volume', (m) => m.section === 'Volume'],
     ['Bot Resolved', (m) => m.section === 'Bot Resolved'],
     ['Handshake', (m) => m.section === 'Handshake' || m.section === 'Handshake failed working hrs Count'],
-    ['Bot CSAT', (m) => m.section === 'Bot CSAT' || m.section === 'Bot CSAT after inactivity' || m.section === 'Bot CSAT after acknowledgement'],
+    ['Bot CSAT', (m) => m.section === 'Bot CSAT' || m.section === 'Bot CSAT after inactivity' || m.section === 'Bot CSAT after acknowledgement' || m.section === 'Asked by the bot' || m.section === 'Bot CSAT after another trigger'],
     ['Human connect CSAT', (m) => m.section === 'Human connect CSAT' || m.section === 'Human CSAT not sent'],
     ['Overview', (m) => m.section === 'Overview'],
     ['Agents', (m) => m.section === 'Agents'],
@@ -1896,8 +1899,8 @@ function renderRules() {
       <h2 style="margin-top:24px">Glossary</h2>
       <p class="muted">Sheet names. Each entry is the name, what it counts, the unit, where it appears, and the identity it has to satisfy.</p>
       ${helpSections().map(({ title, rows }) => `<h3>${esc(title)}</h3><dl>${rows.map((m) => `<dt>${esc(m.group && m.group !== m.label ? `${m.group} · ${m.label}` : m.label)}</dt><dd>${esc(m.help)}${m.unit ? ` Unit: ${esc(m.unit)}.` : ''}${m.where ? ` Shown on ${esc(m.where)}.` : ''}${m.identity ? ` ${esc(m.identity)}` : ''}</dd>`).join('')}</dl>`).join('')}
-      <p>These identities hold for each day and for Total, and Total is the sum of the days. A cell's count is the number of chats that open from it. Total Chats = Chats where employer responded + Opened, no response. Chats where employer responded = Total Bot Resolved + No. of Handshake done working hrs = OOO chat count + Working hours chat count. Total Bot Resolved = Total Bot Resolved OOO + Total Bot Resolved Working hrs. Total Handshake / Handshake needed Count = Handshake / Handshake needed Count OOO + No. of Handshake done working hrs. Handshake needed or requested = Handshake / Handshake needed Count OOO + Handshake failed working hrs Count + No. of Handshake done working hrs. Total CSAT triggered for bot conversation = CSAT Yes + CSAT No + CSAT NA. CSAT No passed to human Count is part of CSAT No. Human connect CSAT triggered = CSAT Yes + CSAT No + CSAT NA. On chats where an agent joined, Human connect CSAT triggered + the not-sent reasons = No. of Handshake done working hrs.</p>
-      <p class="muted">OOO is the clock, 9:00–19:00 IST, by chat start. Handshake / Handshake needed Count OOO means the platform said support was closed. Total Bot Resolved means no human agent joined. Bot CSAT counts every chat where it was sent, not only Total Bot Resolved. CSAT Yes includes a click, a typed yes, and a typed affirmation. CSAT NA is no answer or another reply. Human connect CSAT is dated by the chat date. Opened, no response is inside Total Chats and in no other count.</p>
+      <p>These identities hold for each day and for Total, and Total is the sum of the days. A cell's count is the number of chats that open from it. Total Chats = Chats where employer responded + Opened, no response. Chats where employer responded = Total Bot Resolved + No. of Handshake done working hrs = OOO chat count + Working hours chat count. Total Bot Resolved = Total Bot Resolved OOO + Total Bot Resolved Working hrs. Total Handshake / Handshake needed Count = Handshake / Handshake needed Count OOO + No. of Handshake done working hrs. Handshake needed or requested = Handshake / Handshake needed Count OOO + Handshake failed working hrs Count + No. of Handshake done working hrs. Total CSAT triggered for bot conversation = CSAT Yes + CSAT No + CSAT NA. Total CSAT triggered = after inactivity + after acknowledgement + asked by the bot + after another trigger. CSAT No passed to human Count is part of CSAT No. Human connect CSAT triggered = CSAT Yes + CSAT No + CSAT NA. On chats where an agent joined, Human connect CSAT triggered + the not-sent reasons = No. of Handshake done working hrs.</p>
+      <p class="muted">OOO is the clock, 9:00–19:00 IST, by chat start. Handshake / Handshake needed Count OOO means the platform said support was closed. Total Bot Resolved means no human agent joined. Bot CSAT counts either question: the platform's "Was your query resolved?" or the bot's "Did this resolve your query?". A platform button wins over a typed reply. It counts every chat where a question was asked, not only Total Bot Resolved. CSAT Yes includes a platform button, a typed yes, and a typed affirmation. CSAT NA is no answer or another reply. Human connect CSAT is dated by the chat date. Opened, no response is inside Total Chats and in no other count.</p>
       <p>Human connect CSAT is sent only when the agent resolves the chat. When it was not sent, the reason is one of: Customer ended (the employer closed the last joined session), Agent didn't resolve (the chat was completed with no resolve, close, timeout, failure, or return to the bot), No agent, Still open, or Timed out. The cell is — when the question was sent.</p>
       <h3>Report drill-down</h3>
       <p class="muted">Review → Report, and the rows behind a report number. Export these rows uses these headers, with the full transcript: ${REPORT_DRILL_HEADERS.map(esc).join(', ')}.</p>

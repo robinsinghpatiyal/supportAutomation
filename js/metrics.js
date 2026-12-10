@@ -40,6 +40,8 @@ const G = {
   audit: 'Audit',
   inactive: 'Bot CSAT after inactivity',
   ack: 'Bot CSAT after acknowledgement',
+  botAsk: 'Asked by the bot',
+  botOther: 'Bot CSAT after another trigger',
   failed: 'Handshake failed working hrs Count',
   notSent: 'Human CSAT not sent',
 };
@@ -95,21 +97,21 @@ export const METRICS = Object.fromEntries([
   metric('handshake_requested', 'Handshake requested', 'The bot or the platform requested a human.', {
     section: G.overview, where: 'Overview',
   }),
-  metric('bot_csat_triggered', 'Total CSAT triggered for bot conversation', 'The platform CSAT was sent. Counts every chat where the employer responded and it was sent, not only Total Bot Resolved.', {
+  metric('bot_csat_triggered', 'Total CSAT triggered for bot conversation', 'The platform asked "Was your query resolved?" or the bot asked "Did this resolve your query?". Either question counts. A platform button wins over a typed reply. Counts every chat where the employer responded and a question was asked, not only Total Bot Resolved.', {
     section: G.botCsat, group: 'Bot CSAT', where: 'Reports, Overview',
-    identity: 'Total CSAT triggered for bot conversation = CSAT Yes + CSAT No + CSAT NA',
+    identity: 'Total CSAT triggered for bot conversation = CSAT Yes + CSAT No + CSAT NA. Total CSAT triggered = after inactivity + after acknowledgement + asked by the bot + after another trigger',
   }),
-  metric('bot_csat_yes', 'CSAT Yes', 'Platform CSAT answered Yes: clicked, typed yes, or a typed affirmation.', {
-    section: G.botCsat, group: 'Bot CSAT', where: 'Reports, Overview',
-  }),
-  metric('bot_csat_no', 'CSAT No', 'Platform CSAT answered No, clicked or typed. CSAT No passed to human Count is part of this number.', {
+  metric('bot_csat_yes', 'CSAT Yes', 'Either question answered Yes: a platform button, a typed yes, or a typed affirmation. A platform button wins over a typed reply.', {
     section: G.botCsat, group: 'Bot CSAT', where: 'Reports, Overview',
   }),
-  metric('bot_csat_no_to_human', 'CSAT No passed to human Count', 'Part of CSAT No: the employer said No, the platform passed the chat to a human and an agent joined.', {
+  metric('bot_csat_no', 'CSAT No', 'Either question answered No, by a platform button or typed. A platform button wins over a typed reply. CSAT No passed to human Count is part of this number.', {
+    section: G.botCsat, group: 'Bot CSAT', where: 'Reports, Overview',
+  }),
+  metric('bot_csat_no_to_human', 'CSAT No passed to human Count', 'Part of CSAT No. The employer said No to the platform question, the platform passed the chat to a human and an agent joined, or the employer said No to the bot\'s question and a handoff after that answer had an agent join.', {
     section: G.botCsat, group: 'Bot CSAT', where: 'Reports, Overview',
     identity: 'CSAT No passed to human Count ≤ CSAT No',
   }),
-  metric('bot_csat_na', 'CSAT NA', 'Platform CSAT was sent and there was no answer, or the employer typed something other than yes or no.', {
+  metric('bot_csat_na', 'CSAT NA', 'Either question was asked and there was no answer, or the employer typed something other than yes or no.', {
     section: G.botCsat, group: 'Bot CSAT', where: 'Reports, Overview',
   }),
   metric('unresolvedByBotPct', 'Unresolved by bot %', 'Chats the evaluator marked Not resolved ÷ chats.', {
@@ -173,6 +175,32 @@ export const METRICS = Object.fromEntries([
   }),
   metric('bot_csat_na_ack', 'CSAT NA', 'No answer, or another reply, on a platform CSAT sent after acknowledgement.', {
     section: G.ack, group: 'Bot CSAT after acknowledgement', where: 'Detailed metrics',
+  }),
+  metric('bot_csat_asked_by_bot', 'Total CSAT triggered for bot conversation, asked by the bot', 'The bot asked "Did this resolve your query?" and the platform did not ask its own question.', {
+    section: G.botAsk, group: 'Asked by the bot', where: 'Detailed metrics',
+    identity: 'Equals its CSAT Yes + CSAT No + CSAT NA',
+  }),
+  metric('bot_csat_yes_bot', 'CSAT Yes', 'Yes on the bot\'s own question, in a chat with no platform question.', {
+    section: G.botAsk, group: 'Asked by the bot', where: 'Detailed metrics',
+  }),
+  metric('bot_csat_no_bot', 'CSAT No', 'No on the bot\'s own question, in a chat with no platform question.', {
+    section: G.botAsk, group: 'Asked by the bot', where: 'Detailed metrics',
+  }),
+  metric('bot_csat_na_bot', 'CSAT NA', 'No answer, or another reply, on the bot\'s own question, in a chat with no platform question.', {
+    section: G.botAsk, group: 'Asked by the bot', where: 'Detailed metrics',
+  }),
+  metric('bot_csat_after_other', 'Total CSAT triggered for bot conversation after another trigger', 'The platform asked its question, and it was not after inactivity or after acknowledgement.', {
+    section: G.botOther, group: 'Bot CSAT after another trigger', where: 'Detailed metrics',
+    identity: 'Equals its CSAT Yes + CSAT No + CSAT NA',
+  }),
+  metric('bot_csat_yes_other', 'CSAT Yes', 'Yes on a platform question that was not after inactivity or acknowledgement.', {
+    section: G.botOther, group: 'Bot CSAT after another trigger', where: 'Detailed metrics',
+  }),
+  metric('bot_csat_no_other', 'CSAT No', 'No on a platform question that was not after inactivity or acknowledgement.', {
+    section: G.botOther, group: 'Bot CSAT after another trigger', where: 'Detailed metrics',
+  }),
+  metric('bot_csat_na_other', 'CSAT NA', 'No answer, or another reply, on a platform question that was not after inactivity or acknowledgement.', {
+    section: G.botOther, group: 'Bot CSAT after another trigger', where: 'Detailed metrics',
   }),
   metric('handshake_failed_wh_no_agent_in_hours', 'No agent picked up', 'Handshake failed working hrs Count where no agent picked up during support hours.', {
     section: G.failed, group: 'Handshake failed working hrs Count', where: 'Detailed metrics',

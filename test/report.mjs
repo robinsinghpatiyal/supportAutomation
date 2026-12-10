@@ -72,6 +72,7 @@ const convs = [
     botCsatState: 'yes',
     botCsatSource: 'typed',
     botCsatTypedText: 'helpful',
+    botCsatTrigger: 'after_ack',
     csatAsked: 1,
     agentCsatState: 'yes',
     agentCsatSource: 'button',
@@ -81,6 +82,7 @@ const convs = [
     inSupportHours: true,
     disposition: { happened: true, needed: 'employer_asked', requested: 'platform_csat_no', neededWhileClosed: false, notHappenedReason: null },
     botCsatState: 'no',
+    botCsatTrigger: 'timer',
     handoffRequests: [{ source: 'csat_no', happened: true, notHappenedReason: null }],
     csatAsked: 1,
     agentCsatState: 'no',
@@ -89,11 +91,12 @@ const convs = [
     id: 'csat-no-stay',
     inSupportHours: true,
     botCsatState: 'no',
+    botCsatTrigger: 'other',
     handoffRequests: [{ source: 'csat_no', happened: false, notHappenedReason: 'support_closed' }],
     disposition: { happened: false, needed: 'employer_asked', requested: 'platform_csat_no', neededWhileClosed: true, notHappenedReason: 'support_closed' },
   }),
-  chat({ id: 'csat-other', botCsatState: 'other' }),
-  chat({ id: 'csat-blank', botCsatState: 'no_answer' }),
+  chat({ id: 'csat-other', botCsatState: 'other', botCsatTrigger: 'bot_question' }),
+  chat({ id: 'csat-blank', botCsatState: 'no_answer', botCsatTrigger: 'bot_question' }),
   chat({ id: 'human-na', csatAsked: 2, agentCsatState: 'no_answer', disposition: { happened: true } }),
   chat({
     id: 'next-day',
@@ -221,6 +224,14 @@ assert.equal(
 assert.ok(!reportCellChats(identitySet, { hideTests: false }, { day: 'total', key: 'ooo_message_correct' }).some((c) => c.id === 'id-joined-later'));
 assert.ok(!reportCellChats(identitySet, { hideTests: false }, { day: 'total', key: 'handshake_needed_ooo' }).some((c) => c.id === 'id-joined-later'));
 assert.deepEqual(reportIdentityErrors(identity), []);
+assert.equal(
+  report.total.bot_csat_triggered,
+  report.total.bot_csat_after_inactivity
+    + report.total.bot_csat_after_ack
+    + report.total.bot_csat_asked_by_bot
+    + report.total.bot_csat_after_other,
+  'Total CSAT triggered = after inactivity + after acknowledgement + asked by the bot + after another trigger',
+);
 for (const key of REPORT_COUNT_KEYS) {
   const sum = report.days.reduce((total, d) => total + d[key], 0);
   assert.equal(sum, report.total[key], key);

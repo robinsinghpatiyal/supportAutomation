@@ -99,7 +99,17 @@ function humanize(s) {
 function triggerPhrase(trigger) {
   if (trigger === 'timer') return 'after inactivity';
   if (trigger === 'after_ack') return "after the employer's acknowledgement";
+  if (trigger === 'bot_question') return 'asked by the bot';
+  if (trigger === 'other') return 'after another trigger';
   return '';
+}
+
+export const BOT_OWN_CSAT_PHRASE = 'Asked by the bot: Did this resolve your query?';
+
+export function botCsatReviewTip(c) {
+  if (!c || c.botCsatAskedBy !== 'bot') return '';
+  if (c.botCsatSource === 'typed' && c.botCsatTypedText) return `${BOT_OWN_CSAT_PHRASE} "${c.botCsatTypedText}"`;
+  return BOT_OWN_CSAT_PHRASE;
 }
 
 function requestResultLabel(r) {
@@ -145,6 +155,21 @@ function notSentLabel(ev) {
 
 export function botCsatReason(c) {
   const closed = c.botCsatAfterClosed ? ' · after support was closed' : '';
+  if (c.botCsatAskedBy === 'bot') {
+    const phrase = BOT_OWN_CSAT_PHRASE;
+    if (c.botCsatState === 'yes' || c.botCsatState === 'no') {
+      if (c.botCsatSource === 'typed') return `${phrase} Typed "${clip(c.botCsatTypedText || '')}"${closed}`;
+      const yn = c.botCsatState === 'yes' ? 'Yes' : 'No';
+      return `${phrase} Clicked ${yn}${closed}`;
+    }
+    if (c.botCsatState === 'other') {
+      return `${phrase} Employer wrote something else: "${clip(c.botCsatTypedText || '')}"${closed}`;
+    }
+    const askedN = c.botCsatAsked || 0;
+    const times = askedN > 1 ? ` (asked ${askedN} times)` : '';
+    if (c.botCsatState === 'no_answer' || c.botCsatNoMessage) return `${phrase} No answer${times}${closed}`;
+    return `${phrase}${closed}`;
+  }
   const trig = triggerPhrase(c.botCsatTrigger);
   const after = trig ? ` ${trig}` : '';
   const askedN = c.botCsatAsked || 0;
