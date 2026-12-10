@@ -2,7 +2,8 @@ import { default as assert } from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { cleanTranscript } from '../js/exports.js';
+import { AUDIT_HEADERS, auditRows, cleanTranscript } from '../js/exports.js';
+import { mergeConversations, parseBlueMachinesExport } from '../js/data.js';
 import { agentSessions, OUTCOME_LABEL } from '../js/agents.js';
 import { runAudit } from '../js/audit.js';
 import { METRICS } from '../js/metrics.js';
@@ -300,6 +301,8 @@ assert.equal(drill.employer_number, '9811111111');
 assert.equal(drill.apna_employer_id, '77');
 assert.equal(drill.company_name, 'Rita Co');
 assert.equal(drill.entry_page, 'Plans');
+assert.equal(drill.employer_messages, 0);
+assert.equal(drill.bot_replies, 0);
 assert.equal(drill.handoff, 'Agent joined');
 assert.equal(drill.transcript, cleanTranscript(full));
 assert.match(drill.transcript, /Need a refund/);
@@ -329,6 +332,18 @@ assert.equal(sparse.bot_csat_response, '—');
 assert.equal(sparse.human_csat_triggered, 'Not Sent');
 assert.equal(sparse.human_csat_response, '—');
 assert.equal(sparse.handoff, 'BOT resolved');
+
+const fixturePath = join(dirname(fileURLToPath(import.meta.url)), 'fixtures', 'export-check.csv');
+const { conversations: fixtureChats } = mergeConversations([], parseBlueMachinesExport(readFileSync(fixturePath, 'utf8')));
+runAudit(fixtureChats, {});
+const fixtureAudit = auditRows(fixtureChats, {});
+const employerCol = AUDIT_HEADERS.indexOf('employer_messages');
+const repliesCol = AUDIT_HEADERS.indexOf('bot_replies');
+fixtureChats.forEach((c, i) => {
+  const row = reportDrillRow(c);
+  assert.equal(row.employer_messages, fixtureAudit[i + 1][employerCol], `${c.id} employer_messages`);
+  assert.equal(row.bot_replies, fixtureAudit[i + 1][repliesCol], `${c.id} bot_replies`);
+});
 
 const na = reportDrillRow(chat({ botCsatState: 'other', csatAsked: 1, agentCsatState: 'other' }));
 assert.equal(na.bot_csat_response, 'NA');

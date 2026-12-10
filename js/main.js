@@ -1355,6 +1355,8 @@ function renderReportListBody(rows) {
           <td>${esc(row.apna_employer_id)}</td>
           <td>${esc(row.company_name)}</td>
           <td>${esc(row.entry_page)}</td>
+          <td class="num">${esc(row.employer_messages)}</td>
+          <td class="num">${esc(row.bot_replies)}</td>
           <td class="handoff-cell">${reportHandoffChip(row.handoff)}</td>
           <td class="report-transcript">
             <span class="report-transcript-preview">${esc(transcriptPreview(row.transcript))}</span>
@@ -1906,6 +1908,8 @@ function renderRules() {
       <p class="muted">Review → Report, and the rows behind a report number. Export these rows uses these headers, with the full transcript: ${REPORT_DRILL_HEADERS.map(esc).join(', ')}.</p>
       <dl>
         <dt>Chat type</dt><dd>Working hours or Non Working hours, from the 9:00–19:00 IST chat-start clock.</dd>
+        <dt>employer_messages</dt><dd>Messages the employer typed in the bot chat. CSAT button clicks and messages to the agent are not counted.</dd>
+        <dt>bot_replies</dt><dd>Bot messages after the employer's first message (the welcome message is not counted).</dd>
         <dt>handoff</dt><dd>Agent joined; Handshake needed - OOO; Edge case (Handshake failure: the reason); Edge case (API failure) when a lookup failed (a system issue other than the handoff itself, or an evaluator lookup or session error — an AI model fallback alone is not a failure); Edge case (Unresolved by bot); otherwise BOT resolved.</dd>
         <dt>BOT CSAT Sent / Human CSAT Triggered</dt><dd>Sent or Not Sent.</dd>
         <dt>BOT CSAT response / Human CSAT Response</dt><dd>Yes, No, or NA when sent; — when not sent. A typed answer shows the typed text on hover.</dd>
