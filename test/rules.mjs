@@ -18,7 +18,7 @@ const { classifyTypedCsat, csatDisplay, matchesCsatFilter } = await import('../j
 const { summarize, METRICS, botQuality } = await import('../js/metrics.js');
 const { dashboardKpis, DASHBOARD_FIELDS, DASHBOARD_GROUPS, reportRows, reportIdentityErrors } = await import('../js/report.js');
 const { handoffRequests, outcomeLabel } = await import('../js/handoffs.js');
-const { agentCsatReason, cleanTranscript, displayPlatformLine, auditRows, AUDIT_HEADERS } = await import('../js/exports.js');
+const { agentCsatReason, cleanTranscript, displayPlatformLine, auditRows, AUDIT_HEADERS, botCsatReason, botCsatReviewTip } = await import('../js/exports.js');
 const {
   setReview, getReview, importReviews, auditorFields, matchesView, allReviews,
   REVIEW_RESULTS, REVIEW_OWNERS,
@@ -911,10 +911,79 @@ const ownCsatThenHandoff = v124({
     toolBlock(undefined, 2000),
   ],
 });
-assert.equal(ownCsatThenHandoff.botCsat, null);
+assert.equal(ownCsatThenHandoff.botCsat, 'no');
+assert.equal(ownCsatThenHandoff.botCsatState, 'no');
+assert.equal(ownCsatThenHandoff.botCsatSource, 'typed');
+assert.equal(ownCsatThenHandoff.botCsatAskedBy, 'bot');
+assert.equal(ownCsatThenHandoff.botCsatTrigger, 'bot_question');
+assert.equal(dashboardKpis([ownCsatThenHandoff]).bot_csat_no_to_human, 0);
 assert.equal(ownCsatThenHandoff.handoffRequests.length, 1);
 assert.equal(ownCsatThenHandoff.handoffRequests[0].afterOwnCsat, true);
 assert.equal(ownCsatThenHandoff.resolveAnswers[0].answer, 'no');
+
+const botOwnNoJoined = v124({
+  parts: [
+    'User: How do I post a job?',
+    'AI agent: Did this resolve your query?',
+    'User: No',
+    toolBlock('Request sent', 2000),
+  ],
+  humanTranscript: [
+    '[2026-12-05T06:02:00.000Z] agent_handoff.requested',
+    '[2026-12-05T06:02:03.000Z] agent_handoff.human_active',
+    '[2026-12-05T06:02:04.000Z] Priya (Agent): Hello, how can I help?',
+  ].join('\n'),
+});
+const botOwnNoKpis = dashboardKpis([botOwnNoJoined]);
+assert.equal(botOwnNoJoined.botCsatAskedBy, 'bot');
+assert.equal(botOwnNoJoined.botCsatTrigger, 'bot_question');
+assert.equal(botOwnNoJoined.botCsatState, 'no');
+assert.equal(botOwnNoJoined.botCsatSource, 'typed');
+assert.equal(botOwnNoKpis.bot_csat_triggered, 1);
+assert.equal(botOwnNoKpis.bot_csat_no, 1);
+assert.equal(botOwnNoKpis.bot_csat_no_to_human, 1);
+assert.equal(botOwnNoKpis.bot_csat_asked_by_bot, 1);
+assert.equal(botOwnNoKpis.bot_csat_no_bot, 1);
+assert.match(botCsatReason(botOwnNoJoined), /Asked by the bot: Did this resolve your query\?/);
+assert.match(botCsatReviewTip(botOwnNoJoined), /^Asked by the bot: Did this resolve your query\?/);
+
+const botOwnNoReply = v124({
+  parts: [
+    'User: How do I post a job?',
+    'AI agent: Open the Jobs tab and select Post a Job.',
+    'AI agent: Did this resolve your query?',
+  ],
+});
+const botOwnBlankKpis = dashboardKpis([botOwnNoReply]);
+assert.equal(botOwnNoReply.botCsatState, 'no_answer');
+assert.equal(botOwnNoReply.botCsatAskedBy, 'bot');
+assert.equal(botOwnNoReply.botCsatTrigger, 'bot_question');
+assert.equal(botOwnBlankKpis.bot_csat_triggered, 1);
+assert.equal(botOwnBlankKpis.bot_csat_na, 1);
+assert.equal(botOwnBlankKpis.bot_csat_yes, 0);
+assert.equal(botOwnBlankKpis.bot_csat_no, 0);
+assert.equal(botOwnBlankKpis.bot_csat_na_bot, 1);
+assert.match(botCsatReason(botOwnNoReply), /^Asked by the bot: Did this resolve your query\?/);
+
+const bothQuestionsYes = v124({
+  parts: [
+    'User: How many credits do I have?',
+    'AI agent: You have 10 job posting credits.',
+    'AI agent: Did this resolve your query?',
+    'AI agent: Was your query resolved?',
+    'User: CSAT question asked: Was your query resolved?',
+    'User: Yes',
+    'User: CSAT answered: YES (POSITIVE)',
+  ],
+});
+assert.equal(bothQuestionsYes.botCsat, 'yes');
+assert.equal(bothQuestionsYes.botCsatState, 'yes');
+assert.equal(bothQuestionsYes.botCsatSource, 'button');
+assert.equal(bothQuestionsYes.botCsatAskedBy, 'platform');
+assert.equal(bothQuestionsYes.botCsatTrigger, 'other');
+assert.equal(dashboardKpis([bothQuestionsYes]).bot_csat_yes, 1);
+assert.equal(dashboardKpis([bothQuestionsYes]).bot_csat_yes_other, 1);
+assert.equal(dashboardKpis([bothQuestionsYes]).bot_csat_asked_by_bot, 0);
 
 const csatNotSentEarlier = v124({
   parts: [
@@ -1025,7 +1094,10 @@ assert.deepEqual(reportIdentityErrors(dash), []);
 for (const day of dash.days) assert.deepEqual(reportIdentityErrors(day), []);
 assert.equal(dash.typed_chats, dashChats.filter((c) => c.engaged).length);
 assert.equal(dash.ooo_chats, 1);
-assert.equal(dash.bot_csat_yes_inactive + dash.bot_csat_yes_ack, dash.bot_csat_yes);
+assert.equal(
+  dash.bot_csat_yes_inactive + dash.bot_csat_yes_ack + dash.bot_csat_yes_bot + dash.bot_csat_yes_other,
+  dash.bot_csat_yes,
+);
 assert.ok(DASHBOARD_FIELDS.every((f) => METRICS[f.key] && f.header));
 assert.ok(DASHBOARD_GROUPS.every((g) => g.keys.every((key) => DASHBOARD_FIELDS.some((f) => f.key === key))));
 
@@ -2022,6 +2094,10 @@ assert.equal(METRICS.bot_csat_yes_inactive.group, 'Bot CSAT after inactivity');
 assert.equal(METRICS.bot_csat_yes_ack.label, 'CSAT Yes');
 assert.equal(METRICS.bot_csat_after_ack.label, 'Total CSAT triggered for bot conversation after acknowledgement');
 assert.equal(DASHBOARD_GROUPS.find((g) => g.id === 'bot_ack').title, 'Total CSAT triggered for bot conversation after acknowledgement');
+assert.equal(DASHBOARD_GROUPS.find((g) => g.id === 'bot_question').title, 'Total CSAT triggered for bot conversation, asked by the bot');
+assert.equal(DASHBOARD_GROUPS.find((g) => g.id === 'bot_other').title, 'Total CSAT triggered for bot conversation after another trigger');
+assert.equal(METRICS.bot_csat_asked_by_bot.label, 'Total CSAT triggered for bot conversation, asked by the bot');
+assert.equal(METRICS.bot_csat_after_other.label, 'Total CSAT triggered for bot conversation after another trigger');
 assert.equal(DASHBOARD_FIELDS.find((f) => f.key === 'bot_csat_yes_ack').header, 'Bot CSAT after acknowledgement · CSAT Yes');
 assert.match(METRICS.medianChatLength.help, /BlueMachines duration; includes waiting for an agent and idle time/);
 assert.equal(METRICS.inAuditQueue.base, 'of chats where the employer responded');
