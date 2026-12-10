@@ -322,9 +322,11 @@ function istClock(iso) {
 
 function dropPlatform(m) {
   if (m.kind === 'csat_asked' || m.kind === 'csat_answer' || m.kind === 'csat_thanks') return true;
+  if (m.kind === 'csat_followup_asked' || m.kind === 'csat_followup_answer') return true;
   if (m.kind === 'inactivity_timer') return true;
   const text = m.text || '';
   if (PLATFORM_LINES.csatAsked.test(text) || PLATFORM_LINES.csatAnswered.test(text)) return true;
+  if (PLATFORM_LINES.csatFollowupAsked.test(text) || PLATFORM_LINES.csatFollowupAnswered.test(text)) return true;
   if (PLATFORM_LINES.inactivityTimer.test(text) && !PLATFORM_LINES.csatNotSent.test(text)) return true;
   if (PLATFORM_LINES.csatThanks.test(text)) return true;
   return false;
@@ -335,6 +337,15 @@ function platformLine(m, c) {
   if (m.kind === 'csat_question' || PLATFORM_LINES.csatQuestion.test(text)) {
     const when = triggerPhrase(c.botCsatTrigger);
     return `[Platform asked: Was your query resolved?${when ? ` (${when})` : ''}]`;
+  }
+  if (m.kind === 'csat_followup_question' || PLATFORM_LINES.csatFollowupQuestion.test(text)) {
+    const shown = PLATFORM_LINES.csatFollowupQuestion.test(text)
+      ? 'Do you want to connect with human agent?'
+      : clip(stripHtml(text).split('\n')[0], 80);
+    return `[Platform asked: ${shown}]`;
+  }
+  if (m.kind === 'csat_followup_click') {
+    return /^\s*yes\s*$/i.test(text) ? '[Employer clicked Yes]' : '[Employer clicked No]';
   }
   if (m.kind === 'csat_click' || (m.kind === 'csat_answer' && PLATFORM_LINES.csatClick.test(text))) {
     const yes = /^\s*yes\s*$/i.test(text) || m.answer === 'yes';
@@ -366,7 +377,8 @@ function platformLine(m, c) {
 }
 
 const PLATFORM_SHOW = new Set([
-  'csat_question', 'csat_click', 'inactivity_message', 'idle_timeout', 'csat_not_sent', 'closed_after_csat',
+  'csat_question', 'csat_click', 'csat_followup_question', 'csat_followup_click',
+  'inactivity_message', 'idle_timeout', 'csat_not_sent', 'closed_after_csat',
   'agent_handback', 'dr_fallback', 'platform_note',
 ]);
 

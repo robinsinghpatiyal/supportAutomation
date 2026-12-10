@@ -8,7 +8,7 @@ import {
   FAILURE_TAG_LABEL, plainLabel,
 } from './config.js';
 import { onOrAfter } from './versions.js';
-import { buildDisposition } from './handoffs.js';
+import { buildDisposition, followupForAnswer } from './handoffs.js';
 
 const escapeRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 function termRegex(terms) {
@@ -351,9 +351,16 @@ const RULES = {
       const nos = (c.platformEvents || []).filter((e) => e.kind === 'csat_answer' && e.answer === 'no');
       if (!nos.length) return null;
       nos.forEach((ev) => {
+        const follow = followupForAnswer(c, ev.index);
+        const prefix = 'Employer answered No to the platform\'s "Was your query resolved?".';
+        if (follow && follow.answer !== 'yes') {
+          reasons.push(follow.answer === 'no'
+            ? `${prefix} The employer declined a human agent.`
+            : `${prefix} The employer did not answer the follow-up about a human agent.`);
+          return;
+        }
         const req = (c.handoffRequests || []).find((r) => r.source === 'csat_no' && r.messageIndex === ev.index)
           || (c.handoffRequests || []).find((r) => r.source === 'csat_no');
-        const prefix = 'Employer answered No to the platform\'s "Was your query resolved?".';
         if (!req) {
           alert ||= 'Not passed to support';
           reasons.push(`${prefix} Not passed to support.`);

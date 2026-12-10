@@ -145,10 +145,15 @@ export const RULES_LIVE_FROM = {
 
 // BlueMachines platform events written into the bot transcript as User: or AI agent: lines.
 export const PLATFORM_LINES = {
-  employerSide: /^(Inactivity timer:|CSAT question asked:|CSAT answered:|Chat idle timeout|Idle timeout\b|Session (ended|timed out))/i,
+  employerSide: /^(Inactivity timer:|CSAT question asked:|CSAT answered:|CSAT follow-up asked:|CSAT follow-up answered:|Chat idle timeout|Idle timeout\b|Session (ended|timed out))/i,
   // BlueMachines' own reply to a CSAT "No" is written as a bot line; the platform makes that handoff itself.
-  botSide: /^(Are you still there\?|Was your query resolved\?\s*$|Thanks for your feedback!\s*$|Sorry about that\. Let me connect you with our support team\.\s*$)/i,
+  // The follow-up question is also a platform line. "CSAT follow-up asked:" is the authority for any wording.
+  botSide: /^(Are you still there\?|Was your query resolved\?\s*$|Thanks for your feedback!\s*$|Sorry about that\. Let me connect you with our support team\.\s*$|Sorry to hear that\. Do you want to connect with human agent\?)/i,
   csatNoReply: /^Sorry about that\. Let me connect you with our support team\.\s*$/i,
+  csatFollowupAsked: /^CSAT follow-up asked:/i,
+  csatFollowupAnswered: /^CSAT follow-up answered:\s*(yes|no)/i,
+  csatFollowupQuestion: /^Sorry to hear that\. Do you want to connect with human agent\?/i,
+  openChat: /open support conversation|open conversation elsewhere|already have an open (support )?conversation/i,
   closedAfterCsat: /^Human support is closed right now and reopens at/i,
   csatClick: /^\s*(yes|no)\s*$/i,
   inactivityTimer: /^Inactivity timer:/i,
@@ -264,6 +269,7 @@ export const NOT_HAPPENED_LABEL = {
   freshchat_failed: 'Freshchat failed',
   closed_before_agent: 'Chat closed before an agent joined',
   notice_not_accepted: 'Handoff notice not accepted',
+  open_chat: 'Employer already has an open chat',
   still_waiting: 'Still waiting at export',
   needed_not_requested: 'Needed, but the bot didn\'t request it',
   said_connecting_only: 'Bot said \'connecting\' but didn\'t request it',
@@ -276,6 +282,7 @@ export const NOT_HAPPENED_CHIP = {
   freshchat_failed: 'Freshchat failed',
   closed_before_agent: 'Closed before agent',
   notice_not_accepted: 'Notice not accepted',
+  open_chat: 'Employer already has an open chat',
   still_waiting: 'Still waiting',
   needed_not_requested: 'Needed, not requested',
   said_connecting_only: 'Said \'connecting\' only',
@@ -295,6 +302,7 @@ export const OUTCOME_DISPLAY = [
 export const TRIGGER_LABEL = {
   asked_for_person: 'Employer asked for a person',
   csat_no: 'Said No to \'Was your query resolved?\'',
+  csat_followup_yes: 'Said Yes to \'Do you want to connect with human agent?\'',
   anger: 'Anger or threat',
   bot_no_answer: 'Bot couldn\'t answer',
   answer_not_help: 'Answer didn\'t help',

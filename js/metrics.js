@@ -42,6 +42,7 @@ const G = {
   ack: 'Bot CSAT after acknowledgement',
   botAsk: 'Asked by the bot',
   botOther: 'Bot CSAT after another trigger',
+  followup: 'CSAT No follow-up',
   failed: 'Handshake failed working hrs Count',
   notSent: 'Human CSAT not sent',
   ended: 'Chat end reason',
@@ -54,7 +55,7 @@ export const METRICS = Object.fromEntries([
   metric('total_chats', 'Total Chats', 'Every chat in the range, including chats where the employer never responded.', {
     section: G.volume, where: 'Reports', identity: 'Total Chats = Chats where employer responded + Opened, no response',
   }),
-  metric('typed_chats', 'Chats where employer responded', 'The employer typed at least one message or clicked a CSAT button.', {
+  metric('typed_chats', 'Chats where employer responded', 'The employer typed at least one message, or clicked a CSAT or follow-up button.', {
     section: G.volume, where: 'Reports, Overview',
     identity: 'Chats where employer responded = Total Bot Resolved + No. of Handshake done working hrs = OOO chat count + Working hours chat count',
   }),
@@ -108,7 +109,7 @@ export const METRICS = Object.fromEntries([
   metric('bot_csat_no', 'CSAT No', 'Either question answered No, by a platform button or typed. A platform button wins over a typed reply. CSAT No passed to human Count is part of this number.', {
     section: G.botCsat, group: 'Bot CSAT', where: 'Reports, Overview',
   }),
-  metric('bot_csat_no_to_human', 'CSAT No passed to human Count', 'Part of CSAT No. The employer said No to the platform question, the platform passed the chat to a human and an agent joined, or the employer said No to the bot\'s question and a handoff after that answer had an agent join.', {
+  metric('bot_csat_no_to_human', 'CSAT No passed to human Count', 'Part of CSAT No. In the new flow the employer said Yes to the follow-up and an agent joined. In the older flow the platform passed the chat to a human and an agent joined. A No to the bot\'s own question also counts when a handoff after that answer had an agent join.', {
     section: G.botCsat, group: 'Bot CSAT', where: 'Reports, Overview',
     identity: 'CSAT No passed to human Count ≤ CSAT No',
   }),
@@ -211,6 +212,19 @@ export const METRICS = Object.fromEntries([
   metric('bot_csat_na_other', 'CSAT NA', 'No answer, or another reply, on a platform question that was not after inactivity or acknowledgement.', {
     section: G.botOther, group: 'Bot CSAT after another trigger', where: 'Detailed metrics',
   }),
+  metric('csat_followup_yes', 'Yes', 'The employer said Yes to the follow-up after a CSAT No.', {
+    section: G.followup, group: 'CSAT No follow-up', where: 'Detailed metrics',
+    identity: 'Yes + No + No answer = new-flow CSAT No chats',
+  }),
+  metric('csat_followup_no', 'No', 'The employer said No to the follow-up after a CSAT No, so a human was not needed.', {
+    section: G.followup, group: 'CSAT No follow-up', where: 'Detailed metrics',
+  }),
+  metric('csat_followup_na', 'No answer', 'The follow-up after a CSAT No was asked and the employer did not answer, so a human was not needed.', {
+    section: G.followup, group: 'CSAT No follow-up', where: 'Detailed metrics',
+  }),
+  metric('csat_no_new_flow', 'New-flow CSAT No', 'CSAT No chats that used the follow-up question. Yes + No + No answer.', {
+    section: G.followup, group: 'CSAT No follow-up', where: 'Detailed metrics',
+  }),
   metric('handshake_failed_wh_no_agent_in_hours', 'No agent picked up', 'Handshake failed working hrs Count where no agent picked up during support hours.', {
     section: G.failed, group: 'Handshake failed working hrs Count', where: 'Detailed metrics',
   }),
@@ -221,6 +235,9 @@ export const METRICS = Object.fromEntries([
     section: G.failed, group: 'Handshake failed working hrs Count', where: 'Detailed metrics',
   }),
   metric('handshake_failed_wh_notice_not_accepted', 'Notice not accepted', 'Handshake failed working hrs Count where the handoff notice was not accepted.', {
+    section: G.failed, group: 'Handshake failed working hrs Count', where: 'Detailed metrics',
+  }),
+  metric('handshake_failed_wh_open_chat', 'Employer already has an open chat', 'Handshake failed working hrs Count where the employer already had an open chat elsewhere, so no agent joined.', {
     section: G.failed, group: 'Handshake failed working hrs Count', where: 'Detailed metrics',
   }),
   metric('handshake_failed_wh_needed_not_requested', "Bot didn't request", 'Handshake failed working hrs Count where a person was needed and the bot did not request one.', {
