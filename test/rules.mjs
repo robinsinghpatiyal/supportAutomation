@@ -12,11 +12,12 @@ const {
   ANSWER_NO, TEST_USER_IDS, BOT_LINES, EVALUATOR_TAGS, EVALUATOR_INTENTS,
   FAILURE_TAG_LABEL, INTENT_LABEL, EVALUATOR_CHECK_LABEL, CATEGORIES,
   lookupLabel, LANGUAGE_LABEL, plainLabel, plainEvaluatorText, ATTACHMENT_ONLY, END_REASON_LABEL,
+  TRIGGER_LABEL, NOT_HAPPENED_LABEL,
 } = await import('../js/config.js');
 const { agentSummary, csatCounts, csatDaily, csatShareLabel } = await import('../js/agents.js');
 const { classifyTypedCsat, csatDisplay, matchesCsatFilter } = await import('../js/csat.js');
 const { summarize, METRICS, botQuality } = await import('../js/metrics.js');
-const { dashboardKpis, DASHBOARD_FIELDS, DASHBOARD_GROUPS, reportRows, reportIdentityErrors } = await import('../js/report.js');
+const { dashboardKpis, DASHBOARD_FIELDS, DASHBOARD_GROUPS, reportRows, reportIdentityErrors, reportCategory } = await import('../js/report.js');
 const { handoffRequests, outcomeLabel } = await import('../js/handoffs.js');
 const { agentCsatReason, cleanTranscript, displayPlatformLine, auditRows, AUDIT_HEADERS, botCsatReason, botCsatReviewTip } = await import('../js/exports.js');
 const {
@@ -2366,6 +2367,108 @@ assert.deepEqual(endAudit.slice(1).map((row) => row[endCol]), [
   'Idle timeout',
   'No end signal',
 ]);
+
+// CSAT No follow-up (10 Dec). Yes hands off. No and no answer do not. The older Sorry line is unchanged.
+const followupLines = (answer) => [
+  'AI agent: Sorry to hear that. Do you want to connect with human agent?',
+  'User: CSAT follow-up asked: Sorry to hear that. Do you want to connect with human agent?',
+  ...(answer ? [`User: ${answer}`, `User: CSAT follow-up answered: ${answer.toUpperCase()}`] : []),
+];
+const followupBase = [
+  'User: How do I post a job?',
+  'AI agent: Open the Jobs tab and select Post a Job.',
+  'User: ok',
+  csatBlock(),
+  'AI agent: Was your query resolved?',
+  'User: CSAT question asked: Was your query resolved?',
+  'User: No',
+  'User: CSAT answered: NO (NEGATIVE)',
+];
+const followYesAgent = v124({
+  parts: [...followupBase, ...followupLines('Yes')],
+  humanTranscript: [
+    '[2026-12-05T06:02:00.000Z] agent_handoff.requested',
+    '[2026-12-05T06:02:03.000Z] agent_handoff.human_active',
+    '[2026-12-05T06:02:04.000Z] Priya (Agent): Hello, how can I help?',
+  ].join('\n'),
+});
+const followYesOpen = v124({
+  parts: [
+    ...followupBase,
+    ...followupLines('Yes'),
+    'AI agent: You already have an open support conversation from another chat. Please continue there, or try again once it has been resolved.',
+  ],
+});
+const followNo = v124({
+  parts: [...followupBase, ...followupLines('No'), 'AI agent: Thanks for your feedback!'],
+});
+const followSilent = v124({
+  parts: [
+    'User: How do I post a job?',
+    'AI agent: Open the Jobs tab and select Post a Job.',
+    'User: ok',
+    csatBlock(),
+    'AI agent: Was your query resolved?',
+    'User: CSAT question asked: Was your query resolved?',
+    'User: No',
+    'User: CSAT answered: NO (NEGATIVE)',
+    'AI agent: Shall I connect you to someone?',
+    'User: CSAT follow-up asked: Shall I connect you to someone?',
+    'User: Inactivity timer: INACTIVITY_MESSAGE after 180s of silence',
+  ],
+});
+const followReasons = (chat) => Object.values(chat.audit || {}).flatMap((item) => (item && item.reasons) || []).join(' ');
+const followYesReq = followYesAgent.handoffRequests.find((r) => r.trigger === 'csat_followup_yes');
+assert.ok(followYesReq);
+assert.equal(followYesReq.source, 'csat_no');
+assert.equal(followYesReq.result, 'agent_joined');
+assert.equal(TRIGGER_LABEL[followYesReq.trigger], 'Said Yes to \'Do you want to connect with human agent?\'');
+assert.equal(followYesAgent.csatFollowup, 'yes');
+assert.equal(followYesAgent.userMessages, 2);
+assert.equal(followYesAgent.botReplies, 1);
+assert.equal(followYesAgent.messages.some((m) => m.kind === 'csat_followup_question' && m.speaker === 'Platform'), true);
+assert.equal(followYesAgent.messages.some((m) => m.kind === 'csat_followup_click'), true);
+assert.doesNotMatch(followReasons(followYesAgent), /CSAT follow-up|Sorry to hear that/);
+assert.equal(dashboardKpis([followYesAgent]).bot_csat_no_to_human, 1);
+
+const openReq = followYesOpen.handoffRequests.find((r) => r.trigger === 'csat_followup_yes');
+assert.ok(openReq);
+assert.equal(openReq.happened, false);
+assert.equal(openReq.notHappenedReason, 'open_chat');
+assert.equal(NOT_HAPPENED_LABEL[followYesOpen.disposition.notHappenedReason], 'Employer already has an open chat');
+assert.notEqual(followYesOpen.disposition.notHappenedReason, 'other');
+assert.equal(dashboardKpis([followYesOpen]).bot_csat_no_to_human, 0);
+assert.equal(followYesOpen.csatFollowup, 'yes');
+
+assert.equal(followNo.handoffRequests.some((r) => r.source === 'csat_no'), false);
+assert.equal(followNo.disposition.needed, 'not_needed');
+assert.equal(followNo.disposition.requested, 'not_needed');
+assert.equal(followNo.csatFollowup, 'no');
+assert.equal(followNo.userMessages, 2);
+assert.equal(followNo.botReplies, 1);
+assert.equal(reportCategory(followNo), 'BOT resolved');
+assert.equal(dashboardKpis([followNo]).handshake_needed_or_requested, 0);
+assert.equal(dashboardKpis([followNo]).handshake_failed_wh, 0);
+assert.doesNotMatch(followReasons(followNo), /No reply after|CSAT follow-up|Not passed to support/);
+
+assert.equal(followSilent.messages.find((m) => /Shall I connect/.test(m.text)).kind, 'csat_followup_question');
+assert.equal(followSilent.handoffRequests.some((r) => r.source === 'csat_no'), false);
+assert.equal(followSilent.disposition.needed, 'not_needed');
+assert.equal(followSilent.csatFollowup, 'na');
+assert.equal(followSilent.botReplies, 1);
+assert.doesNotMatch(followReasons(followSilent), /CSAT follow-up|Shall I connect/);
+
+assert.equal(csatNoReply.csatFollowup, null);
+assert.equal(csatNoReply.handoffRequests[0].trigger, 'csat_no');
+assert.equal(TRIGGER_LABEL.csat_no, 'Said No to \'Was your query resolved?\'');
+
+const followKpis = dashboardKpis([followYesAgent, followYesOpen, followNo, followSilent, csatNoReply]);
+assert.equal(followKpis.csat_followup_yes, 2);
+assert.equal(followKpis.csat_followup_no, 1);
+assert.equal(followKpis.csat_followup_na, 1);
+assert.equal(followKpis.csat_no_new_flow, 4);
+assert.deepEqual(reportIdentityErrors(followKpis), []);
+assert.equal(DASHBOARD_GROUPS.find((g) => g.id === 'csat_followup').title, 'CSAT No follow-up');
 
 const reportTest = spawnSync(process.execPath, [
   join(dirname(fileURLToPath(import.meta.url)), 'report.mjs'),

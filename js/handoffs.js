@@ -14,6 +14,7 @@ export function classifyToolResult(output) {
   if (/closed right now|reopens at/i.test(text)) return 'closed';
   if (/could not be reached/i.test(text)) return 'no_agent';
   if (/temporarily unavailable/i.test(text)) return 'failed';
+  if (PLATFORM_LINES.openChat.test(text)) return 'open_chat';
   // Non-empty tool text that is not closed/failed/unreachable still means the request was sent.
   return 'sent';
 }
@@ -25,6 +26,7 @@ function toolResultOf(calls) {
   if (results.includes('closed')) return 'closed';
   if (results.includes('no_agent')) return 'no_agent';
   if (results.includes('failed')) return 'failed';
+  if (results.includes('open_chat')) return 'open_chat';
   if (results.includes('sent')) return 'sent';
   return 'other';
 }
@@ -285,7 +287,8 @@ function resolveTopic(c, req, evalReq) {
   if (fromConv) return { topic: topicLabel(fromConv), source: 'conversation' };
   const fromIntent = INTENT_TO_TOPIC[String(c.primaryIntent || '').toLowerCase()];
   if (fromIntent) return { topic: topicLabel(fromIntent), source: 'intent' };
-  const unstated = req.trigger === 'asked_for_person' || req.trigger === 'csat_no' || req.trigger === 'anger';
+  const unstated = req.trigger === 'asked_for_person' || req.trigger === 'csat_no'
+    || req.trigger === 'csat_followup_yes' || req.trigger === 'anger';
   return { topic: unstated ? 'Not stated' : 'Other', source: 'none' };
 }
 
@@ -329,6 +332,7 @@ const NOT_HAPPENED_FROM_RESULT = {
   freshchat_failed: 'freshchat_failed',
   employer_left: 'closed_before_agent',
   not_sent: 'notice_not_accepted',
+  open_chat: 'open_chat',
   waiting: 'still_waiting',
   other: 'other',
 };
@@ -367,6 +371,7 @@ function resultOf(toolResult, session) {
   if (toolResult === 'closed') return 'support_closed';
   if (toolResult === 'failed') return 'freshchat_failed';
   if (toolResult === 'no_agent') return 'no_agent';
+  if (toolResult === 'open_chat') return 'open_chat';
   if (toolResult === 'other') return 'other';
   if (toolResult === 'sent' || toolResult === null) {
     if (session) {
@@ -417,25 +422,70 @@ function botRequestsFromTurns(c) {
   return out;
 }
 
+// The follow-up that belongs to one platform CSAT answer. Null when this No used the older
+// "Sorry about that. Let me connect you..." path, which has no follow-up lines.
+export function followupForAnswer(c, fromIndex) {
+  const events = c.platformEvents || [];
+  const nextQ = events.find((e) => e.kind === 'csat_asked' && e.index > fromIndex);
+  const limit = nextQ ? nextQ.index : Infinity;
+  const asked = events.find((e) => e.kind === 'csat_followup_asked' && e.index > fromIndex && e.index < limit);
+  if (!asked) return null;
+  const answer = events.find((e) => e.kind === 'csat_followup_answer' && e.index > asked.index && e.index < limit);
+  return {
+    askedIndex: asked.index,
+    answer: answer ? answer.answer : null,
+    answerIndex: answer ? answer.index : null,
+  };
+}
+
+function chatHasOpenConversation(c) {
+  const inMessages = (c.messages || []).some((m) => PLATFORM_LINES.openChat.test(m.text || ''));
+  const inCalls = (c.toolCalls || []).some((call) => PLATFORM_LINES.openChat.test(call.output || ''));
+  return inMessages || inCalls;
+}
+
+function closedAfter(c, from, until) {
+  return (c.platformEvents || []).some((e) => e.kind === 'closed_after_csat' && e.index > from && e.index < until)
+    || (c.messages || []).slice(from + 1, until).some((m) => {
+      if (m.speaker !== 'Bot' && m.speaker !== 'Platform') return false;
+      const text = m.text || '';
+      return PLATFORM_LINES.closedAfterCsat.test(text) || BOT_LINES.supportClosed.test(text);
+    });
+}
+
 function csatNoRequests(c) {
   const out = [];
   for (const ev of c.platformEvents || []) {
     if (ev.kind !== 'csat_answer' || ev.answer !== 'no') continue;
+    const follow = followupForAnswer(c, ev.index);
+    if (follow) {
+      // New flow: only Yes is a handoff. No, and no answer, decline the handoff.
+      if (follow.answer !== 'yes' || !Number.isInteger(follow.answerIndex)) continue;
+      const until = nextEmployerIndex(c.messages, follow.answerIndex);
+      const hasCall = (c.toolCalls || []).some((call) => call.tool === 'agent_handoff'
+        && call.messageIndex >= follow.answerIndex && call.messageIndex < until);
+      if (hasCall) continue;
+      const closed = closedAfter(c, follow.answerIndex, until);
+      out.push({
+        messageIndex: follow.answerIndex,
+        source: 'csat_no',
+        followupYes: true,
+        openChat: !closed && chatHasOpenConversation(c),
+        calls: [],
+        toolResult: closed ? 'closed' : 'sent',
+        latencyMs: null,
+      });
+      continue;
+    }
     const until = nextEmployerIndex(c.messages, ev.index);
     const hasCall = (c.toolCalls || []).some((call) => call.tool === 'agent_handoff'
       && call.messageIndex >= ev.index && call.messageIndex < until);
     if (hasCall) continue;
-    const closed = (c.platformEvents || []).some((e) => e.kind === 'closed_after_csat' && e.index > ev.index && e.index < until)
-      || (c.messages || []).slice(ev.index + 1, until).some((m) => {
-        if (m.speaker !== 'Bot' && m.speaker !== 'Platform') return false;
-        const text = m.text || '';
-        return PLATFORM_LINES.closedAfterCsat.test(text) || BOT_LINES.supportClosed.test(text);
-      });
     out.push({
       messageIndex: ev.index,
       source: 'csat_no',
       calls: [],
-      toolResult: closed ? 'closed' : 'sent',
+      toolResult: closedAfter(c, ev.index, until) ? 'closed' : 'sent',
       latencyMs: null,
     });
   }
@@ -522,7 +572,10 @@ function finishRequest(c, raw, session, no, prior = []) {
   if (evalReq && evalReq.after_own_csat) req.afterOwnCsat = true;
   req.reason = reasonFor(c, req, prior);
   req.reasonLabel = (HANDOFF_REASONS.find((r) => r.key === req.reason) || {}).label || req.reason;
-  req.trigger = TRIGGER_FROM_REASON[req.reason] || 'bot_rule';
+  if (raw.openChat && !sessionAgentJoined(session) && (req.result === 'not_sent' || req.result === 'other')) {
+    req.result = 'open_chat';
+  }
+  req.trigger = raw.followupYes ? 'csat_followup_yes' : (TRIGGER_FROM_REASON[req.reason] || 'bot_rule');
   const topic = resolveTopic(c, req, evalReq);
   req.topic = topic.topic;
   req.topicSource = topic.source;
@@ -658,9 +711,37 @@ function worstOoo(values) {
   return OOO_WORST.find((k) => set.has(k)) || null;
 }
 
+// A declined follow-up (No, or no answer) is not a missed handoff. Tags on that question stay out of Needed.
+function declineBoundary(c) {
+  const events = c.platformEvents || [];
+  const nos = events.filter((e) => e.kind === 'csat_answer' && e.answer === 'no');
+  let boundary = null;
+  for (const ev of nos) {
+    const follow = followupForAnswer(c, ev.index);
+    if (!follow) continue;
+    if (follow.answer === 'yes') return null;
+    if (boundary === null || follow.askedIndex < boundary) boundary = follow.askedIndex;
+  }
+  return boundary;
+}
+
+function turnIndex(c, turnNo) {
+  const turn = (c.turns || []).find((item) => item.no === turnNo);
+  if (!turn) return -1;
+  return messageIndexForTurn(c, turn);
+}
+
 export function buildDisposition(c) {
   const reqs = c.handoffRequests || [];
-  const missedTurns = missedTurnsOf(c);
+  const boundary = declineBoundary(c);
+  let missedTurns = missedTurnsOf(c);
+  if (boundary !== null) {
+    missedTurns = missedTurns.filter((turn) => {
+      if (turn.turn == null) return true;
+      const idx = turnIndex(c, turn.turn);
+      return idx < 0 || idx < boundary;
+    });
+  }
   const saidOnly = saidOnlyOf(c);
   let requested;
   if (reqs.some((r) => r.source === 'bot')) requested = 'bot';
@@ -672,7 +753,7 @@ export function buildDisposition(c) {
 
   const agentRequestCat = !c.hasEval && !!(c.audit && c.audit.agent_request);
   let needed;
-  if (reqs.some((r) => r.trigger === 'asked_for_person' || r.trigger === 'csat_no') || agentRequestCat) {
+  if (reqs.some((r) => r.trigger === 'asked_for_person' || r.trigger === 'csat_no' || r.trigger === 'csat_followup_yes') || agentRequestCat) {
     needed = 'employer_asked';
   } else if (reqs.some((r) => r.needed) || missedTurns.length || saidOnly) {
     needed = 'rule_required';

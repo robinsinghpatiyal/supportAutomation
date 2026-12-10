@@ -10,7 +10,7 @@
 import { BOT_LINES, TEST_CONVERSATION_PATTERNS, TEST_USER_IDS, ANSWER_NO, ANSWER_YES, SUPPORT_HOURS_IST, PLATFORM_LINES, END_REASON_LABEL, plainEvaluatorText } from './config.js';
 import { parseCSV } from './csv.js';
 import { agentSessions, chatCsat, chatCsatSource, chatCsatState, chatCsatTypedText } from './agents.js';
-import { handoffRequests, deriveHandoffStatus } from './handoffs.js';
+import { handoffRequests, deriveHandoffStatus, followupForAnswer } from './handoffs.js';
 import { classifyTypedCsat } from './csat.js';
 
 const ANSWER = { yes: ANSWER_YES, no: ANSWER_NO };
@@ -483,6 +483,10 @@ function origSpeakerFromText(text) {
 function platformKindFromText(text) {
   const csatNot = String(text || '').match(PLATFORM_LINES.csatNotSent);
   if (csatNot) return { kind: 'csat_not_sent', reason: csatNot[1] };
+  const followAnswered = String(text || '').match(PLATFORM_LINES.csatFollowupAnswered);
+  if (followAnswered) return { kind: 'csat_followup_answer', answer: followAnswered[1].toLowerCase() === 'yes' ? 'yes' : 'no' };
+  if (PLATFORM_LINES.csatFollowupAsked.test(text)) return { kind: 'csat_followup_asked' };
+  if (PLATFORM_LINES.csatFollowupQuestion.test(text)) return { kind: 'csat_followup_question' };
   const answered = String(text || '').match(PLATFORM_LINES.csatAnswered);
   if (answered) return { kind: 'csat_answer', answer: answered[1].toLowerCase() === 'yes' ? 'yes' : 'no' };
   if (PLATFORM_LINES.csatAsked.test(text)) return { kind: 'csat_asked' };
@@ -570,11 +574,22 @@ export function markPlatform(messages) {
       setPlatform(m, platformKindFromText(m.text));
     }
   }
+  // "CSAT follow-up asked:" names the platform question, whatever the bot line said.
+  for (let i = 0; i < messages.length; i++) {
+    const m = messages[i];
+    if (m.kind !== 'csat_followup_asked') continue;
+    const prev = messages[i - 1];
+    if (prev && (prev.speaker === 'Bot' || prev.kind === 'csat_followup_question')) {
+      setPlatform(prev, { kind: 'csat_followup_question' });
+    }
+  }
   for (let i = 0; i < messages.length; i++) {
     const m = messages[i];
     const next = messages[i + 1];
     if (m.speaker !== 'User' || !PLATFORM_LINES.csatClick.test(m.text)) continue;
-    if (next && (next.kind === 'csat_answer' || PLATFORM_LINES.csatAnswered.test(next.text))) {
+    if (next && (next.kind === 'csat_followup_answer' || PLATFORM_LINES.csatFollowupAnswered.test(next.text))) {
+      setPlatform(m, { kind: 'csat_followup_click' });
+    } else if (next && (next.kind === 'csat_answer' || PLATFORM_LINES.csatAnswered.test(next.text))) {
       setPlatform(m, { kind: 'csat_click' });
     }
   }
@@ -1034,9 +1049,15 @@ function enrich(c) {
   c.agentCsatTypedText = chatCsatTypedText(c.agentSessions);
   const botAnswers = c.platformEvents.filter((e) => e.kind === 'csat_answer');
   applyBotCsatCapture(c);
+  const follow = (c.botCsatState === 'no' && Number.isInteger(c.botCsatAnswerIndex))
+    ? followupForAnswer(c, c.botCsatAnswerIndex)
+    : null;
+  c.csatFollowup = follow ? (follow.answer || 'na') : null;
   const botClick = botAnswers.some((e) => e.answer === 'yes' || e.answer === 'no');
+  const followClick = c.platformEvents.some((e) => e.kind === 'csat_followup_click'
+    || (e.kind === 'csat_followup_answer' && (e.answer === 'yes' || e.answer === 'no')));
   const humanClick = c.agentSessions.some((s) => s.csatAnswerSource === 'button' && (s.csatAnswer === 'yes' || s.csatAnswer === 'no'));
-  c.engaged = c.userMessages > 0 || botClick || humanClick;
+  c.engaged = c.userMessages > 0 || botClick || followClick || humanClick;
   c.botCsatAsked = c.platformEvents.filter((e) => e.kind === 'csat_asked').length;
   c.botCsatNoMessage = c.userMessages === 0 && (c.botCsatAsked > 0 || c.botCsat !== null);
   c.botCsatTrigger = botCsatTriggerFromTranscript(c);

@@ -13,6 +13,7 @@ export const HANDSHAKE_FAILED_REASONS = [
   ['freshchat_failed', 'Freshchat failed'],
   ['closed_before_agent', 'Chat closed before an agent joined'],
   ['notice_not_accepted', 'Notice not accepted'],
+  ['open_chat', 'Employer already has an open chat'],
   ['needed_not_requested', "Bot didn't request"],
   ['said_connecting_only', "Bot said 'connecting' only"],
   ['other', 'Other'],
@@ -81,6 +82,10 @@ export const REPORT_COUNT_KEYS = [
   'bot_csat_yes_other',
   'bot_csat_no_other',
   'bot_csat_na_other',
+  'csat_followup_yes',
+  'csat_followup_no',
+  'csat_followup_na',
+  'csat_no_new_flow',
   'human_csat_triggered',
   'human_csat_yes',
   'human_csat_no',
@@ -201,6 +206,11 @@ export const DASHBOARD_GROUPS = [
     keys: ['bot_csat_after_other', 'bot_csat_yes_other', 'bot_csat_no_other', 'bot_csat_na_other'],
   },
   {
+    id: 'csat_followup',
+    title: 'CSAT No follow-up',
+    keys: ['csat_followup_yes', 'csat_followup_no', 'csat_followup_na'],
+  },
+  {
     id: 'failed_wh',
     title: 'Handshake failed working hrs Count',
     keys: ['handshake_failed_wh', ...HANDSHAKE_FAILED_REASONS.map(([reason]) => `handshake_failed_wh_${reason}`)],
@@ -309,6 +319,9 @@ function botTrigger(c, trigger) {
 function botCsatNoToHuman(c) {
   if (!botCsatTriggered(c) || c.botCsatState !== 'no') return false;
   const reqs = c.handoffRequests || [];
+  if (c.csatFollowup) {
+    return c.csatFollowup === 'yes' && reqs.some((r) => r.trigger === 'csat_followup_yes' && r.happened === true);
+  }
   if (reqs.some((r) => r.source === 'csat_no' && r.happened === true)) return true;
   if (c.botCsatAskedBy !== 'bot' || !Number.isInteger(c.botCsatAnswerIndex)) return false;
   const at = c.botCsatAnswerIndex;
@@ -336,6 +349,10 @@ const PREDICATES = {
   bot_csat_no: (c) => botCsatTriggered(c) && c.botCsatState === 'no',
   bot_csat_no_to_human: (c) => botCsatNoToHuman(c),
   bot_csat_na: (c) => botCsatTriggered(c) && c.botCsatState !== 'yes' && c.botCsatState !== 'no',
+  csat_no_new_flow: (c) => botCsatTriggered(c) && c.botCsatState === 'no' && !!c.csatFollowup,
+  csat_followup_yes: (c) => botCsatTriggered(c) && c.csatFollowup === 'yes',
+  csat_followup_no: (c) => botCsatTriggered(c) && c.csatFollowup === 'no',
+  csat_followup_na: (c) => botCsatTriggered(c) && c.csatFollowup === 'na',
   bot_csat_after_inactivity: (c) => botTrigger(c, 'timer'),
   bot_csat_yes_inactive: (c) => botTrigger(c, 'timer') && c.botCsatState === 'yes',
   bot_csat_no_inactive: (c) => botTrigger(c, 'timer') && c.botCsatState === 'no',
@@ -578,6 +595,7 @@ export function reportIdentityErrors(row) {
   eq(row.bot_csat_after_ack, row.bot_csat_yes_ack + row.bot_csat_no_ack + row.bot_csat_na_ack, 'after acknowledgement = Yes + No + NA');
   eq(row.bot_csat_asked_by_bot, row.bot_csat_yes_bot + row.bot_csat_no_bot + row.bot_csat_na_bot, 'asked by the bot = Yes + No + NA');
   eq(row.bot_csat_after_other, row.bot_csat_yes_other + row.bot_csat_no_other + row.bot_csat_na_other, 'after another trigger = Yes + No + NA');
+  eq(row.csat_followup_yes + row.csat_followup_no + row.csat_followup_na, row.csat_no_new_flow, 'CSAT No follow-up Yes + No + No answer = new-flow CSAT No');
   eq(
     row.bot_csat_triggered,
     row.bot_csat_after_inactivity + row.bot_csat_after_ack + row.bot_csat_asked_by_bot + row.bot_csat_after_other,

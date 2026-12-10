@@ -808,6 +808,11 @@ function reportNumber(n, day, key) {
   return `<a href="${esc(reportHref(day, key))}">${value}</a>`;
 }
 
+function reportMetricNumber(n, day, key) {
+  const value = Number(n) || 0;
+  return `<a href="${esc(reportHref(day, key))}">${value}</a>`;
+}
+
 function infoBtn(help, label) {
   if (!help) return '';
   return ` <button type="button" class="info" data-tip="${esc(help)}" aria-label="${esc(label)}">ⓘ</button>`;
@@ -906,8 +911,8 @@ function renderDashboardBody() {
           return `<tr class="group-row"><td colspan="${colCount}"><b>${esc(g.title)}</b></td></tr>
             ${fields.map((f) => `<tr>
               <td>${esc(f.label)}${infoBtn(METRICS[f.key]?.help || f.help, f.label)}</td>
-              ${d.days.map((row) => `<td class="num">${row[f.key]}</td>`).join('')}
-              <td class="num"><b>${d[f.key]}</b></td>
+              ${d.days.map((row) => `<td class="num">${g.id === 'csat_followup' ? reportMetricNumber(row[f.key], row.date, f.key) : row[f.key]}</td>`).join('')}
+              <td class="num"><b>${g.id === 'csat_followup' ? reportMetricNumber(d[f.key], 'total', f.key) : d[f.key]}</b></td>
             </tr>`).join('')}`;
         }).join('') || `<tr><td colspan="${colCount}" class="muted">No chats where the employer responded in this range.</td></tr>`}</tbody>
       </table></div>
