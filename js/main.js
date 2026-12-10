@@ -882,7 +882,9 @@ function renderDashboardBody() {
       <p class="muted small report-note">Handshake / Handshake needed Count OOO chats had no human agent, so they are also counted in Total Bot Resolved. Chats where employer responded = Total Bot Resolved + No. of Handshake done working hrs.</p>
     </div>
     <div class="section card">
-      <div class="pager"><b>How chats ended (IST)</b></div>
+      <div class="pager" style="justify-content:space-between">
+        <b>How chats ended (IST)</b>
+      </div>
       <div class="table-wrap"><table class="list compact report-daily report-ended">
         ${endReasonTableHead()}
         <tbody>
