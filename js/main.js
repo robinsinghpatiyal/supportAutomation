@@ -1,7 +1,7 @@
 // Apna Expert Audit: app shell, routing and screens.
 // All data stays in this browser tab: files are read locally and never uploaded.
 
-import { parseExport, parseBlueMachinesExport, mergeConversations } from './data.js';
+import { parseExport, parseBlueMachinesExport, mergeConversations, chatEndedPhrase } from './data.js';
 import { runAudit, explicitlyResolved, turnForUserMessage } from './audit.js';
 import { summarize, daily, botQuality, METRICS } from './metrics.js';
 import {
@@ -17,7 +17,8 @@ import {
   DISPOSITION_NEEDED, DISPOSITION_REQUESTED, NOT_HAPPENED_LABEL, NOT_HAPPENED_CHIP, TRIGGER_LABEL,
   OOO_HANDLING_LABEL, OUTCOME_DISPLAY, FAILURE_TAG_LABEL, INTENT_LABEL, EVALUATOR_CHECK_LABEL,
   REPLY_TYPE_LABEL, TOOL_NAME_LABEL, TOOL_RESULT_LABEL, HANDOFF_PHASE_LABEL, HANDOFF_STATUS_LABEL,
-  LANGUAGE_LABEL, lookupLabel, plainLabel,
+  LANGUAGE_LABEL, END_REASONS, END_REASON_LABEL, END_REASON_HELP, END_REASON_COLUMN_HELP, END_REASON_NOTE,
+  lookupLabel, plainLabel,
 } from './config.js';
 import { dailyChart } from './chart.js';
 import { agentSummary, csatCounts, csatDaily, OUTCOME_LABEL, ANSWER_LABEL, NO_AGENT } from './agents.js';
@@ -51,7 +52,7 @@ const state = {
   filters: {
     from: '', to: '', q: '', cat: '', handoff: '', handoffResult: '', handoffReason: '',
     handoffHappened: '', notHappened: '', oooHandling: '', handoffTopic: '', trigger: '',
-    needed: '', requested: '', neededWhileClosed: '', outcome: '',
+    needed: '', requested: '', neededWhileClosed: '', outcome: '', endReason: '',
     botCsat: '', agentCsat: '', tag: '', yesRequest: '', evalVersion: '', hideTests: true, engagedOnly: true,
   },
   agentFilters: { agent: '', answer: '', outcome: '', q: '', sort: 'chats' },
@@ -249,6 +250,7 @@ function matchesDispositionFilters(c, f) {
   if (f.requested === 'yes' && !ACTUALLY_REQUESTED.has(d.requested)) return false;
   if (f.neededWhileClosed === 'yes' && !d.neededWhileClosed) return false;
   if (f.outcome && outcomeLabel(c) !== f.outcome) return false;
+  if (f.endReason && c.endReason !== f.endReason) return false;
   return true;
 }
 
@@ -879,6 +881,18 @@ function renderDashboardBody() {
       </table></div>
       <p class="muted small report-note">Handshake / Handshake needed Count OOO chats had no human agent, so they are also counted in Total Bot Resolved. Chats where employer responded = Total Bot Resolved + No. of Handshake done working hrs.</p>
     </div>
+    <div class="section card">
+      <div class="pager" style="justify-content:space-between">
+        <b>How chats ended (IST)</b>
+      </div>
+      <div class="table-wrap"><table class="list compact report-daily report-ended">
+        ${endReasonTableHead()}
+        <tbody>
+          ${report.days.map((row) => endReasonTableRow(row, row.date)).join('')}
+          ${endReasonTableRow(report.total, 'total')}
+        </tbody>
+      </table></div>
+    </div>
     <details class="section card details-metrics">
       <summary>Detailed metrics</summary>
       <div class="pager" style="justify-content:space-between">
@@ -903,11 +917,25 @@ function renderDashboardBody() {
   body.querySelector('#dash-export').addEventListener('click', () => exportDashboardCSV(d));
 }
 
+function endReasonTableHead() {
+  const date = `<th>Date${infoBtn(metricHelp('date'), 'Date')}</th>`;
+  const cols = END_REASONS.map((reason) => `<th>${esc(reason.label)}${infoBtn(metricHelp(reason.count), reason.label)}</th>`).join('');
+  return `<thead><tr>${date}${cols}</tr></thead>`;
+}
+
+function endReasonTableRow(row, day) {
+  const when = day === 'total' ? 'Total' : fmtDate(row.date);
+  const cells = END_REASONS.map((reason) => `<td class="num">${reportNumber(row[reason.count], day, reason.count)}</td>`).join('');
+  return `<tr class="${day === 'total' ? 'report-total' : ''}"><td class="when">${esc(when)}</td>${cells}</tr>`;
+}
+
 function exportReportCSV(report) {
-  const head = REPORT_COLUMNS.map((col) => col.label);
-  const line = (row, day) => REPORT_COLUMNS.map((col) => (
-    col.key === 'date' ? (day === 'total' ? 'Total' : fmtDate(row.date)) : row[col.key]
-  ));
+  const extra = END_REASONS.map((reason) => ({ key: reason.count, label: METRICS[reason.count].label }));
+  const head = [...REPORT_COLUMNS.map((col) => col.label), ...extra.map((col) => col.label)];
+  const line = (row, day) => [
+    ...REPORT_COLUMNS.map((col) => (col.key === 'date' ? (day === 'total' ? 'Total' : fmtDate(row.date)) : row[col.key])),
+    ...extra.map((col) => row[col.key]),
+  ];
   const rows = [
     head,
     ...report.days.map((row) => line(row, row.date)),
@@ -962,6 +990,7 @@ function applyListParams(params) {
   if (params.has('requested')) f.requested = params.get('requested');
   if (params.has('neededWhileClosed')) f.neededWhileClosed = params.get('neededWhileClosed');
   if (params.has('outcome')) f.outcome = params.get('outcome');
+  if (params.has('endReason') && END_REASON_LABEL[params.get('endReason')]) f.endReason = params.get('endReason');
   if (params.has('botCsat')) f.botCsat = params.get('botCsat');
   if (params.has('agentCsat')) f.agentCsat = params.get('agentCsat');
   if (params.has('tag')) f.tag = params.get('tag');
@@ -1021,6 +1050,7 @@ function filterChipItems() {
   if (f.requested === 'yes') add('requested', 'Handoff requested');
   if (f.neededWhileClosed === 'yes') add('neededWhileClosed', 'Needed while closed');
   if (f.outcome) add('outcome', f.outcome);
+  if (f.endReason) add('endReason', `Ended by: ${END_REASON_LABEL[f.endReason] || f.endReason}`);
   if (f.botCsat) add('botCsat', `Bot CSAT: ${CSAT_FILTERS.find((o) => o.value === f.botCsat)?.label || f.botCsat}`);
   if (f.agentCsat) add('agentCsat', `Human connect CSAT: ${CSAT_FILTERS.find((o) => o.value === f.agentCsat)?.label || f.agentCsat}`);
   if (f.tag) add('tag', plainLabel(f.tag, FAILURE_TAG_LABEL));
@@ -1034,6 +1064,7 @@ function clearFilter(key) {
   if (key === 'q') f.q = '';
   else if (key === 'engagedOnly') f.engagedOnly = true;
   else if (key in f) f[key] = '';
+  if (key === 'endReason') writeListParam('endReason', '');
 }
 
 function clearAllExtraFilters() {
@@ -1050,11 +1081,13 @@ function clearAllExtraFilters() {
   f.requested = '';
   f.neededWhileClosed = '';
   f.outcome = '';
+  f.endReason = '';
   f.botCsat = '';
   f.agentCsat = '';
   f.tag = '';
   f.yesRequest = '';
   f.engagedOnly = true;
+  writeListParam('endReason', '');
 }
 
 function renderFilterChips() {
@@ -1071,6 +1104,10 @@ function renderFilterChips() {
     state.page = 1;
     const q = app.querySelector('#f-q');
     if (q && b.dataset.clear === 'q') q.value = '';
+    if (b.dataset.clear === 'endReason') {
+      const ended = app.querySelector('#f-end-reason');
+      if (ended) ended.value = '';
+    }
     renderListBody();
     renderFilterChips();
   }));
@@ -1083,6 +1120,14 @@ function renderFilterChips() {
     if (cat) cat.value = '';
     renderList(new URLSearchParams());
   });
+}
+
+function writeListParam(key, value) {
+  const params = listParams();
+  if (value) params.set(key, value);
+  else params.delete(key);
+  const q = params.toString();
+  history.replaceState(null, '', q ? `#/list?${q}` : '#/list');
 }
 
 function reportBanner(report, count) {
@@ -1117,6 +1162,11 @@ function renderList(params) {
     <div class="card pad ${report ? 'hidden' : ''}" id="list-filters">
       <div class="filters">
         <div class="field grow"><label for="f-q">Search</label><input type="search" id="f-q" placeholder="Name, phone, user id, conversation id or any text" value="${esc(f.q)}"></div>
+        <div class="field"><label for="f-end-reason">Ended by</label>
+          <select id="f-end-reason">
+            <option value="">Any</option>
+            ${END_REASONS.map((r) => `<option value="${esc(r.key)}" ${f.endReason === r.key ? 'selected' : ''}>${esc(r.label)}</option>`).join('')}
+          </select></div>
       </div>
       <div id="filter-chips" class="filter-chips"></div>
       <details class="more-filters" id="more-filters" ${state.moreFiltersOpen ? 'open' : ''}>
@@ -1173,6 +1223,7 @@ function renderList(params) {
       f[key] = value;
       state.page = 1;
       if (key === 'cat') history.replaceState(null, '', f.cat ? `#/list?cat=${f.cat}` : '#/list');
+      if (key === 'endReason') writeListParam('endReason', value);
       renderListBody();
       renderFilterChips();
     });
@@ -1184,6 +1235,7 @@ function renderList(params) {
   bindSel('#f-handoff-topic', 'handoffTopic');
   bindSel('#f-trigger', 'trigger');
   bindSel('#f-outcome', 'outcome');
+  bindSel('#f-end-reason', 'endReason');
   bindSel('#f-bot-csat', 'botCsat');
   bindSel('#f-agent-csat', 'agentCsat');
   bindSel('#f-tag', 'tag');
@@ -1333,7 +1385,11 @@ function renderReportListBody(rows) {
       </div>
     </div>
     <div class="table-wrap compact-wrap"><table class="list compact report-review">
-      <thead><tr>${REPORT_DRILL_HEADERS.map((h) => `<th>${esc(h)}</th>`).join('')}</tr></thead>
+      <thead><tr>${REPORT_DRILL_HEADERS.map((h) => (
+        h === 'Chat end reason'
+          ? `<th class="end-reason">${esc(h)}${infoBtn(END_REASON_COLUMN_HELP, h)}</th>`
+          : `<th>${esc(h)}</th>`
+      )).join('')}</tr></thead>
       <tbody>${slice.map((c) => {
         const row = reportDrillRow(c);
         return `<tr>
@@ -1369,6 +1425,7 @@ function renderReportListBody(rows) {
           <td>${esc(row.human_csat_triggered)}</td>
           <td>${csatResponseChip(row.human_csat_response, typedCsatTip(c, 'human'))}</td>
           <td>${esc(row.human_csat_not_sent_reason)}</td>
+          <td class="end-reason">${esc(row.end_reason)}</td>
         </tr>`;
       }).join('') || `<tr><td colspan="${REPORT_DRILL_HEADERS.length}" class="muted" style="padding:24px">No chats in this report cell.</td></tr>`}</tbody>
     </table></div>
@@ -1689,6 +1746,7 @@ function renderDetail(id, { keepScroll } = {}) {
               <h3>Chat</h3>
               <div class="meta">
                 ${c.entryPage ? `<span>Opened from <b>${esc(plainLabel(c.entryPage))}</b></span>` : ''}
+                <span>Ended: <b>${esc(END_REASON_LABEL[c.endReason] || '–')}</b>${infoBtn(END_REASON_HELP[c.endReason] || END_REASON_COLUMN_HELP, 'Chat end reason')}</span>
                 <span>Topic <b>${esc(plainLabel(c.primaryIntent, INTENT_LABEL))}</b></span>
                 ${c.languages.length ? `<span>Language <b>${esc(c.languages.map((l) => plainLabel(l, LANGUAGE_LABEL)).join(', '))}</b></span>` : ''}
                 <span>Chat length <b>${esc(fmtDuration(c.durationSeconds))}</b></span>
@@ -1858,6 +1916,7 @@ function transcriptHTML(c, { hideNotes } = {}) {
       html += `<div class="msg ${esc(m.speaker)}"><div class="who">${esc(who)}${timestamp ? ` · ${esc(timestamp)}` : ''}</div>${esc(m.text)}</div>`;
     });
   }
+  html += `<div class="transcript-divider"><b>Chat ended: ${esc(chatEndedPhrase(c))}</b></div>`;
   return html;
 }
 
@@ -1876,6 +1935,7 @@ function helpSections() {
     ['Handshake', (m) => m.section === 'Handshake' || m.section === 'Handshake failed working hrs Count'],
     ['Bot CSAT', (m) => m.section === 'Bot CSAT' || m.section === 'Bot CSAT after inactivity' || m.section === 'Bot CSAT after acknowledgement' || m.section === 'Asked by the bot' || m.section === 'Bot CSAT after another trigger'],
     ['Human connect CSAT', (m) => m.section === 'Human connect CSAT' || m.section === 'Human CSAT not sent'],
+    ['Chat end reason', (m) => m.section === 'Chat end reason'],
     ['Overview', (m) => m.section === 'Overview'],
     ['Agents', (m) => m.section === 'Agents'],
     ['Audit', (m) => m.section === 'Audit'],
@@ -1900,8 +1960,8 @@ function renderRules() {
       </ol>
       <h2 style="margin-top:24px">Glossary</h2>
       <p class="muted">Sheet names. Each entry is the name, what it counts, the unit, where it appears, and the identity it has to satisfy.</p>
-      ${helpSections().map(({ title, rows }) => `<h3>${esc(title)}</h3><dl>${rows.map((m) => `<dt>${esc(m.group && m.group !== m.label ? `${m.group} · ${m.label}` : m.label)}</dt><dd>${esc(m.help)}${m.unit ? ` Unit: ${esc(m.unit)}.` : ''}${m.where ? ` Shown on ${esc(m.where)}.` : ''}${m.identity ? ` ${esc(m.identity)}` : ''}</dd>`).join('')}</dl>`).join('')}
-      <p>These identities hold for each day and for Total, and Total is the sum of the days. A cell's count is the number of chats that open from it. Total Chats = Chats where employer responded + Opened, no response. Chats where employer responded = Total Bot Resolved + No. of Handshake done working hrs = OOO chat count + Working hours chat count. Total Bot Resolved = Total Bot Resolved OOO + Total Bot Resolved Working hrs. Total Handshake / Handshake needed Count = Handshake / Handshake needed Count OOO + No. of Handshake done working hrs. Handshake needed or requested = Handshake / Handshake needed Count OOO + Handshake failed working hrs Count + No. of Handshake done working hrs. Total CSAT triggered for bot conversation = CSAT Yes + CSAT No + CSAT NA. Total CSAT triggered = after inactivity + after acknowledgement + asked by the bot + after another trigger. CSAT No passed to human Count is part of CSAT No. Human connect CSAT triggered = CSAT Yes + CSAT No + CSAT NA. On chats where an agent joined, Human connect CSAT triggered + the not-sent reasons = No. of Handshake done working hrs.</p>
+      ${helpSections().map(({ title, rows }) => `<h3>${esc(title)}</h3><dl>${rows.map((m) => `<dt>${esc(m.group && m.group !== m.label ? `${m.group} · ${m.label}` : m.label)}</dt><dd>${esc(m.help)}${m.unit ? ` Unit: ${esc(m.unit)}.` : ''}${m.where ? ` Shown on ${esc(m.where)}.` : ''}${m.identity ? ` ${esc(m.identity)}` : ''}</dd>`).join('')}</dl>${title === 'Chat end reason' ? `<p>${esc(END_REASON_NOTE)}</p>` : ''}`).join('')}
+      <p>These identities hold for each day and for Total, and Total is the sum of the days. A cell's count is the number of chats that open from it. Total Chats = Chats where employer responded + Opened, no response. Chats where employer responded = Total Bot Resolved + No. of Handshake done working hrs = OOO chat count + Working hours chat count. Total Bot Resolved = Total Bot Resolved OOO + Total Bot Resolved Working hrs. Total Handshake / Handshake needed Count = Handshake / Handshake needed Count OOO + No. of Handshake done working hrs. Handshake needed or requested = Handshake / Handshake needed Count OOO + Handshake failed working hrs Count + No. of Handshake done working hrs. Total CSAT triggered for bot conversation = CSAT Yes + CSAT No + CSAT NA. Total CSAT triggered = after inactivity + after acknowledgement + asked by the bot + after another trigger. CSAT No passed to human Count is part of CSAT No. Human connect CSAT triggered = CSAT Yes + CSAT No + CSAT NA. On chats where an agent joined, Human connect CSAT triggered + the not-sent reasons = No. of Handshake done working hrs. Employer closed (with agent) + Agent resolved + Agent never closed + Idle timeout + No end signal = Chats where employer responded.</p>
       <p class="muted">OOO is the clock, 9:00–19:00 IST, by chat start. Handshake / Handshake needed Count OOO means the platform said support was closed. Total Bot Resolved means no human agent joined. Bot CSAT counts either question: the platform's "Was your query resolved?" or the bot's "Did this resolve your query?". A platform button wins over a typed reply. It counts every chat where a question was asked, not only Total Bot Resolved. CSAT Yes includes a platform button, a typed yes, and a typed affirmation. CSAT NA is no answer or another reply. Human connect CSAT is dated by the chat date. Opened, no response is inside Total Chats and in no other count.</p>
       <p>Human connect CSAT is sent only when the agent resolves the chat. When it was not sent, the reason is one of: Customer ended (the employer closed the last joined session), Agent didn't resolve (the chat was completed with no resolve, close, timeout, failure, or return to the bot), No agent, Still open, or Timed out. The cell is — when the question was sent.</p>
       <h3>Report drill-down</h3>
@@ -1914,6 +1974,7 @@ function renderRules() {
         <dt>BOT CSAT Sent / Human CSAT Triggered</dt><dd>Sent or Not Sent.</dd>
         <dt>BOT CSAT response / Human CSAT Response</dt><dd>Yes, No, or NA when sent; — when not sent. A typed answer shows the typed text on hover.</dd>
         <dt>Human CSAT not sent reason</dt><dd>Customer ended, Agent didn't resolve, No agent, Still open, or Timed out; — when the question was sent.</dd>
+        <dt>Chat end reason</dt><dd>${END_REASONS.map((r) => `<b>${esc(r.label)}.</b> ${esc(r.help)}`).join(' ')} ${esc(END_REASON_NOTE)}</dd>
         <dt>Transcript</dt><dd>The first line, then Show for the full readable transcript. The CSV has the full transcript.</dd>
       </dl>
       <h2 style="margin-top:24px">Labels</h2>

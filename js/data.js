@@ -7,7 +7,7 @@
 //  2. Flattened rows (from 14 Oct 2026): { conversation_id, chat_date_ist, agent_handoff, turns: [...],
 //     transcript_json: [...], metadata: {...}, ... }
 
-import { BOT_LINES, TEST_CONVERSATION_PATTERNS, TEST_USER_IDS, ANSWER_NO, ANSWER_YES, SUPPORT_HOURS_IST, PLATFORM_LINES, plainEvaluatorText } from './config.js';
+import { BOT_LINES, TEST_CONVERSATION_PATTERNS, TEST_USER_IDS, ANSWER_NO, ANSWER_YES, SUPPORT_HOURS_IST, PLATFORM_LINES, END_REASON_LABEL, plainEvaluatorText } from './config.js';
 import { parseCSV } from './csv.js';
 import { agentSessions, chatCsat, chatCsatSource, chatCsatState, chatCsatTypedText } from './agents.js';
 import { handoffRequests, deriveHandoffStatus } from './handoffs.js';
@@ -868,6 +868,55 @@ function applyBotCsatCapture(c) {
   c.botCsatAnswerIndex = lastYn && Number.isInteger(lastYn.answerIndex) ? lastYn.answerIndex : null;
 }
 
+const END_EVENTS = ['resolved', 'closed', 'timed_out', 'failed'];
+
+// One ending per chat. First match wins. TIMED_OUT and FAILED are not endings.
+export function chatEndReason(c) {
+  const phase = String(c.handoffPhase || '').toUpperCase();
+  const timeline = Array.isArray(c.humanTimeline) ? c.humanTimeline : [];
+  const ends = timeline
+    .filter((item) => item.type === 'event' && END_EVENTS.includes(item.event))
+    .map((item) => item.event);
+  const logEnds = (c.handoffLog || []).filter((event) => END_EVENTS.includes(event));
+  const lastEnd = (ends.length ? ends : logEnds).at(-1) || null;
+  const anyResolved = phase === 'RESOLVED' || ends.includes('resolved') || logEnds.includes('resolved');
+  if (phase === 'CLOSED_BY_USER' || lastEnd === 'closed') return 'employer_closed';
+  if (anyResolved) return 'agent_resolved';
+  let lastJoin = -1;
+  timeline.forEach((item, i) => {
+    if (item.type === 'event' && item.event === 'human_active') lastJoin = i;
+  });
+  if (lastJoin >= 0) {
+    const after = timeline.slice(lastJoin + 1).some((item) => item.type === 'event' && END_EVENTS.includes(item.event));
+    if (!after) return 'agent_never_closed';
+  } else if (phase === 'HUMAN_ACTIVE') {
+    return 'agent_never_closed';
+  }
+  const idle = (c.messages || []).some((m) => m.kind === 'idle_timeout' || PLATFORM_LINES.idleTimeout.test(m.text || ''));
+  if (idle) return 'idle_timeout';
+  return 'no_end_signal';
+}
+
+export function idleSilenceSeconds(c) {
+  let seconds = null;
+  for (const m of c.messages || []) {
+    const text = String(m.text || '');
+    if (m.kind !== 'idle_timeout' && !PLATFORM_LINES.idleTimeout.test(text)) continue;
+    const match = text.match(/\((\d+)\s*s\)/i);
+    if (match) seconds = Number(match[1]);
+  }
+  return seconds;
+}
+
+export function chatEndedPhrase(c) {
+  if (c && c.endReason === 'idle_timeout') {
+    const seconds = idleSilenceSeconds(c);
+    if (seconds != null) return `idle timeout after ${Math.round(seconds / 60)} min of silence`;
+    return 'idle timeout';
+  }
+  return END_REASON_LABEL[c && c.endReason] || END_REASON_LABEL.no_end_signal;
+}
+
 // Derived facts used by the audit rules and the screens
 function enrich(c) {
   markPlatform(c.messages);
@@ -1007,6 +1056,8 @@ function enrich(c) {
   const lastBotAnswer = botAnswers[botAnswers.length - 1];
   c.botCsatAfterClosed = !!(lastBotAnswer && (c.handoffRequests || []).some((r) => r.result === 'support_closed'
     && r.messageIndex < lastBotAnswer.index));
+
+  c.endReason = chatEndReason(c);
 
   c.searchText = [c.id, c.apnaEmployerId, c.employerId, c.userName, c.phoneNumber, c.companyName, c.sessionId, c.primaryIntent,
     ...msgs.map((m) => m.text), ...humanMsgs.map((m) => m.text)].filter(Boolean).join(' ').toLowerCase();

@@ -384,7 +384,9 @@ table.report-review td.handoff-cell { white-space: normal; min-width: 160px; }
 .transcript-head { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; justify-content: space-between; }
 .details-disc { margin-top: 10px; }
 .facts h3 { margin-bottom: 4px; }
-.compact-wrap { overflow-x: auto; }
+.compact-wrap { overflow-x: auto; max-width: 100%; }
+table.report-review th.end-reason,
+table.report-review td.end-reason { white-space: normal; max-width: 11em; min-width: 8em; }
 table.list.compact td { padding: 8px 10px; }
 table.review-list { table-layout: fixed; width: 100%; }
 table.review-list col.col-when { width: 130px; }

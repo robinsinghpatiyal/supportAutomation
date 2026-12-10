@@ -3,7 +3,7 @@
 import {
   CATEGORIES, DISPOSITION_NEEDED, DISPOSITION_REQUESTED, HANDOFF_REASONS,
   NOT_HAPPENED_LABEL, OOO_HANDLING_LABEL, TRIGGER_LABEL, PLATFORM_LINES,
-  INTENT_LABEL, plainLabel,
+  INTENT_LABEL, END_REASON_LABEL, plainLabel,
 } from './config.js';
 import { csatDisplay } from './csat.js';
 import { outcomeLabel } from './handoffs.js';
@@ -66,6 +66,7 @@ export const AUDIT_HEADERS = [
   'not_happened_reason', 'ooo_handling', 'anger_flag', 'csat_asked_count_by_human',
   'summary', 'transcript',
   'audit_result', 'issue_owner', 'auditor_notes', 'audited_by', 'audit_date',
+  'chat_end_reason',
 ];
 
 export const FULL_HEADERS = [
@@ -503,6 +504,7 @@ function auditValues(c) {
     csat_asked_count_by_human: c.csatAsked || 0,
     summary: dash(c.summary),
     transcript: cleanTranscript(c),
+    chat_end_reason: END_REASON_LABEL[c.endReason] || DASH,
   };
 }
 

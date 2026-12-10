@@ -6,12 +6,12 @@ const syntax = spawnSync(process.execPath, [join(dirname(fileURLToPath(import.me
 if (syntax.status !== 0) process.exit(syntax.status ?? 1);
 
 const { default: assert } = await import('node:assert/strict');
-const { parseBlueMachinesExport, mergeConversations, normalize } = await import('../js/data.js');
+const { parseBlueMachinesExport, mergeConversations, normalize, chatEndedPhrase } = await import('../js/data.js');
 const { runAudit, employerIsHinglish } = await import('../js/audit.js');
 const {
   ANSWER_NO, TEST_USER_IDS, BOT_LINES, EVALUATOR_TAGS, EVALUATOR_INTENTS,
   FAILURE_TAG_LABEL, INTENT_LABEL, EVALUATOR_CHECK_LABEL, CATEGORIES,
-  lookupLabel, LANGUAGE_LABEL, plainLabel, plainEvaluatorText, ATTACHMENT_ONLY,
+  lookupLabel, LANGUAGE_LABEL, plainLabel, plainEvaluatorText, ATTACHMENT_ONLY, END_REASON_LABEL,
 } = await import('../js/config.js');
 const { agentSummary, csatCounts, csatDaily, csatShareLabel } = await import('../js/agents.js');
 const { classifyTypedCsat, csatDisplay, matchesCsatFilter } = await import('../js/csat.js');
@@ -58,6 +58,7 @@ function exportRecords({
   agentName = 'Apna Expert', interactionEnvironment = 'LIVE', evaluationTurns = null,
   interactionDate = '2026-10-15T06:00:00.000Z', handoffAgentName = '', id = null,
   evalVersion = null, summary = '', whatWentWrong = '', fixSuggestion = '',
+  handoffPhase = '', statusType = '',
 }) {
   sequence++;
   const hasEval = !!(evaluationTurns || evalVersion || summary || whatWentWrong || fixSuggestion);
@@ -66,12 +67,14 @@ function exportRecords({
     'agentName', 'interactionEnvironment', 'callAnalysisStatus', 'humanTranscript', 'transcript',
     'evaluation.eval_version', 'evaluation.turn_by_turn', 'handoffAgentName',
     'evaluation.summary', 'evaluation.what_went_wrong', 'evaluation.fix_suggestion',
+    'handoffPhase', 'statusType',
   ];
   const row = [
     id || `synthetic-${sequence}`, interactionDate, 'Synthetic employer', externalUserId,
     agentName, interactionEnvironment, hasEval ? 'OK' : 'PENDING', humanTranscript, transcript(parts, variables),
     evalVersion || (evaluationTurns || hasEval ? 'synthetic-v1' : ''), evaluationTurns ? JSON.stringify(evaluationTurns) : '', handoffAgentName,
     summary, whatWentWrong, fixSuggestion,
+    handoffPhase, statusType,
   ];
   const csv = `${headers.map(csvCell).join(',')}\n${row.map(csvCell).join(',')}\n`;
   return parseBlueMachinesExport(csv);
@@ -2281,6 +2284,88 @@ const leadWhatsapp = makeChat({
   ],
 });
 assert.match(leadWhatsapp.audit.flow_checks.reasons.join(' '), /2 lead calls in one chat/);
+
+const employerClosed = makeChat({
+  parts: ['User: please close this', 'User: Idle timeout (2000s) closed the conversation'],
+  humanTranscript: human([
+    ['06:00:00', 'agent_handoff.requested'],
+    ['06:00:10', 'agent_handoff.human_active'],
+    ['06:01:00', 'agent_handoff.resolved'],
+    ['06:02:00', 'agent_handoff.closed'],
+  ]),
+});
+assert.equal(employerClosed.endReason, 'employer_closed');
+assert.equal(END_REASON_LABEL[employerClosed.endReason], 'Employer closed (with agent)');
+
+const phaseClosed = makeChat({
+  parts: ['User: hello'],
+  handoffPhase: 'CLOSED_BY_USER',
+});
+assert.equal(phaseClosed.endReason, 'employer_closed');
+
+const resolvedAndIdle = makeChat({
+  parts: ['User: thanks', 'User: Idle timeout (2000s) closed the conversation'],
+  handoffPhase: 'RESOLVED',
+  humanTranscript: human([
+    ['06:00:00', 'agent_handoff.requested'],
+    ['06:00:10', 'agent_handoff.human_active'],
+    ['06:05:00', 'agent_handoff.resolved'],
+  ]),
+});
+assert.equal(resolvedAndIdle.endReason, 'agent_resolved');
+assert.equal(chatEndedPhrase(resolvedAndIdle), 'Agent resolved');
+
+const neverClosed = makeChat({
+  parts: ['User: hello'],
+  statusType: 'COMPLETED',
+  humanTranscript: human([
+    ['06:00:00', 'agent_handoff.requested'],
+    ['06:00:10', 'agent_handoff.human_active'],
+    ['06:01:00', 'Priya (Agent): Hello'],
+  ]),
+});
+assert.equal(neverClosed.endReason, 'agent_never_closed');
+assert.equal(neverClosed.agentSessions[0].outcome, 'agent_unresolved');
+
+const timedOutIdle = makeChat({
+  parts: ['User: hello', 'User: Idle timeout (2000s) closed the conversation'],
+  handoffPhase: 'TIMED_OUT',
+  humanTranscript: human([
+    ['06:00:00', 'agent_handoff.requested'],
+    ['06:00:10', 'agent_handoff.human_active'],
+    ['06:20:00', 'agent_handoff.timed_out'],
+  ]),
+});
+assert.equal(timedOutIdle.endReason, 'idle_timeout');
+assert.equal(chatEndedPhrase(timedOutIdle), 'idle timeout after 33 min of silence');
+
+const timedOutOnly = makeChat({
+  parts: ['User: hello'],
+  handoffPhase: 'TIMED_OUT',
+  humanTranscript: human([
+    ['06:00:00', 'agent_handoff.requested'],
+    ['06:00:10', 'agent_handoff.human_active'],
+    ['06:20:00', 'agent_handoff.timed_out'],
+  ]),
+});
+assert.equal(timedOutOnly.endReason, 'no_end_signal');
+
+const noEndSignal = makeChat({
+  parts: ['User: hello'],
+});
+assert.equal(noEndSignal.endReason, 'no_end_signal');
+assert.equal(chatEndedPhrase(noEndSignal), 'No end signal');
+
+const endAudit = auditRows([employerClosed, resolvedAndIdle, neverClosed, timedOutIdle, noEndSignal], {});
+const endCol = AUDIT_HEADERS.indexOf('chat_end_reason');
+assert.equal(endCol, AUDIT_HEADERS.length - 1);
+assert.deepEqual(endAudit.slice(1).map((row) => row[endCol]), [
+  'Employer closed (with agent)',
+  'Agent resolved',
+  'Agent never closed',
+  'Idle timeout',
+  'No end signal',
+]);
 
 const reportTest = spawnSync(process.execPath, [
   join(dirname(fileURLToPath(import.meta.url)), 'report.mjs'),

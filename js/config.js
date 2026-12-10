@@ -566,6 +566,48 @@ export const HANDOFF_PHASE_LABEL = {
   NONE: 'None',
 };
 
+// How the chat ended. First match wins; see chatEndReason in js/data.js.
+export const END_REASONS = [
+  {
+    key: 'employer_closed',
+    count: 'end_employer_closed',
+    label: 'Employer closed (with agent)',
+    help: 'The employer closed the chat while an agent was in it. The handoff phase is closed by the user, or the last end event in the human transcript is closed.',
+  },
+  {
+    key: 'agent_resolved',
+    count: 'end_agent_resolved',
+    label: 'Agent resolved',
+    help: 'The agent resolved the chat. The handoff phase is resolved, or the human transcript has a resolved event. An idle timeout in the same chat does not change this.',
+  },
+  {
+    key: 'agent_never_closed',
+    count: 'end_agent_never_closed',
+    label: 'Agent never closed',
+    help: 'An agent joined and there is no resolved, closed, timed out, or failed event after that join. These are the same chats as Agent didn\'t resolve.',
+  },
+  {
+    key: 'idle_timeout',
+    count: 'end_idle_timeout',
+    label: 'Idle timeout',
+    help: 'The bot transcript has the platform idle timeout line, and the chat was not closed by the employer or resolved by an agent. A timed out or failed handoff is not an ending, so the chat can land here.',
+  },
+  {
+    key: 'no_end_signal',
+    count: 'end_no_end_signal',
+    label: 'No end signal',
+    help: 'None of the other endings is recorded.',
+  },
+];
+
+export const END_REASON_LABEL = Object.fromEntries(END_REASONS.map((r) => [r.key, r.label]));
+
+export const END_REASON_HELP = Object.fromEntries(END_REASONS.map((r) => [r.key, r.help]));
+
+export const END_REASON_COLUMN_HELP = 'How the chat ended. Employer closed (with agent): the employer closed it while an agent was in it. Agent resolved: the agent resolved it. Agent never closed: an agent joined and there is no resolved, closed, timed out, or failed event after that join. Idle timeout: the platform idle timeout line, when no earlier ending matched. No end signal: none of those. A timed out or failed handoff is not an ending.';
+
+export const END_REASON_NOTE = 'The idle timeout line started on 7 Dec 2026 around 13:20 IST, so older chats show No end signal. BlueMachines does not record the employer closing the chat while with the bot; those chats are usually No end signal.';
+
 export const HANDOFF_STATUS_LABEL = {
   agent_joined: 'Agent joined',
   support_closed: 'Support closed',
