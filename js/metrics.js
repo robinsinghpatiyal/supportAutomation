@@ -1,6 +1,6 @@
 // Headline numbers, daily volume, intents and failure tags for a set of conversations.
 
-import { CATEGORIES, HANDOFF_TOPIC_LABEL, NOT_HAPPENED_LABEL, OOO_HANDLING_LABEL, TRIGGER_LABEL, THRESHOLDS } from './config.js';
+import { CATEGORIES, END_REASONS, HANDOFF_TOPIC_LABEL, NOT_HAPPENED_LABEL, OOO_HANDLING_LABEL, TRIGGER_LABEL, THRESHOLDS } from './config.js';
 import { explicitlyResolved } from './audit.js';
 import { csatCounts, csatShareLabel } from './agents.js';
 import { outcomeLabel } from './handoffs.js';
@@ -44,6 +44,7 @@ const G = {
   botOther: 'Bot CSAT after another trigger',
   failed: 'Handshake failed working hrs Count',
   notSent: 'Human CSAT not sent',
+  ended: 'Chat end reason',
 };
 
 // One definition per number. `label` is the sheet name. The same short label
@@ -150,6 +151,14 @@ export const METRICS = Object.fromEntries([
     section: G.notSent, group: 'Human CSAT not sent', where: 'Detailed metrics, drill-down',
     identity: 'On agent-joined chats, Human connect CSAT triggered + the not-sent reasons = No. of Handshake done working hrs',
   }),
+  ...END_REASONS.map((reason, i) => metric(reason.count, reason.label, `${reason.help} Counted on chats where the employer responded.`, {
+    section: G.ended,
+    where: 'Reports',
+    base: 'Chats where employer responded',
+    identity: i === 0
+      ? 'Employer closed (with agent) + Agent resolved + Agent never closed + Idle timeout + No end signal = Chats where employer responded'
+      : '',
+  })),
   metric('bot_csat_after_inactivity', 'Total CSAT triggered for bot conversation after inactivity', 'Platform CSAT sent after the employer went quiet (the timer).', {
     section: G.inactive, group: 'Bot CSAT after inactivity', where: 'Detailed metrics',
     identity: 'Equals its CSAT Yes + CSAT No + CSAT NA',

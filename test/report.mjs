@@ -8,7 +8,7 @@ import { agentSessions, OUTCOME_LABEL } from '../js/agents.js';
 import { runAudit } from '../js/audit.js';
 import { METRICS } from '../js/metrics.js';
 import {
-  REPORT_COLUMNS, REPORT_COUNT_KEYS, REPORT_DRILL_KEYS, DASHBOARD_FIELDS,
+  REPORT_COLUMNS, REPORT_COUNT_KEYS, REPORT_DRILL_KEYS, REPORT_DRILL_HEADERS, DASHBOARD_FIELDS,
   reportRows, reportCellChats, reportCategory, reportDrillRow, reportIdentityErrors,
   humanCsatNotSentLabel,
 } from '../js/report.js';
@@ -45,6 +45,7 @@ function chat(overrides = {}) {
     companyName: 'Acme',
     entryPage: 'home',
     messages: [{ speaker: 'User', text: 'hello' }],
+    endReason: 'no_end_signal',
     ...overrides,
     disposition: { ...{
       happened: false,
@@ -135,6 +136,14 @@ assert.equal(report.opened.byDay['2026-12-07'], 1);
 assert.equal(report.total.typed_chats, 11);
 assert.equal(report.total.total_chats, 12);
 assert.equal(report.total.human_csat_not_sent_agent_unresolved, 1);
+assert.equal(
+  report.total.end_employer_closed
+    + report.total.end_agent_resolved
+    + report.total.end_agent_never_closed
+    + report.total.end_idle_timeout
+    + report.total.end_no_end_signal,
+  report.total.typed_chats,
+);
 assert.equal(report.total.handshake_failed_wh_no_agent_in_hours, 1);
 assert.ok(reportCellChats(convs, opts, { day: 'total', key: 'total_chats' }).some((c) => c.id === 'opened'));
 assert.ok(!reportCellChats(convs, opts, { day: 'total', key: 'typed_chats' }).some((c) => c.id === 'opened'));
@@ -339,11 +348,17 @@ runAudit(fixtureChats, {});
 const fixtureAudit = auditRows(fixtureChats, {});
 const employerCol = AUDIT_HEADERS.indexOf('employer_messages');
 const repliesCol = AUDIT_HEADERS.indexOf('bot_replies');
+const endCol = AUDIT_HEADERS.indexOf('chat_end_reason');
+assert.equal(endCol, AUDIT_HEADERS.length - 1);
+assert.equal(REPORT_DRILL_KEYS.at(-1), 'end_reason');
+assert.equal(REPORT_DRILL_HEADERS.at(-1), 'Chat end reason');
 fixtureChats.forEach((c, i) => {
   const row = reportDrillRow(c);
   assert.equal(row.employer_messages, fixtureAudit[i + 1][employerCol], `${c.id} employer_messages`);
   assert.equal(row.bot_replies, fixtureAudit[i + 1][repliesCol], `${c.id} bot_replies`);
+  assert.equal(row.end_reason, fixtureAudit[i + 1][endCol], `${c.id} end_reason`);
 });
+assert.equal(reportDrillRow(chat({ endReason: 'agent_resolved' })).end_reason, 'Agent resolved');
 
 const na = reportDrillRow(chat({ botCsatState: 'other', csatAsked: 1, agentCsatState: 'other' }));
 assert.equal(na.bot_csat_response, 'NA');

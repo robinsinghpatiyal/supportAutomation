@@ -2,7 +2,7 @@
 // Every cell count uses the same predicate as the chat list behind it.
 // Display names come from METRICS (the sheet names).
 
-import { NOT_HAPPENED_LABEL, OOO_HANDLING_LABEL, plainLabel } from './config.js';
+import { END_REASON_LABEL, END_REASONS, NOT_HAPPENED_LABEL, OOO_HANDLING_LABEL, plainLabel } from './config.js';
 import { cleanTranscript } from './exports.js';
 import { METRICS } from './metrics.js';
 
@@ -90,6 +90,7 @@ export const REPORT_COUNT_KEYS = [
   'ooo_message_correct',
   ...OOO_MESSAGE_ISSUES.map(([key]) => key),
   OOO_NOT_JUDGED_KEY,
+  ...END_REASONS.map((reason) => reason.count),
 ];
 
 function col(key, group) {
@@ -152,6 +153,7 @@ export const REPORT_DRILL_KEYS = [
   'human_csat_triggered',
   'human_csat_response',
   'human_csat_not_sent_reason',
+  'end_reason',
 ];
 
 export const REPORT_DRILL_HEADERS = [
@@ -174,6 +176,7 @@ export const REPORT_DRILL_HEADERS = [
   'Human CSAT Triggered',
   'Human CSAT Response',
   'Human CSAT not sent reason',
+  'Chat end reason',
 ];
 
 export const DASHBOARD_GROUPS = [
@@ -368,6 +371,9 @@ for (const [key] of OOO_MESSAGE_ISSUES) {
   const handling = key.slice('ooo_issue_'.length);
   PREDICATES[key] = (c) => oooMessagePart(c) === handling;
 }
+for (const reason of END_REASONS) {
+  PREDICATES[reason.count] = (c) => isEngaged(c) && c.endReason === reason.key;
+}
 
 function emptyCounts() {
   return Object.fromEntries(REPORT_COUNT_KEYS.map((key) => [key, 0]));
@@ -544,6 +550,7 @@ export function reportDrillRow(c) {
     human_csat_triggered: human.sent,
     human_csat_response: human.response,
     human_csat_not_sent_reason: humanCsatNotSentLabel(chat),
+    end_reason: END_REASON_LABEL[chat.endReason] || DASH,
   };
 }
 
@@ -575,6 +582,11 @@ export function reportIdentityErrors(row) {
     row.bot_csat_triggered,
     row.bot_csat_after_inactivity + row.bot_csat_after_ack + row.bot_csat_asked_by_bot + row.bot_csat_after_other,
     'Total CSAT triggered = after inactivity + after acknowledgement + asked by the bot + after another trigger',
+  );
+  eq(
+    row.typed_chats,
+    sum(END_REASONS.map((reason) => reason.count)),
+    'Chats where employer responded = Employer closed (with agent) + Agent resolved + Agent never closed + Idle timeout + No end signal',
   );
   return err;
 }
