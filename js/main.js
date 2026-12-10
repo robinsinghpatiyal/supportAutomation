@@ -499,7 +499,7 @@ function metricTile(key, value, base, delta, href) {
     : '';
   const inner = `
     <div class="tile-head"><div class="label">${esc(label)}</div>
-      ${help ? `<button type="button" class="info" title="${esc(help)}" aria-label="${esc(help)}">ⓘ</button>` : ''}</div>
+      ${help ? infoBtn(help, label) : ''}</div>
     <div class="${valueClass(value)}">${esc(value)}</div>
     ${base ? `<div class="sub">${esc(base)}</div>` : ''}
     ${deltaHtml}`;
@@ -746,7 +746,7 @@ function renderOverviewBody() {
           const n = s.categoryCounts[cat.key];
           const alerts = s.categoryAlerts[cat.key];
           return `<tr>
-            <td>${esc(cat.name)} <button type="button" class="info" title="${esc(cat.rule)}" aria-label="${esc(cat.rule)}">ⓘ</button></td>
+            <td>${esc(cat.name)}${infoBtn(cat.rule, cat.name)}</td>
             <td class="num">${n}</td>
             <td class="num">${alerts ? `<span class="chip alert">${alerts}</span>` : '–'}</td>
             <td><a href="#/list?cat=${cat.key}">Review →</a></td>
@@ -808,7 +808,7 @@ function reportNumber(n, day, key) {
 
 function infoBtn(help, label) {
   if (!help) return '';
-  return ` <button type="button" class="info" title="${esc(help)}" aria-label="${esc(label)}">ⓘ</button>`;
+  return ` <button type="button" class="info" data-tip="${esc(help)}" aria-label="${esc(label)}">ⓘ</button>`;
 }
 
 function metricHelp(key) {
@@ -891,7 +891,7 @@ function renderDashboardBody() {
           const fields = g.keys.map((key) => DASHBOARD_FIELDS.find((f) => f.key === key)).filter(Boolean);
           return `<tr class="group-row"><td colspan="${colCount}"><b>${esc(g.title)}</b></td></tr>
             ${fields.map((f) => `<tr>
-              <td>${esc(f.label)} <button type="button" class="info" title="${esc(METRICS[f.key]?.help || f.help)}" aria-label="${esc(f.label)}">ⓘ</button></td>
+              <td>${esc(f.label)}${infoBtn(METRICS[f.key]?.help || f.help, f.label)}</td>
               ${d.days.map((row) => `<td class="num">${row[f.key]}</td>`).join('')}
               <td class="num"><b>${d[f.key]}</b></td>
             </tr>`).join('')}`;
@@ -2388,9 +2388,112 @@ function agentSessionsHTML(c) {
     <p class="small" style="margin-top:6px"><a href="${agentHref(list[list.length - 1].creditedAgent)}">All chats of ${esc(list[list.length - 1].creditedAgent)}</a></p></div>`;
 }
 
+// ---------- info tooltips ----------
+
+let tipAnchor = null;
+let tipPinned = false;
+let tipFocusAt = 0;
+
+function infoTip() {
+  let el = document.getElementById('tip');
+  if (!el) {
+    el = document.createElement('div');
+    el.id = 'tip';
+    el.setAttribute('role', 'tooltip');
+    el.hidden = true;
+    document.body.appendChild(el);
+  }
+  return el;
+}
+
+function tipButtonFrom(target) {
+  if (!target || !target.closest) return null;
+  const btn = target.closest('button.info');
+  return btn && btn.hasAttribute('data-tip') ? btn : null;
+}
+
+function placeInfoTip(anchor) {
+  const tip = infoTip();
+  const rect = anchor.getBoundingClientRect();
+  const margin = 8;
+  const gap = 6;
+  tip.style.left = '0px';
+  tip.style.top = '0px';
+  const width = tip.offsetWidth;
+  const height = tip.offsetHeight;
+  let left = rect.left + rect.width / 2 - width / 2;
+  const maxLeft = window.innerWidth - width - margin;
+  left = Math.max(margin, Math.min(left, Math.max(margin, maxLeft)));
+  let top = rect.bottom + gap;
+  if (top + height > window.innerHeight - margin) top = rect.top - gap - height;
+  if (top < margin) top = Math.max(margin, window.innerHeight - height - margin);
+  tip.style.left = `${Math.round(left)}px`;
+  tip.style.top = `${Math.round(top)}px`;
+}
+
+function showInfoTip(anchor, pin) {
+  const text = anchor.getAttribute('data-tip') || '';
+  if (!text) return;
+  const tip = infoTip();
+  const same = tipAnchor === anchor && !tip.hidden;
+  if (tipAnchor && tipAnchor !== anchor) tipAnchor.removeAttribute('aria-describedby');
+  tipAnchor = anchor;
+  tipPinned = pin ? true : (same ? tipPinned : false);
+  tip.textContent = text;
+  anchor.setAttribute('aria-describedby', 'tip');
+  tip.hidden = false;
+  placeInfoTip(anchor);
+}
+
+function hideInfoTip() {
+  const tip = document.getElementById('tip');
+  if (tipAnchor) tipAnchor.removeAttribute('aria-describedby');
+  tipAnchor = null;
+  tipPinned = false;
+  if (tip) tip.hidden = true;
+}
+
+function onInfoTip(e) {
+  const btn = tipButtonFrom(e.target);
+  if (e.type === 'mouseover') {
+    if (btn) showInfoTip(btn, false);
+    return;
+  }
+  if (e.type === 'mouseout') {
+    if (tipPinned || !btn || btn !== tipAnchor) return;
+    const next = e.relatedTarget && e.relatedTarget.closest && e.relatedTarget.closest('button.info[data-tip]');
+    if (next || (e.relatedTarget && btn.contains(e.relatedTarget))) return;
+    hideInfoTip();
+    return;
+  }
+  if (e.type === 'focusin') {
+    if (!btn) return;
+    tipFocusAt = performance.now();
+    showInfoTip(btn, false);
+    return;
+  }
+  if (e.type === 'focusout') {
+    if (tipPinned || !btn || btn !== tipAnchor) return;
+    if (e.relatedTarget && btn.contains(e.relatedTarget)) return;
+    hideInfoTip();
+    return;
+  }
+  if (e.type === 'click') {
+    if (!btn) {
+      if (tipAnchor) hideInfoTip();
+      return;
+    }
+    e.preventDefault();
+    const tip = infoTip();
+    if (tipAnchor === btn && tipPinned && !tip.hidden) hideInfoTip();
+    else showInfoTip(btn, true);
+  }
+}
+
 // ---------- routing ----------
 
 function route() {
+  hideInfoTip();
   const hash = location.hash || '#/';
   const [path, query] = hash.slice(1).split('?');
   const params = new URLSearchParams(query || '');
@@ -2482,6 +2585,23 @@ function isTypingTarget(el) {
   return tag === 'input' || tag === 'textarea' || tag === 'select' || !!(el && el.isContentEditable);
 }
 
+infoTip();
+document.addEventListener('mouseover', onInfoTip);
+document.addEventListener('mouseout', onInfoTip);
+document.addEventListener('focusin', onInfoTip);
+document.addEventListener('focusout', onInfoTip);
+document.addEventListener('click', onInfoTip, true);
+document.addEventListener('scroll', () => {
+  if (tipAnchor && performance.now() - tipFocusAt < 200) {
+    placeInfoTip(tipAnchor);
+    return;
+  }
+  hideInfoTip();
+}, true);
+window.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') hideInfoTip();
+});
+
 window.addEventListener('keydown', (e) => {
   if (e.metaKey || e.ctrlKey || e.altKey) return;
   if (isTypingTarget(e.target) || isTypingTarget(document.activeElement)) return;
@@ -2521,6 +2641,7 @@ window.addEventListener('drop', (e) => {
 window.addEventListener('hashchange', route);
 let resizeTimer;
 window.addEventListener('resize', () => {
+  hideInfoTip();
   clearTimeout(resizeTimer);
   resizeTimer = setTimeout(() => { if (document.getElementById('daily')) renderOverviewBody(); }, 200);
 });
