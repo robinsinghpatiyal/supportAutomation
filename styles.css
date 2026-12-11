@@ -389,17 +389,19 @@ table.report-review th.end-reason,
 table.report-review td.end-reason { white-space: normal; max-width: 11em; min-width: 8em; }
 table.list.compact td { padding: 8px 10px; }
 table.review-list { table-layout: fixed; width: 100%; }
-table.review-list col.col-when { width: 130px; }
-table.review-list col.col-employer { width: 130px; }
+table.review-list col.col-when { width: 118px; }
+table.review-list col.col-employer { width: 120px; }
 table.review-list col.col-first { width: auto; }
-table.review-list col.col-msgs { width: 108px; }
-table.review-list th.msgs { overflow: visible; text-overflow: clip; }
-table.review-list td.msgs { white-space: nowrap; color: var(--muted); }
-table.review-list col.col-topic { width: 100px; }
+table.review-list col.col-emsg { width: 72px; }
+table.review-list col.col-bmsg { width: 50px; }
+table.review-list col.col-amsg { width: 56px; }
+table.review-list th.msgcol { white-space: normal; overflow: visible; text-overflow: clip; line-height: 1.25; vertical-align: bottom; text-align: right; padding-left: 6px; padding-right: 10px; }
+table.review-list td.msgs { white-space: nowrap; text-align: right; padding-left: 6px; padding-right: 10px; }
+table.review-list col.col-topic { width: 96px; }
 table.review-list col.col-handoff { width: 110px; }
 table.review-list col.col-botcsat { width: 80px; }
 table.review-list col.col-agentcsat { width: 90px; }
-table.review-list col.col-outcome { width: 120px; }
+table.review-list col.col-outcome { width: 110px; }
 table.review-list col.col-queues { width: 90px; }
 table.review-list col.col-review { width: 90px; }
 table.review-list th { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

@@ -18,7 +18,7 @@ import {
   OOO_HANDLING_LABEL, OUTCOME_DISPLAY, FAILURE_TAG_LABEL, INTENT_LABEL, EVALUATOR_CHECK_LABEL,
   REPLY_TYPE_LABEL, TOOL_NAME_LABEL, TOOL_RESULT_LABEL, HANDOFF_PHASE_LABEL, HANDOFF_STATUS_LABEL,
   LANGUAGE_LABEL, END_REASONS, END_REASON_LABEL, END_REASON_HELP, END_REASON_COLUMN_HELP, END_REASON_NOTE,
-  EMPLOYER_MESSAGES_HELP, BOT_REPLIES_HELP, MESSAGE_COUNTS_HELP,
+  EMPLOYER_MESSAGES_HELP, BOT_REPLIES_HELP, AGENT_MESSAGES_HELP,
   lookupLabel, plainLabel,
 } from './config.js';
 import { dailyChart } from './chart.js';
@@ -1398,7 +1398,9 @@ function renderReportListBody(rows) {
             ? `<th>${esc(h)}${infoBtn(EMPLOYER_MESSAGES_HELP, h)}</th>`
             : h === 'bot_replies'
               ? `<th>${esc(h)}${infoBtn(BOT_REPLIES_HELP, h)}</th>`
-              : `<th>${esc(h)}</th>`
+              : h === 'agent_messages'
+                ? `<th>${esc(h)}${infoBtn(AGENT_MESSAGES_HELP, h)}</th>`
+                : `<th>${esc(h)}</th>`
       )).join('')}</tr></thead>
       <tbody>${slice.map((c) => {
         const row = reportDrillRow(c);
@@ -1423,6 +1425,7 @@ function renderReportListBody(rows) {
           <td>${esc(row.entry_page)}</td>
           <td class="num">${esc(row.employer_messages)}</td>
           <td class="num">${esc(row.bot_replies)}</td>
+          <td class="num">${esc(row.agent_messages)}</td>
           <td class="handoff-cell">${reportHandoffChip(row.handoff)}</td>
           <td class="report-transcript">
             <span class="report-transcript-preview">${esc(transcriptPreview(row.transcript))}</span>
@@ -1503,11 +1506,11 @@ function renderListBody() {
     </div>
     <div class="table-wrap compact-wrap"><table class="list compact review-list">
       <colgroup>
-        <col class="col-when"><col class="col-employer"><col class="col-first"><col class="col-msgs"><col class="col-topic">
+        <col class="col-when"><col class="col-employer"><col class="col-first"><col class="col-emsg"><col class="col-bmsg"><col class="col-amsg"><col class="col-topic">
         <col class="col-handoff"><col class="col-botcsat"><col class="col-agentcsat"><col class="col-outcome">
         <col class="col-queues"><col class="col-review">
       </colgroup>
-      <thead><tr><th>When</th><th>Employer</th><th>First message</th><th class="msgs">Messages${infoBtn(MESSAGE_COUNTS_HELP, 'Messages')}</th><th>Topic</th><th>Handoff</th><th>Bot CSAT</th><th>Human connect CSAT</th><th>Outcome</th><th>Queues</th><th>Review</th></tr></thead>
+      <thead><tr><th>When</th><th>Employer</th><th>First message</th><th class="msgcol">Employer<br>msgs${infoBtn(EMPLOYER_MESSAGES_HELP, 'Employer messages')}</th><th class="msgcol">Bot<br>msgs${infoBtn(BOT_REPLIES_HELP, 'Bot messages')}</th><th class="msgcol">Agent<br>msgs${infoBtn(AGENT_MESSAGES_HELP, 'Agent messages')}</th><th>Topic</th><th>Handoff</th><th>Bot CSAT</th><th>Human connect CSAT</th><th>Outcome</th><th>Queues</th><th>Review</th></tr></thead>
       <tbody>${slice.map((c) => {
         const first = c.messages.find((m) => m.speaker === 'User');
         const firstText = first ? String(first.text || '').replace(/\s+/g, ' ').trim() : '';
@@ -1527,7 +1530,9 @@ function renderListBody() {
             </div>
           </td>
           <td class="first-msg" title="${esc(firstText || '(no message)')}">${esc(firstText || '(no message)')}</td>
-          <td class="msgs num" aria-label="${esc(`${c.userMessages ?? 0} employer messages, ${c.botReplies ?? 0} bot replies`)}">${esc(c.userMessages ?? 0)} · ${esc(c.botReplies ?? 0)}</td>
+          <td class="msgs num">${esc(c.userMessages ?? 0)}</td>
+          <td class="msgs num">${esc(c.botReplies ?? 0)}</td>
+          <td class="msgs num">${esc(c.agentMessages ?? 0)}</td>
           <td>${esc(plainLabel(c.primaryIntent, INTENT_LABEL))}</td>
           <td>${handoffChip(c)}</td>
           <td>${csatListChip(c.botCsatState, c.botCsatSource, c.botCsatTypedText, c.botCsatAskedBy === 'bot' ? botCsatReviewTip(c) : '')}</td>
@@ -1536,7 +1541,7 @@ function renderListBody() {
           <td>${queueChips(c, { max: 2 })}</td>
           <td>${reviewPill(review)}</td>
         </tr>`;
-      }).join('') || '<tr><td colspan="11" class="muted" style="padding:24px">No chats match these filters.</td></tr>'}</tbody>
+      }).join('') || '<tr><td colspan="13" class="muted" style="padding:24px">No chats match these filters.</td></tr>'}</tbody>
     </table></div>
     ${pages > 1 ? `<div class="pager"><button class="btn" id="prev" ${state.page === 1 ? 'disabled' : ''}>Previous</button><span class="muted">Page ${state.page} of ${pages}</span><button class="btn" id="next" ${state.page === pages ? 'disabled' : ''}>Next</button></div>` : ''}`;
   body.querySelectorAll('tr.row').forEach((tr) => tr.addEventListener('click', () => {
@@ -1596,7 +1601,8 @@ function transcriptText(c) {
     `Time (IST): ${c.dateIST || '–'} ${c.timeIST || ''}`.trim(),
     `Conversation time: ${fmtDuration(c.durationSeconds)}`,
     `Employer messages: ${c.userMessages ?? 0}`,
-    `Bot replies: ${c.botReplies ?? 0}`,
+    `Bot messages: ${c.botReplies ?? 0}`,
+    `Agent messages: ${c.agentMessages ?? 0}`,
     `Bot score: ${c.botScorePct === null ? '–' : `${Math.round(c.botScorePct)}%`}`,
     `Bot CSAT: ${csatDisplay(c.botCsatState, c.botCsatSource)}${c.botCsatAfterClosed ? ' (after support was closed)' : ''}`,
     `Human connect CSAT: ${csatDisplay(c.agentCsatState, c.agentCsatSource)}`,
@@ -1761,7 +1767,8 @@ function renderDetail(id, { keepScroll } = {}) {
                 ${c.entryPage ? `<span>Opened from <b>${esc(plainLabel(c.entryPage))}</b></span>` : ''}
                 <span>Ended: <b>${esc(END_REASON_LABEL[c.endReason] || '–')}</b>${infoBtn(END_REASON_HELP[c.endReason] || END_REASON_COLUMN_HELP, 'Chat end reason')}</span>
                 <span>Employer messages <b class="num">${esc(c.userMessages ?? 0)}</b>${infoBtn(EMPLOYER_MESSAGES_HELP, 'Employer messages')}</span>
-                <span>Bot replies <b class="num">${esc(c.botReplies ?? 0)}</b>${infoBtn(BOT_REPLIES_HELP, 'Bot replies')}</span>
+                <span>Bot messages <b class="num">${esc(c.botReplies ?? 0)}</b>${infoBtn(BOT_REPLIES_HELP, 'Bot messages')}</span>
+                <span>Agent messages <b class="num">${esc(c.agentMessages ?? 0)}</b>${infoBtn(AGENT_MESSAGES_HELP, 'Agent messages')}</span>
                 <span>Topic <b>${esc(plainLabel(c.primaryIntent, INTENT_LABEL))}</b></span>
                 ${c.languages.length ? `<span>Language <b>${esc(c.languages.map((l) => plainLabel(l, LANGUAGE_LABEL)).join(', '))}</b></span>` : ''}
                 <span>Chat length <b>${esc(fmtDuration(c.durationSeconds))}</b></span>
@@ -1983,8 +1990,9 @@ function renderRules() {
       <p class="muted">Review → Report, and the rows behind a report number. Export these rows uses these headers, with the full transcript: ${REPORT_DRILL_HEADERS.map(esc).join(', ')}.</p>
       <dl>
         <dt>Chat type</dt><dd>Working hours or Non Working hours, from the 9:00–19:00 IST chat-start clock.</dd>
-        <dt>employer_messages</dt><dd>${esc(EMPLOYER_MESSAGES_HELP)} Also shown in the Review list (Messages column, first number) and on the chat page.</dd>
-        <dt>bot_replies</dt><dd>${esc(BOT_REPLIES_HELP)} Also shown in the Review list (Messages column, second number) and on the chat page.</dd>
+        <dt>employer_messages</dt><dd>${esc(EMPLOYER_MESSAGES_HELP)} Shown as "Employer msgs" in the Review list and on the chat page.</dd>
+        <dt>bot_replies</dt><dd>${esc(BOT_REPLIES_HELP)} Shown as "Bot msgs" in the Review list and on the chat page.</dd>
+        <dt>agent_messages</dt><dd>${esc(AGENT_MESSAGES_HELP)} Shown as "Agent msgs" in the Review list and on the chat page.</dd>
         <dt>handoff</dt><dd>Agent joined; Handshake needed - OOO; Edge case (Handshake failure: the reason); Edge case (API failure) when a lookup failed (a system issue other than the handoff itself, or an evaluator lookup or session error — an AI model fallback alone is not a failure); Edge case (Unresolved by bot); otherwise BOT resolved.</dd>
         <dt>BOT CSAT Sent / Human CSAT Triggered</dt><dd>Sent or Not Sent.</dd>
         <dt>BOT CSAT response / Human CSAT Response</dt><dd>Yes, No, or NA when sent; — when not sent. A typed answer shows the typed text on hover.</dd>
