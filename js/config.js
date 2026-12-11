@@ -612,6 +612,9 @@ export const END_REASON_LABEL = Object.fromEntries(END_REASONS.map((r) => [r.key
 
 export const END_REASON_HELP = Object.fromEntries(END_REASONS.map((r) => [r.key, r.help]));
 
+export const EMPLOYER_MESSAGES_HELP = 'Messages the employer typed in the bot chat. CSAT and follow-up button clicks, platform lines and messages to the agent are not counted, so this can be 0 when the employer only clicked a button.';
+export const BOT_REPLIES_HELP = "Bot messages after the employer's first message. The welcome message and the platform's own lines (CSAT questions, the follow-up question) are not counted.";
+export const MESSAGE_COUNTS_HELP = "First number: messages the employer typed to the bot (button clicks and messages to the agent are not counted). Second number: bot replies after the employer's first message (the welcome message and platform lines are not counted).";
 export const END_REASON_COLUMN_HELP = 'How the chat ended. Employer closed (with agent): the employer closed it while an agent was in it. Agent resolved: the agent resolved it. Agent never closed: an agent joined and there is no resolved, closed, timed out, or failed event after that join. Idle timeout: the platform idle timeout line, when no earlier ending matched. No end signal: none of those. A timed out or failed handoff is not an ending.';
 
 export const END_REASON_NOTE = 'The idle timeout line started on 7 Dec 2026 around 13:20 IST, so older chats show No end signal. BlueMachines does not record the employer closing the chat while with the bot; those chats are usually No end signal.';
