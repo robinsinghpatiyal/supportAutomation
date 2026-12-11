@@ -60,7 +60,7 @@ const SHORT = {
 
 export const AUDIT_HEADERS = [
   'conversation_id', 'date_ist', 'time_ist', 'conversation_seconds', 'employer_name',
-  'employer_number', 'apna_employer_id', 'entry_page', 'employer_messages', 'bot_replies',
+  'employer_number', 'apna_employer_id', 'entry_page', 'employer_messages', 'bot_replies', 'agent_messages',
   'outcome', 'bot_score_pct', 'handoff', 'explicitly_resolved', 'bot_csat', 'bot_csat_reason',
   'agent_csat_response', 'agent_csat_reason', 'agent_csat_triggered', 'handoff_results', 'handoff_reason',
   'not_happened_reason', 'ooo_handling', 'anger_flag', 'csat_asked_count_by_human',
@@ -72,7 +72,7 @@ export const AUDIT_HEADERS = [
 export const FULL_HEADERS = [
   'conversation_id', 'date_ist', 'time_ist', 'conversation_seconds', 'employer_name', 'employer_number',
   'apna_employer_id', 'company_name', 'entry_page', 'primary_intent',
-  'employer_messages', 'bot_replies', 'handoff', 'handoff_detail', 'handoff_wait_seconds', 'outcome',
+  'employer_messages', 'bot_replies', 'agent_messages', 'handoff', 'handoff_detail', 'handoff_wait_seconds', 'outcome',
   'explicitly_resolved', 'bot_score_pct', 'helpfulness_10',
   'bot_csat', 'bot_csat_trigger', 'bot_csat_after_closed', 'agent_csat', 'agent_csat_reason', 'handoff_requests',
   'handoff_happened', 'handoff_results', 'handoff_reasons', 'anger_flag',
@@ -499,6 +499,7 @@ function auditValues(c) {
     entry_page: c.entryPage ? plainLabel(c.entryPage) : DASH,
     employer_messages: c.userMessages ?? 0,
     bot_replies: c.botReplies ?? 0,
+    agent_messages: c.agentMessages ?? 0,
     outcome: outcomeLabel(c) || DASH,
     bot_score_pct: secondsOrDash(c.botScorePct),
     handoff: handoffExport(c),
@@ -578,6 +579,7 @@ export function fullRows(convs, { escalations } = {}) {
       primary_intent: c.primaryIntent ? plainLabel(c.primaryIntent, INTENT_LABEL) : DASH,
       employer_messages: v.employer_messages,
       bot_replies: v.bot_replies,
+      agent_messages: v.agent_messages,
       handoff: v.handoff,
       handoff_detail: dash(c.handoffDetail),
       handoff_wait_seconds: secondsOrDash(c.handoffWaitSeconds),
