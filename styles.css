@@ -392,6 +392,9 @@ table.review-list { table-layout: fixed; width: 100%; }
 table.review-list col.col-when { width: 130px; }
 table.review-list col.col-employer { width: 130px; }
 table.review-list col.col-first { width: auto; }
+table.review-list col.col-msgs { width: 108px; }
+table.review-list th.msgs { overflow: visible; text-overflow: clip; }
+table.review-list td.msgs { white-space: nowrap; color: var(--muted); }
 table.review-list col.col-topic { width: 100px; }
 table.review-list col.col-handoff { width: 110px; }
 table.review-list col.col-botcsat { width: 80px; }
