@@ -396,6 +396,7 @@ table.review-list col.col-emsg { width: 72px; }
 table.review-list col.col-bmsg { width: 50px; }
 table.review-list col.col-amsg { width: 56px; }
 table.review-list th.msgcol { white-space: normal; overflow: visible; text-overflow: clip; line-height: 1.25; vertical-align: bottom; text-align: right; padding-left: 6px; padding-right: 10px; }
+table.review-list .handoff-sub { margin-top: 2px; line-height: 1.25; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 table.review-list td.msgs { white-space: nowrap; text-align: right; padding-left: 6px; padding-right: 10px; }
 table.review-list col.col-topic { width: 96px; }
 table.review-list col.col-handoff { width: 110px; }

@@ -1,1 +1,1 @@
-export const BUILD = { label: 'message-columns · commit 1', date: '11 Dec 2026' };
+export const BUILD = { label: 'handoff-category · commit 1', date: '14 Dec 2026' };

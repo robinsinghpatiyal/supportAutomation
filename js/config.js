@@ -612,6 +612,16 @@ export const END_REASON_LABEL = Object.fromEntries(END_REASONS.map((r) => [r.key
 
 export const END_REASON_HELP = Object.fromEntries(END_REASONS.map((r) => [r.key, r.help]));
 
+export const HANDOFF_CATEGORY_HELP = 'What happened with a human, one value per chat (first match): Agent joined: a human agent joined. Handshake needed - OOO: a person was needed, the platform said support was closed, no agent joined. Edge case (Handshake failure: reason): a person was needed or requested in working hours but no agent joined. Edge case (API failure): a lookup or system error. Edge case (Unresolved by bot): no human involved and the evaluator says the bot did not solve it. BOT resolved: none of the above.';
+export const HANDOFF_CATEGORY_FILTERS = [
+  { value: 'agent_joined', label: 'Agent joined' },
+  { value: 'bot_resolved', label: 'BOT resolved' },
+  { value: 'needed_ooo', label: 'Handshake needed - OOO' },
+  { value: 'edge', label: 'Edge case (any)' },
+  { value: 'edge_handshake', label: 'Edge case: Handshake failure' },
+  { value: 'edge_api', label: 'Edge case: API failure' },
+  { value: 'edge_unresolved', label: 'Edge case: Unresolved by bot' },
+];
 export const EMPLOYER_MESSAGES_HELP = 'Messages the employer typed in the bot chat. CSAT and follow-up button clicks, platform lines and messages to the agent are not counted, so this can be 0 when the employer only clicked a button.';
 export const BOT_REPLIES_HELP = "Bot messages after the employer's first message. The welcome message and the platform's own lines (CSAT questions, the follow-up question) are not counted.";
 export const AGENT_MESSAGES_HELP = 'Messages the human support agent sent in the chat. Platform events (join, resolve, the agent CSAT question) are not counted. 0 when no agent joined.';
