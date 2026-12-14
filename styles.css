@@ -424,6 +424,7 @@ table.review-list .employer-phone {
 }
 .employer:hover .hover-card { display: block; }
 .when-one { white-space: nowrap; }
+.when-one .chat-type { margin-top: 2px; }
 .score-mute { font-size: 11px; color: var(--muted); margin-left: 6px; }
 
 @media (max-width: 900px) {

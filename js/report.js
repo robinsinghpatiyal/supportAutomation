@@ -509,6 +509,12 @@ export function handoffCategory(c) {
   return { key: 'bot_resolved', edge: null, label: 'BOT resolved', detail: '' };
 }
 
+// Working hours / Non Working hours from the 9:00–19:00 IST chat-start clock. Used by the
+// Reports download, the Review list, the chat page, Export for audit and the transcript download.
+export function chatType(c) {
+  return c && c.inSupportHours === true ? 'Working hours' : 'Non Working hours';
+}
+
 export function reportCategory(c) {
   return handoffCategory(c).label;
 }
@@ -583,7 +589,7 @@ export function reportDrillRow(c) {
     agent_messages: chat.agentMessages ?? 0,
     handoff: reportCategory(chat),
     transcript: cleanTranscript(chat),
-    chat_type: chat.inSupportHours === true ? 'Working hours' : 'Non Working hours',
+    chat_type: chatType(chat),
     bot_csat_sent: bot.sent,
     bot_csat_response: bot.response,
     human_csat_triggered: human.sent,
