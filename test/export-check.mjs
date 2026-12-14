@@ -77,8 +77,8 @@ const auditByCol = (col) => {
 };
 
 const handoffCol = auditByCol('handoff');
-const handoffYesEngaged = conversations.filter((c, i) => c.engaged && handoffCol[i] === 'Yes').length;
-const joinedNoEmployerMessage = conversations.filter((c, i) => !c.engaged && handoffCol[i] === 'Yes').length;
+const handoffYesEngaged = conversations.filter((c, i) => c.engaged && handoffCol[i] === 'Agent joined').length;
+const joinedNoEmployerMessage = conversations.filter((c, i) => !c.engaged && handoffCol[i] === 'Agent joined').length;
 
 const csatDsat = auditByCol('explicitly_resolved').filter((v) => v === 'CSAT' || v === 'DSAT').length;
 const expectedCsatDsat = conversations.filter((c) => {

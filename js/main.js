@@ -9,6 +9,7 @@ import {
   DASHBOARD_FIELDS, DASHBOARD_GROUPS, HANDSHAKE_FAILED_REASONS, HUMAN_CSAT_NOT_SENT,
   OOO_MESSAGE_ISSUES, OOO_NOT_JUDGED_KEY, OOO_NOT_JUDGED_LABEL,
   reportRows, reportCellChats, reportDrillRow, dashboardKpis,
+  handoffCategory, matchesHandoffCategory,
 } from './report.js';
 import { outcomeLabel } from './handoffs.js';
 import { BUILD } from './version.js';
@@ -18,7 +19,7 @@ import {
   OOO_HANDLING_LABEL, OUTCOME_DISPLAY, FAILURE_TAG_LABEL, INTENT_LABEL, EVALUATOR_CHECK_LABEL,
   REPLY_TYPE_LABEL, TOOL_NAME_LABEL, TOOL_RESULT_LABEL, HANDOFF_PHASE_LABEL, HANDOFF_STATUS_LABEL,
   LANGUAGE_LABEL, END_REASONS, END_REASON_LABEL, END_REASON_HELP, END_REASON_COLUMN_HELP, END_REASON_NOTE,
-  EMPLOYER_MESSAGES_HELP, BOT_REPLIES_HELP, AGENT_MESSAGES_HELP,
+  EMPLOYER_MESSAGES_HELP, BOT_REPLIES_HELP, AGENT_MESSAGES_HELP, HANDOFF_CATEGORY_HELP, HANDOFF_CATEGORY_FILTERS,
   lookupLabel, plainLabel,
 } from './config.js';
 import { dailyChart } from './chart.js';
@@ -53,7 +54,7 @@ const state = {
   filters: {
     from: '', to: '', q: '', cat: '', handoff: '', handoffResult: '', handoffReason: '',
     handoffHappened: '', notHappened: '', oooHandling: '', handoffTopic: '', trigger: '',
-    needed: '', requested: '', neededWhileClosed: '', outcome: '', endReason: '',
+    needed: '', requested: '', neededWhileClosed: '', outcome: '', endReason: '', handoffCat: '',
     botCsat: '', agentCsat: '', tag: '', yesRequest: '', evalVersion: '', hideTests: true, engagedOnly: true,
   },
   agentFilters: { agent: '', answer: '', outcome: '', q: '', sort: 'chats' },
@@ -252,6 +253,7 @@ function matchesDispositionFilters(c, f) {
   if (f.neededWhileClosed === 'yes' && !d.neededWhileClosed) return false;
   if (f.outcome && outcomeLabel(c) !== f.outcome) return false;
   if (f.endReason && c.endReason !== f.endReason) return false;
+  if (f.handoffCat && !matchesHandoffCategory(c, f.handoffCat)) return false;
   return true;
 }
 
@@ -997,6 +999,7 @@ function applyListParams(params) {
   if (params.has('neededWhileClosed')) f.neededWhileClosed = params.get('neededWhileClosed');
   if (params.has('outcome')) f.outcome = params.get('outcome');
   if (params.has('endReason') && END_REASON_LABEL[params.get('endReason')]) f.endReason = params.get('endReason');
+  if (params.has('handoffCat') && HANDOFF_CATEGORY_FILTERS.some((o) => o.value === params.get('handoffCat'))) f.handoffCat = params.get('handoffCat');
   if (params.has('botCsat')) f.botCsat = params.get('botCsat');
   if (params.has('agentCsat')) f.agentCsat = params.get('agentCsat');
   if (params.has('tag')) f.tag = params.get('tag');
@@ -1057,6 +1060,7 @@ function filterChipItems() {
   if (f.neededWhileClosed === 'yes') add('neededWhileClosed', 'Needed while closed');
   if (f.outcome) add('outcome', f.outcome);
   if (f.endReason) add('endReason', `Ended by: ${END_REASON_LABEL[f.endReason] || f.endReason}`);
+  if (f.handoffCat) add('handoffCat', `Handoff: ${HANDOFF_CATEGORY_FILTERS.find((o) => o.value === f.handoffCat)?.label || f.handoffCat}`);
   if (f.botCsat) add('botCsat', `Bot CSAT: ${CSAT_FILTERS.find((o) => o.value === f.botCsat)?.label || f.botCsat}`);
   if (f.agentCsat) add('agentCsat', `Human connect CSAT: ${CSAT_FILTERS.find((o) => o.value === f.agentCsat)?.label || f.agentCsat}`);
   if (f.tag) add('tag', plainLabel(f.tag, FAILURE_TAG_LABEL));
@@ -1071,6 +1075,7 @@ function clearFilter(key) {
   else if (key === 'engagedOnly') f.engagedOnly = true;
   else if (key in f) f[key] = '';
   if (key === 'endReason') writeListParam('endReason', '');
+  if (key === 'handoffCat') writeListParam('handoffCat', '');
 }
 
 function clearAllExtraFilters() {
@@ -1088,12 +1093,14 @@ function clearAllExtraFilters() {
   f.neededWhileClosed = '';
   f.outcome = '';
   f.endReason = '';
+  f.handoffCat = '';
   f.botCsat = '';
   f.agentCsat = '';
   f.tag = '';
   f.yesRequest = '';
   f.engagedOnly = true;
   writeListParam('endReason', '');
+  writeListParam('handoffCat', '');
 }
 
 function renderFilterChips() {
@@ -1113,6 +1120,10 @@ function renderFilterChips() {
     if (b.dataset.clear === 'endReason') {
       const ended = app.querySelector('#f-end-reason');
       if (ended) ended.value = '';
+    }
+    if (b.dataset.clear === 'handoffCat') {
+      const sel = app.querySelector('#f-handoff-cat');
+      if (sel) sel.value = '';
     }
     renderListBody();
     renderFilterChips();
@@ -1168,6 +1179,11 @@ function renderList(params) {
     <div class="card pad ${report ? 'hidden' : ''}" id="list-filters">
       <div class="filters">
         <div class="field grow"><label for="f-q">Search</label><input type="search" id="f-q" placeholder="Name, phone, user id, conversation id or any text" value="${esc(f.q)}"></div>
+        <div class="field"><label for="f-handoff-cat">Handoff</label>
+          <select id="f-handoff-cat">
+            <option value="">Any</option>
+            ${HANDOFF_CATEGORY_FILTERS.map((o) => `<option value="${esc(o.value)}" ${f.handoffCat === o.value ? 'selected' : ''}>${esc(o.label)}</option>`).join('')}
+          </select></div>
         <div class="field"><label for="f-end-reason">Ended by</label>
           <select id="f-end-reason">
             <option value="">Any</option>
@@ -1230,6 +1246,7 @@ function renderList(params) {
       state.page = 1;
       if (key === 'cat') history.replaceState(null, '', f.cat ? `#/list?cat=${f.cat}` : '#/list');
       if (key === 'endReason') writeListParam('endReason', value);
+      if (key === 'handoffCat') writeListParam('handoffCat', value);
       renderListBody();
       renderFilterChips();
     });
@@ -1242,6 +1259,7 @@ function renderList(params) {
   bindSel('#f-trigger', 'trigger');
   bindSel('#f-outcome', 'outcome');
   bindSel('#f-end-reason', 'endReason');
+  bindSel('#f-handoff-cat', 'handoffCat');
   bindSel('#f-bot-csat', 'botCsat');
   bindSel('#f-agent-csat', 'agentCsat');
   bindSel('#f-tag', 'tag');
@@ -1271,15 +1289,19 @@ function botCsatNotes(c) {
   return bits.length ? ` <span class="muted small">(${esc(bits.join(', '))})</span>` : '';
 }
 
+// Same value as the Reports download's handoff column. Edge cases show their type underneath.
 function handoffChip(c) {
-  const d = c.disposition || {};
-  if (d.happened) return '<span class="chip good">Agent joined</span>';
-  if (!(d.needed === 'not_needed' && d.requested === 'not_needed') && d.notHappenedReason) {
-    const alert = d.notHappenedReason === 'needed_not_requested' || d.notHappenedReason === 'said_connecting_only';
-    const text = NOT_HAPPENED_CHIP[d.notHappenedReason] || NOT_HAPPENED_LABEL[d.notHappenedReason] || d.notHappenedReason;
-    return `<span class="chip ${alert ? 'alert' : 'warn'}" title="${esc(NOT_HAPPENED_LABEL[d.notHappenedReason] || '')}">${alert ? '⚠ ' : ''}${esc(text)}</span>`;
+  const cat = handoffCategory(c);
+  if (cat.key === 'agent_joined') return '<span class="chip good">Agent joined</span>';
+  if (cat.key === 'needed_ooo') return '<span class="chip warn">Handshake needed - OOO</span>';
+  if (cat.key === 'edge') {
+    const alert = cat.edge === 'handshake' && (cat.reason === 'needed_not_requested' || cat.reason === 'said_connecting_only');
+    const sub = cat.edge === 'handshake'
+      ? `Handshake failure: ${NOT_HAPPENED_CHIP[cat.reason] || NOT_HAPPENED_LABEL[cat.reason] || cat.reason}`
+      : cat.detail;
+    return `<span class="chip ${cat.edge === 'unresolved' ? 'warn' : 'alert'}" title="${esc(cat.label)}">${alert ? '⚠ ' : ''}Edge case</span><div class="muted small handoff-sub" title="${esc(cat.label)}">${esc(sub)}</div>`;
   }
-  return '<span class="muted">–</span>';
+  return '<span class="chip">BOT resolved</span>';
 }
 
 function csatListChip(stateVal, source, typedText, tip) {
@@ -1302,22 +1324,18 @@ function verdictChip(label, value, cls = '') {
 
 function verdictBar(c) {
   const d = c.disposition || {};
-  let handoff = 'Not needed';
-  let handoffCls = '';
-  if (d.happened) {
-    handoff = 'Agent joined';
-    handoffCls = 'good';
-  } else if (!(d.needed === 'not_needed' && d.requested === 'not_needed') && d.notHappenedReason) {
-    handoff = NOT_HAPPENED_LABEL[d.notHappenedReason] || d.notHappenedReason;
-    handoffCls = (d.notHappenedReason === 'needed_not_requested' || d.notHappenedReason === 'said_connecting_only') ? 'alert' : 'warn';
-  }
+  const cat = handoffCategory(c);
+  const handoff = cat.label;
+  const handoffCls = cat.key === 'agent_joined' ? 'good'
+    : cat.key === 'needed_ooo' || cat.edge === 'unresolved' ? 'warn'
+      : cat.key === 'edge' ? 'alert' : '';
   const hasAgent = (c.agentSessions || []).length > 0 || c.handoff;
   const agent = hasAgent ? csatDisplay(c.agentCsatState, c.agentCsatSource) : 'No agent chat';
   const ooo = d.oooHandling
     ? verdictChip('Out of hours', OOO_HANDLING_LABEL[d.oooHandling] || d.oooHandling, d.oooHandling !== 'correct' ? 'warn' : '')
     : '';
   return `${verdictChip('Outcome', outcomeLabel(c))}
-      ${verdictChip('Handoff', handoff, handoffCls)}
+      ${verdictChip('Handoff', handoff, handoffCls)}${infoBtn(HANDOFF_CATEGORY_HELP, 'Handoff')}
       ${verdictChip('Bot CSAT', csatDisplay(c.botCsatState, c.botCsatSource), c.botCsat === 'yes' ? 'good' : c.botCsat === 'no' ? 'alert' : '')}
       ${verdictChip('Human connect CSAT', agent, c.agentCsat === 'yes' ? 'good' : c.agentCsat === 'no' ? 'alert' : '')}
       ${ooo}
@@ -1400,7 +1418,9 @@ function renderReportListBody(rows) {
               ? `<th>${esc(h)}${infoBtn(BOT_REPLIES_HELP, h)}</th>`
               : h === 'agent_messages'
                 ? `<th>${esc(h)}${infoBtn(AGENT_MESSAGES_HELP, h)}</th>`
-                : `<th>${esc(h)}</th>`
+                : h === 'handoff'
+                  ? `<th>${esc(h)}${infoBtn(HANDOFF_CATEGORY_HELP, h)}</th>`
+                  : `<th>${esc(h)}</th>`
       )).join('')}</tr></thead>
       <tbody>${slice.map((c) => {
         const row = reportDrillRow(c);
@@ -1510,7 +1530,7 @@ function renderListBody() {
         <col class="col-handoff"><col class="col-botcsat"><col class="col-agentcsat"><col class="col-outcome">
         <col class="col-queues"><col class="col-review">
       </colgroup>
-      <thead><tr><th>When</th><th>Employer</th><th>First message</th><th class="msgcol">Employer<br>msgs${infoBtn(EMPLOYER_MESSAGES_HELP, 'Employer messages')}</th><th class="msgcol">Bot<br>msgs${infoBtn(BOT_REPLIES_HELP, 'Bot messages')}</th><th class="msgcol">Agent<br>msgs${infoBtn(AGENT_MESSAGES_HELP, 'Agent messages')}</th><th>Topic</th><th>Handoff</th><th>Bot CSAT</th><th>Human connect CSAT</th><th>Outcome</th><th>Queues</th><th>Review</th></tr></thead>
+      <thead><tr><th>When</th><th>Employer</th><th>First message</th><th class="msgcol">Employer<br>msgs${infoBtn(EMPLOYER_MESSAGES_HELP, 'Employer messages')}</th><th class="msgcol">Bot<br>msgs${infoBtn(BOT_REPLIES_HELP, 'Bot messages')}</th><th class="msgcol">Agent<br>msgs${infoBtn(AGENT_MESSAGES_HELP, 'Agent messages')}</th><th>Topic</th><th>Handoff${infoBtn(HANDOFF_CATEGORY_HELP, 'Handoff')}</th><th>Bot CSAT</th><th>Human connect CSAT</th><th>Outcome</th><th>Queues</th><th>Review</th></tr></thead>
       <tbody>${slice.map((c) => {
         const first = c.messages.find((m) => m.speaker === 'User');
         const firstText = first ? String(first.text || '').replace(/\s+/g, ' ').trim() : '';
@@ -1589,9 +1609,6 @@ function spokenTranscriptLines(c, renderMessage, renderCall) {
 
 function transcriptText(c) {
   const speaker = { Bot: 'Apna Expert', User: 'Employer', Agent: 'Support agent', Platform: 'Platform' };
-  const handoff = c.handoff
-    ? plainLabel(c.handoffStatus, HANDOFF_STATUS_LABEL)
-    : c.handoffStatus === 'said_only' ? 'Said connecting only' : 'no';
   const header = [
     'APNA EXPERT TRANSCRIPT',
     `Conversation ID: ${c.id || '–'}`,
@@ -1606,7 +1623,7 @@ function transcriptText(c) {
     `Bot score: ${c.botScorePct === null ? '–' : `${Math.round(c.botScorePct)}%`}`,
     `Bot CSAT: ${csatDisplay(c.botCsatState, c.botCsatSource)}${c.botCsatAfterClosed ? ' (after support was closed)' : ''}`,
     `Human connect CSAT: ${csatDisplay(c.agentCsatState, c.agentCsatSource)}`,
-    `Human handoff: ${handoff}`,
+    `Handoff: ${handoffCategory(c).label}`,
   ];
   const messages = spokenTranscriptLines(
     c,
@@ -1993,7 +2010,7 @@ function renderRules() {
         <dt>employer_messages</dt><dd>${esc(EMPLOYER_MESSAGES_HELP)} Shown as "Employer msgs" in the Review list and on the chat page.</dd>
         <dt>bot_replies</dt><dd>${esc(BOT_REPLIES_HELP)} Shown as "Bot msgs" in the Review list and on the chat page.</dd>
         <dt>agent_messages</dt><dd>${esc(AGENT_MESSAGES_HELP)} Shown as "Agent msgs" in the Review list and on the chat page.</dd>
-        <dt>handoff</dt><dd>Agent joined; Handshake needed - OOO; Edge case (Handshake failure: the reason); Edge case (API failure) when a lookup failed (a system issue other than the handoff itself, or an evaluator lookup or session error — an AI model fallback alone is not a failure); Edge case (Unresolved by bot); otherwise BOT resolved.</dd>
+        <dt>handoff</dt><dd>Agent joined; Handshake needed - OOO; Edge case (Handshake failure: the reason); Edge case (API failure) when a lookup failed (a system issue other than the handoff itself, or an evaluator lookup or session error — an AI model fallback alone is not a failure); Edge case (Unresolved by bot); otherwise BOT resolved. The same value is used in the Review list (Handoff column and filter), on the chat page, in Export for audit (handoff column) and in the transcript download (Handoff line).</dd>
         <dt>BOT CSAT Sent / Human CSAT Triggered</dt><dd>Sent or Not Sent.</dd>
         <dt>BOT CSAT response / Human CSAT Response</dt><dd>Yes, No, or NA when sent; — when not sent. A typed answer shows the typed text on hover.</dd>
         <dt>Human CSAT not sent reason</dt><dd>Customer ended, Agent didn't resolve, No agent, Still open, or Timed out; — when the question was sent.</dd>

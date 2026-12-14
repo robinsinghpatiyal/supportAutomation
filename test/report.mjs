@@ -10,7 +10,7 @@ import { METRICS } from '../js/metrics.js';
 import {
   REPORT_COLUMNS, REPORT_COUNT_KEYS, REPORT_DRILL_KEYS, REPORT_DRILL_HEADERS, DASHBOARD_FIELDS,
   reportRows, reportCellChats, reportCategory, reportDrillRow, reportIdentityErrors,
-  humanCsatNotSentLabel,
+  humanCsatNotSentLabel, handoffCategory, matchesHandoffCategory,
 } from '../js/report.js';
 
 let n = 0;
@@ -484,5 +484,29 @@ const audited = {
 };
 runAudit([audited]);
 assert.equal(audited.audit.flow_checks.alert, "Agent didn't resolve the chat, so no CSAT was sent");
+
+// Handoff category: one value per chat, the same in the Reports download, Export for audit and
+// the Review filter.
+const handoffCol = AUDIT_HEADERS.indexOf('handoff');
+fixtureChats.forEach((c, i) => {
+  const cat = handoffCategory(c);
+  assert.equal(cat.label, reportCategory(c), `${c.id} category label`);
+  assert.equal(fixtureAudit[i + 1][handoffCol], reportCategory(c), `${c.id} audit handoff`);
+  assert.equal(reportDrillRow(c).handoff, reportCategory(c), `${c.id} drill handoff`);
+  assert.ok(['agent_joined', 'bot_resolved', 'needed_ooo', 'edge'].includes(cat.key), `${c.id} key ${cat.key}`);
+  assert.equal(matchesHandoffCategory(c, cat.key), true);
+  assert.equal(matchesHandoffCategory(c, ''), true);
+  if (cat.key === 'edge') {
+    assert.equal(matchesHandoffCategory(c, 'edge'), true);
+    assert.equal(matchesHandoffCategory(c, `edge_${cat.edge}`), true);
+  } else {
+    assert.equal(matchesHandoffCategory(c, 'edge'), false);
+  }
+});
+assert.deepEqual(handoffCategory(chat({ disposition: { happened: true } })), { key: 'agent_joined', edge: null, label: 'Agent joined', detail: '' });
+assert.equal(handoffCategory(chat({ outcome: 'unresolved' })).edge, 'unresolved');
+assert.equal(handoffCategory(chat({ outcome: 'unresolved' })).label, 'Edge case (Unresolved by bot)');
+assert.equal(matchesHandoffCategory(chat({ outcome: 'unresolved' }), 'edge_api'), false);
+assert.equal(handoffCategory(chat({ systemIssues: [{ lookup: 'get_job', error: 'timeout' }] })).label, 'Edge case (API failure)');
 
 console.log('Report model checks passed.');

@@ -490,18 +490,37 @@ export function reportCellChats(convs, opts, { day, key } = {}) {
   });
 }
 
-export function reportCategory(c) {
-  if (!c) return 'BOT resolved';
-  if (agentJoined(c)) return 'Agent joined';
-  if (handshakeNeededOoo(c)) return 'Handshake needed - OOO';
+// One handoff value per chat, first match wins. Used by the Reports download, the Review list,
+// the chat page, Export for audit and the transcript download, so every place shows the same value.
+// key: agent_joined | needed_ooo | edge | bot_resolved; edge: handshake | api | unresolved | null.
+export function handoffCategory(c) {
+  if (!c) return { key: 'bot_resolved', edge: null, label: 'BOT resolved', detail: '' };
+  if (agentJoined(c)) return { key: 'agent_joined', edge: null, label: 'Agent joined', detail: '' };
+  if (handshakeNeededOoo(c)) return { key: 'needed_ooo', edge: null, label: 'Handshake needed - OOO', detail: '' };
   if (personNeededOrRequested(c) && disp(c).notHappenedReason) {
     const reason = disp(c).notHappenedReason;
-    const label = NOT_HAPPENED_LABEL[reason] || reason;
-    return `Edge case (Handshake failure: ${label})`;
+    const detail = `Handshake failure: ${NOT_HAPPENED_LABEL[reason] || reason}`;
+    return { key: 'edge', edge: 'handshake', reason, label: `Edge case (${detail})`, detail };
   }
-  if (lookupFailed(c)) return 'Edge case (API failure)';
-  if (String(c.outcome || '').toLowerCase() === 'unresolved') return 'Edge case (Unresolved by bot)';
-  return 'BOT resolved';
+  if (lookupFailed(c)) return { key: 'edge', edge: 'api', label: 'Edge case (API failure)', detail: 'API failure' };
+  if (String(c.outcome || '').toLowerCase() === 'unresolved') {
+    return { key: 'edge', edge: 'unresolved', label: 'Edge case (Unresolved by bot)', detail: 'Unresolved by bot' };
+  }
+  return { key: 'bot_resolved', edge: null, label: 'BOT resolved', detail: '' };
+}
+
+export function reportCategory(c) {
+  return handoffCategory(c).label;
+}
+
+// Review filter values (HANDOFF_CATEGORY_FILTERS): a top-level key, 'edge' for any edge case,
+// or 'edge_<type>' for one edge-case type.
+export function matchesHandoffCategory(c, value) {
+  if (!value) return true;
+  const cat = handoffCategory(c);
+  if (value === 'edge') return cat.key === 'edge';
+  if (value.startsWith('edge_')) return cat.key === 'edge' && cat.edge === value.slice(5);
+  return cat.key === value;
 }
 
 function issueText(issue) {

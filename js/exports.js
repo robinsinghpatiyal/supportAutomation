@@ -8,6 +8,7 @@ import {
 import { csatDisplay } from './csat.js';
 import { outcomeLabel } from './handoffs.js';
 import { auditorFields } from './reviews.js';
+import { reportCategory } from './report.js';
 import { toCSV } from './ui.js';
 
 const DASH = '—';
@@ -122,11 +123,10 @@ function reasonLabelOf(r) {
   return r.reasonLabel || (HANDOFF_REASONS.find((x) => x.key === r.reason) || {}).label || 'Other';
 }
 
+// Same value as the Reports download's handoff column (Agent joined, BOT resolved,
+// Handshake needed - OOO, Edge case (...)).
 export function handoffExport(c) {
-  const d = disp(c);
-  if (d.happened) return 'Yes';
-  if ((d.needed && d.needed !== 'not_needed') || (d.requested && d.requested !== 'not_needed')) return 'No';
-  return 'Not needed';
+  return reportCategory(c);
 }
 
 function resolveQuestionAnswer(c) {
