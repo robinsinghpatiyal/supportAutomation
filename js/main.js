@@ -9,7 +9,7 @@ import {
   DASHBOARD_FIELDS, DASHBOARD_GROUPS, HANDSHAKE_FAILED_REASONS, HUMAN_CSAT_NOT_SENT,
   OOO_MESSAGE_ISSUES, OOO_NOT_JUDGED_KEY, OOO_NOT_JUDGED_LABEL,
   reportRows, reportCellChats, reportDrillRow, dashboardKpis,
-  handoffCategory, matchesHandoffCategory,
+  handoffCategory, matchesHandoffCategory, chatType,
 } from './report.js';
 import { outcomeLabel } from './handoffs.js';
 import { BUILD } from './version.js';
@@ -19,7 +19,7 @@ import {
   OOO_HANDLING_LABEL, OUTCOME_DISPLAY, FAILURE_TAG_LABEL, INTENT_LABEL, EVALUATOR_CHECK_LABEL,
   REPLY_TYPE_LABEL, TOOL_NAME_LABEL, TOOL_RESULT_LABEL, HANDOFF_PHASE_LABEL, HANDOFF_STATUS_LABEL,
   LANGUAGE_LABEL, END_REASONS, END_REASON_LABEL, END_REASON_HELP, END_REASON_COLUMN_HELP, END_REASON_NOTE,
-  EMPLOYER_MESSAGES_HELP, BOT_REPLIES_HELP, AGENT_MESSAGES_HELP, HANDOFF_CATEGORY_HELP, HANDOFF_CATEGORY_FILTERS,
+  EMPLOYER_MESSAGES_HELP, BOT_REPLIES_HELP, AGENT_MESSAGES_HELP, HANDOFF_CATEGORY_HELP, HANDOFF_CATEGORY_FILTERS, CHAT_TYPE_HELP,
   lookupLabel, plainLabel,
 } from './config.js';
 import { dailyChart } from './chart.js';
@@ -54,7 +54,7 @@ const state = {
   filters: {
     from: '', to: '', q: '', cat: '', handoff: '', handoffResult: '', handoffReason: '',
     handoffHappened: '', notHappened: '', oooHandling: '', handoffTopic: '', trigger: '',
-    needed: '', requested: '', neededWhileClosed: '', outcome: '', endReason: '', handoffCat: '',
+    needed: '', requested: '', neededWhileClosed: '', outcome: '', endReason: '', handoffCat: '', chatType: '',
     botCsat: '', agentCsat: '', tag: '', yesRequest: '', evalVersion: '', hideTests: true, engagedOnly: true,
   },
   agentFilters: { agent: '', answer: '', outcome: '', q: '', sort: 'chats' },
@@ -254,6 +254,7 @@ function matchesDispositionFilters(c, f) {
   if (f.outcome && outcomeLabel(c) !== f.outcome) return false;
   if (f.endReason && c.endReason !== f.endReason) return false;
   if (f.handoffCat && !matchesHandoffCategory(c, f.handoffCat)) return false;
+  if (f.chatType && (chatType(c) === 'Working hours') !== (f.chatType === 'wh')) return false;
   return true;
 }
 
@@ -1000,6 +1001,7 @@ function applyListParams(params) {
   if (params.has('outcome')) f.outcome = params.get('outcome');
   if (params.has('endReason') && END_REASON_LABEL[params.get('endReason')]) f.endReason = params.get('endReason');
   if (params.has('handoffCat') && HANDOFF_CATEGORY_FILTERS.some((o) => o.value === params.get('handoffCat'))) f.handoffCat = params.get('handoffCat');
+  if (['wh', 'nwh'].includes(params.get('chatType'))) f.chatType = params.get('chatType');
   if (params.has('botCsat')) f.botCsat = params.get('botCsat');
   if (params.has('agentCsat')) f.agentCsat = params.get('agentCsat');
   if (params.has('tag')) f.tag = params.get('tag');
@@ -1060,6 +1062,7 @@ function filterChipItems() {
   if (f.neededWhileClosed === 'yes') add('neededWhileClosed', 'Needed while closed');
   if (f.outcome) add('outcome', f.outcome);
   if (f.endReason) add('endReason', `Ended by: ${END_REASON_LABEL[f.endReason] || f.endReason}`);
+  if (f.chatType) add('chatType', `Chat type: ${f.chatType === 'wh' ? 'Working hours' : 'Non Working hours'}`);
   if (f.handoffCat) add('handoffCat', `Handoff: ${HANDOFF_CATEGORY_FILTERS.find((o) => o.value === f.handoffCat)?.label || f.handoffCat}`);
   if (f.botCsat) add('botCsat', `Bot CSAT: ${CSAT_FILTERS.find((o) => o.value === f.botCsat)?.label || f.botCsat}`);
   if (f.agentCsat) add('agentCsat', `Human connect CSAT: ${CSAT_FILTERS.find((o) => o.value === f.agentCsat)?.label || f.agentCsat}`);
@@ -1076,6 +1079,7 @@ function clearFilter(key) {
   else if (key in f) f[key] = '';
   if (key === 'endReason') writeListParam('endReason', '');
   if (key === 'handoffCat') writeListParam('handoffCat', '');
+  if (key === 'chatType') writeListParam('chatType', '');
 }
 
 function clearAllExtraFilters() {
@@ -1094,6 +1098,7 @@ function clearAllExtraFilters() {
   f.outcome = '';
   f.endReason = '';
   f.handoffCat = '';
+  f.chatType = '';
   f.botCsat = '';
   f.agentCsat = '';
   f.tag = '';
@@ -1101,6 +1106,7 @@ function clearAllExtraFilters() {
   f.engagedOnly = true;
   writeListParam('endReason', '');
   writeListParam('handoffCat', '');
+  writeListParam('chatType', '');
 }
 
 function renderFilterChips() {
@@ -1123,6 +1129,10 @@ function renderFilterChips() {
     }
     if (b.dataset.clear === 'handoffCat') {
       const sel = app.querySelector('#f-handoff-cat');
+      if (sel) sel.value = '';
+    }
+    if (b.dataset.clear === 'chatType') {
+      const sel = app.querySelector('#f-chat-type');
       if (sel) sel.value = '';
     }
     renderListBody();
@@ -1183,6 +1193,12 @@ function renderList(params) {
           <select id="f-handoff-cat">
             <option value="">Any</option>
             ${HANDOFF_CATEGORY_FILTERS.map((o) => `<option value="${esc(o.value)}" ${f.handoffCat === o.value ? 'selected' : ''}>${esc(o.label)}</option>`).join('')}
+          </select></div>
+        <div class="field"><label for="f-chat-type">Chat type</label>
+          <select id="f-chat-type">
+            <option value="">Any</option>
+            <option value="wh" ${f.chatType === 'wh' ? 'selected' : ''}>Working hours</option>
+            <option value="nwh" ${f.chatType === 'nwh' ? 'selected' : ''}>Non Working hours</option>
           </select></div>
         <div class="field"><label for="f-end-reason">Ended by</label>
           <select id="f-end-reason">
@@ -1247,6 +1263,7 @@ function renderList(params) {
       if (key === 'cat') history.replaceState(null, '', f.cat ? `#/list?cat=${f.cat}` : '#/list');
       if (key === 'endReason') writeListParam('endReason', value);
       if (key === 'handoffCat') writeListParam('handoffCat', value);
+      if (key === 'chatType') writeListParam('chatType', value);
       renderListBody();
       renderFilterChips();
     });
@@ -1260,6 +1277,7 @@ function renderList(params) {
   bindSel('#f-outcome', 'outcome');
   bindSel('#f-end-reason', 'endReason');
   bindSel('#f-handoff-cat', 'handoffCat');
+  bindSel('#f-chat-type', 'chatType');
   bindSel('#f-bot-csat', 'botCsat');
   bindSel('#f-agent-csat', 'agentCsat');
   bindSel('#f-tag', 'tag');
@@ -1420,7 +1438,9 @@ function renderReportListBody(rows) {
                 ? `<th>${esc(h)}${infoBtn(AGENT_MESSAGES_HELP, h)}</th>`
                 : h === 'handoff'
                   ? `<th>${esc(h)}${infoBtn(HANDOFF_CATEGORY_HELP, h)}</th>`
-                  : `<th>${esc(h)}</th>`
+                  : h === 'Chat type'
+                    ? `<th>${esc(h)}${infoBtn(CHAT_TYPE_HELP, h)}</th>`
+                    : `<th>${esc(h)}</th>`
       )).join('')}</tr></thead>
       <tbody>${slice.map((c) => {
         const row = reportDrillRow(c);
@@ -1530,14 +1550,14 @@ function renderListBody() {
         <col class="col-handoff"><col class="col-botcsat"><col class="col-agentcsat"><col class="col-outcome">
         <col class="col-queues"><col class="col-review">
       </colgroup>
-      <thead><tr><th>When</th><th>Employer</th><th>First message</th><th class="msgcol">Employer<br>msgs${infoBtn(EMPLOYER_MESSAGES_HELP, 'Employer messages')}</th><th class="msgcol">Bot<br>msgs${infoBtn(BOT_REPLIES_HELP, 'Bot messages')}</th><th class="msgcol">Agent<br>msgs${infoBtn(AGENT_MESSAGES_HELP, 'Agent messages')}</th><th>Topic</th><th>Handoff${infoBtn(HANDOFF_CATEGORY_HELP, 'Handoff')}</th><th>Bot CSAT</th><th>Human connect CSAT</th><th>Outcome</th><th>Queues</th><th>Review</th></tr></thead>
+      <thead><tr><th>When${infoBtn(CHAT_TYPE_HELP, 'Chat type')}</th><th>Employer</th><th>First message</th><th class="msgcol">Employer<br>msgs${infoBtn(EMPLOYER_MESSAGES_HELP, 'Employer messages')}</th><th class="msgcol">Bot<br>msgs${infoBtn(BOT_REPLIES_HELP, 'Bot messages')}</th><th class="msgcol">Agent<br>msgs${infoBtn(AGENT_MESSAGES_HELP, 'Agent messages')}</th><th>Topic</th><th>Handoff${infoBtn(HANDOFF_CATEGORY_HELP, 'Handoff')}</th><th>Bot CSAT</th><th>Human connect CSAT</th><th>Outcome</th><th>Queues</th><th>Review</th></tr></thead>
       <tbody>${slice.map((c) => {
         const first = c.messages.find((m) => m.speaker === 'User');
         const firstText = first ? String(first.text || '').replace(/\s+/g, ' ').trim() : '';
         const review = getReview(c.id);
         const score = c.botScorePct === null ? '' : `<span class="score-mute">${Math.round(c.botScorePct)}%</span>`;
         return `<tr class="row" data-id="${esc(c.id)}">
-          <td class="when-one num">${esc(fmtDate(c.dateIST))} · ${esc(c.timeIST)}</td>
+          <td class="when-one num">${esc(fmtDate(c.dateIST))} · ${esc(c.timeIST)}<div class="muted small chat-type">${esc(chatType(c))}</div></td>
           <td class="employer">
             <span class="employer-name">${esc(c.userName || '–')}</span>
             <span class="employer-phone muted small">${esc(c.phoneNumber || '')}</span>
@@ -1616,6 +1636,7 @@ function transcriptText(c) {
     `User ID: ${transcriptUserId(c) || '–'}`,
     `Employer number: ${c.phoneNumber || '–'}`,
     `Time (IST): ${c.dateIST || '–'} ${c.timeIST || ''}`.trim(),
+    `Chat type: ${chatType(c)}`,
     `Conversation time: ${fmtDuration(c.durationSeconds)}`,
     `Employer messages: ${c.userMessages ?? 0}`,
     `Bot messages: ${c.botReplies ?? 0}`,
@@ -1782,6 +1803,7 @@ function renderDetail(id, { keepScroll } = {}) {
               <h3>Chat</h3>
               <div class="meta">
                 ${c.entryPage ? `<span>Opened from <b>${esc(plainLabel(c.entryPage))}</b></span>` : ''}
+                <span>Chat type: <b>${esc(chatType(c))}</b>${infoBtn(CHAT_TYPE_HELP, 'Chat type')}</span>
                 <span>Ended: <b>${esc(END_REASON_LABEL[c.endReason] || '–')}</b>${infoBtn(END_REASON_HELP[c.endReason] || END_REASON_COLUMN_HELP, 'Chat end reason')}</span>
                 <span>Employer messages <b class="num">${esc(c.userMessages ?? 0)}</b>${infoBtn(EMPLOYER_MESSAGES_HELP, 'Employer messages')}</span>
                 <span>Bot messages <b class="num">${esc(c.botReplies ?? 0)}</b>${infoBtn(BOT_REPLIES_HELP, 'Bot messages')}</span>
@@ -2006,7 +2028,7 @@ function renderRules() {
       <h3>Report drill-down</h3>
       <p class="muted">Review → Report, and the rows behind a report number. Export these rows uses these headers, with the full transcript: ${REPORT_DRILL_HEADERS.map(esc).join(', ')}.</p>
       <dl>
-        <dt>Chat type</dt><dd>Working hours or Non Working hours, from the 9:00–19:00 IST chat-start clock.</dd>
+        <dt>Chat type</dt><dd>${esc(CHAT_TYPE_HELP)} The same value is shown in the Review list (under the time, with a Chat type filter), on the chat page, in Export for audit and Full data export (chat_type) and in the transcript download.</dd>
         <dt>employer_messages</dt><dd>${esc(EMPLOYER_MESSAGES_HELP)} Shown as "Employer msgs" in the Review list and on the chat page.</dd>
         <dt>bot_replies</dt><dd>${esc(BOT_REPLIES_HELP)} Shown as "Bot msgs" in the Review list and on the chat page.</dd>
         <dt>agent_messages</dt><dd>${esc(AGENT_MESSAGES_HELP)} Shown as "Agent msgs" in the Review list and on the chat page.</dd>

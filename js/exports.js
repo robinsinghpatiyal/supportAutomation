@@ -8,7 +8,7 @@ import {
 import { csatDisplay } from './csat.js';
 import { outcomeLabel } from './handoffs.js';
 import { auditorFields } from './reviews.js';
-import { reportCategory } from './report.js';
+import { chatType, reportCategory } from './report.js';
 import { toCSV } from './ui.js';
 
 const DASH = '—';
@@ -60,7 +60,7 @@ const SHORT = {
 };
 
 export const AUDIT_HEADERS = [
-  'conversation_id', 'date_ist', 'time_ist', 'conversation_seconds', 'employer_name',
+  'conversation_id', 'date_ist', 'time_ist', 'chat_type', 'conversation_seconds', 'employer_name',
   'employer_number', 'apna_employer_id', 'entry_page', 'employer_messages', 'bot_replies', 'agent_messages',
   'outcome', 'bot_score_pct', 'handoff', 'explicitly_resolved', 'bot_csat', 'bot_csat_reason',
   'agent_csat_response', 'agent_csat_reason', 'agent_csat_triggered', 'handoff_results', 'handoff_reason',
@@ -71,7 +71,7 @@ export const AUDIT_HEADERS = [
 ];
 
 export const FULL_HEADERS = [
-  'conversation_id', 'date_ist', 'time_ist', 'conversation_seconds', 'employer_name', 'employer_number',
+  'conversation_id', 'date_ist', 'time_ist', 'chat_type', 'conversation_seconds', 'employer_name', 'employer_number',
   'apna_employer_id', 'company_name', 'entry_page', 'primary_intent',
   'employer_messages', 'bot_replies', 'agent_messages', 'handoff', 'handoff_detail', 'handoff_wait_seconds', 'outcome',
   'explicitly_resolved', 'bot_score_pct', 'helpfulness_10',
@@ -492,6 +492,7 @@ function auditValues(c) {
     conversation_id: dash(c.id),
     date_ist: dash(c.dateIST),
     time_ist: dash(c.timeIST),
+    chat_type: chatType(c),
     conversation_seconds: secondsOrDash(c.durationSeconds),
     employer_name: dash(c.userName),
     employer_number: dash(c.phoneNumber),
@@ -570,6 +571,7 @@ export function fullRows(convs, { escalations } = {}) {
       conversation_id: v.conversation_id,
       date_ist: v.date_ist,
       time_ist: v.time_ist,
+      chat_type: v.chat_type,
       conversation_seconds: v.conversation_seconds,
       employer_name: v.employer_name,
       employer_number: v.employer_number,

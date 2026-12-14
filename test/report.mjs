@@ -10,7 +10,7 @@ import { METRICS } from '../js/metrics.js';
 import {
   REPORT_COLUMNS, REPORT_COUNT_KEYS, REPORT_DRILL_KEYS, REPORT_DRILL_HEADERS, DASHBOARD_FIELDS,
   reportRows, reportCellChats, reportCategory, reportDrillRow, reportIdentityErrors,
-  humanCsatNotSentLabel, handoffCategory, matchesHandoffCategory,
+  humanCsatNotSentLabel, handoffCategory, matchesHandoffCategory, chatType,
 } from '../js/report.js';
 
 let n = 0;
@@ -508,5 +508,16 @@ assert.equal(handoffCategory(chat({ outcome: 'unresolved' })).edge, 'unresolved'
 assert.equal(handoffCategory(chat({ outcome: 'unresolved' })).label, 'Edge case (Unresolved by bot)');
 assert.equal(matchesHandoffCategory(chat({ outcome: 'unresolved' }), 'edge_api'), false);
 assert.equal(handoffCategory(chat({ systemIssues: [{ lookup: 'get_job', error: 'timeout' }] })).label, 'Edge case (API failure)');
+
+// Chat type: same value in the Reports download and Export for audit (right after time_ist).
+const chatTypeCol = AUDIT_HEADERS.indexOf('chat_type');
+assert.equal(chatTypeCol, AUDIT_HEADERS.indexOf('time_ist') + 1);
+fixtureChats.forEach((c, i) => {
+  assert.equal(fixtureAudit[i + 1][chatTypeCol], chatType(c), `${c.id} audit chat_type`);
+  assert.equal(reportDrillRow(c).chat_type, chatType(c), `${c.id} drill chat_type`);
+});
+assert.equal(chatType(chat({ inSupportHours: true })), 'Working hours');
+assert.equal(chatType(chat({ inSupportHours: false })), 'Non Working hours');
+assert.equal(chatType(chat({ inSupportHours: null })), 'Non Working hours');
 
 console.log('Report model checks passed.');

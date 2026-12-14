@@ -612,6 +612,7 @@ export const END_REASON_LABEL = Object.fromEntries(END_REASONS.map((r) => [r.key
 
 export const END_REASON_HELP = Object.fromEntries(END_REASONS.map((r) => [r.key, r.help]));
 
+export const CHAT_TYPE_HELP = 'Working hours: the chat started between 9:00 and 19:00 IST. Non Working hours: it started outside those hours. Based only on the chat start time; whether support was actually closed comes from the platform (see Handshake needed - OOO).';
 export const HANDOFF_CATEGORY_HELP = 'What happened with a human, one value per chat (first match): Agent joined: a human agent joined. Handshake needed - OOO: a person was needed, the platform said support was closed, no agent joined. Edge case (Handshake failure: reason): a person was needed or requested in working hours but no agent joined. Edge case (API failure): a lookup or system error. Edge case (Unresolved by bot): no human involved and the evaluator says the bot did not solve it. BOT resolved: none of the above.';
 export const HANDOFF_CATEGORY_FILTERS = [
   { value: 'agent_joined', label: 'Agent joined' },
