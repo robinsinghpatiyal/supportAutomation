@@ -153,6 +153,7 @@ export const RULES_LIVE_FROM = {
   v133: '2026-12-16T12:40', // first prompt pasted into the Text tab, which web chat runs on
   v134: '2026-12-16T18:30', // v134 in the Text tab from this time (given by the team)
   v135: '2026-12-16T19:30', // ask before every handoff; pricing stays with Sales
+  v136: '2026-12-16T23:07', // no support offer after 7 PM; privacy fix for "connect me on <number>"
 };
 
 // Until this IST time the web chat ran on an older prompt in BlueMachines' Text tab: prompts v126 to
@@ -167,6 +168,7 @@ export const TEXT_PROMPT_LIVE = [
   { version: 'v133', from: '2026-12-16T12:40' },
   { version: 'v134', from: '2026-12-16T18:30' },
   { version: 'v135', from: '2026-12-16T19:30' },
+  { version: 'v136', from: '2026-12-16T23:07' },
 ];
 
 // BlueMachines platform events written into the bot transcript as User: or AI agent: lines.

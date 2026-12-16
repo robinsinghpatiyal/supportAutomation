@@ -2612,6 +2612,10 @@ if (exportCheck.status !== 0) process.exit(exportCheck.status ?? 1);
   const v134Call = makeChat({ interactionDate: '2026-12-16T13:30:00.000Z', evalVersion: 'v134', parts: ['User: my job is still not live', toolBlock('', 2000), CONNECT] });
   assert.doesNotMatch(v134Call.audit.flow_checks?.reasons.join(' ') || '', /Handoff without asking/);
 
+  // v136 counts from 16 Dec 11:07 PM IST; a v136 evaluator before then scored a v135 bot
+  const { promptVersionOf: pv } = await import('../js/versions.js');
+  assert.equal(pv({ evalVersion: 'v136', dateIST: '2026-12-16', timeIST: '22:30' }), 'v135');
+  assert.equal(pv({ evalVersion: 'v136', dateIST: '2026-12-16', timeIST: '23:10' }), 'v136');
   // The reason of a call made on a yes comes from the turn that got the offer
   const refundOffer = v135({ parts: ['User: I want a refund for my plan',
     'AI agent: I sincerely apologize for the inconvenience and frustration this has caused you.\n\nOur support team can look into your refund request. Would you like me to connect you with them?',

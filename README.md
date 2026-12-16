@@ -81,7 +81,7 @@ Handoff **requests** are built from `agent_handoff` tool calls, a platform CSAT 
 
 All thresholds, keyword lists and fixed bot lines are in **`js/config.js`**.
 
-**Prompt version** (filter and Bot quality table) is the prompt the bot ran on. Web chat runs on BlueMachines' Text tab, and prompts v126 to v131 went only into the Voice tab, so until 16 Dec 2026 12:40 IST (`BOT_PROMPT_SYNCED`) a chat scored by a v126 or later evaluator is shown as **Old Text prompt** and judged by its date, not by the newer rules. After that, a chat scored by an evaluator newer than the Text-tab prompt live at the time counts as the live prompt (`TEXT_PROMPT_LIVE`: v133 from 16 Dec 12:40 IST, v134 from 16 Dec 6:30 PM IST, v135 from 16 Dec 7:30 PM IST). From v135 the reason for a handoff made on the employer's yes comes from the turn that got the offer.
+**Prompt version** (filter and Bot quality table) is the prompt the bot ran on. Web chat runs on BlueMachines' Text tab, and prompts v126 to v131 went only into the Voice tab, so until 16 Dec 2026 12:40 IST (`BOT_PROMPT_SYNCED`) a chat scored by a v126 or later evaluator is shown as **Old Text prompt** and judged by its date, not by the newer rules. After that, a chat scored by an evaluator newer than the Text-tab prompt live at the time counts as the live prompt (`TEXT_PROMPT_LIVE`: v133 from 16 Dec 12:40 IST, v134 from 16 Dec 6:30 PM IST, v135 from 16 Dec 7:30 PM IST, v136 from 16 Dec 11:07 PM IST). From v135 the reason for a handoff made on the employer's yes comes from the turn that got the offer.
 
 ## Headline numbers
 
