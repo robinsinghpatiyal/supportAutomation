@@ -1,6 +1,7 @@
 // Handoff requests: every time the bot, a CSAT No, or an agent session asked for support,
 // and what happened after that.
 
+import { onOrAfter } from './versions.js';
 import {
   BOT_LINES, SALES_YES, HANDOFF_REASONS, HANDOFF_REASON_RES, HANDOFF_TOPIC_LABEL, PLATFORM_LINES,
 } from './config.js';
@@ -298,6 +299,19 @@ export function reasonFor(c, req, prior = []) {
   if (known && REASON_KEYS.has(known)) return known;
 
   const snap = snapshotAt(c, req.messageIndex, req.employerText || '');
+  // v135: the call comes on the employer's yes to a support offer, so the reason is in the turn
+  // that got the offer (the employer's message before it, and the offer itself).
+  if (onOrAfter(c, 'v135') && (BOT_LINES.supportOffer.test(snap.prevBotText) || BOT_LINES.agentAsk.test(snap.prevBotText))) {
+    const botAt = lastBotIndex(c.messages, req.messageIndex);
+    const priorUser = lastUserIndex(c.messages, botAt);
+    if (priorUser >= 0) {
+      const offered = reasonFromMessage(snapshotAt(c, priorUser));
+      if (offered !== 'not_clear') {
+        req.fromContext = true;
+        return offered;
+      }
+    }
+  }
   const direct = reasonFromMessage(snap);
   if (direct !== 'not_clear') return direct;
 

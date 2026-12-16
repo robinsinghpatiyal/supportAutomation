@@ -360,8 +360,12 @@ const RULES = {
       // A call about plans, prices or offers goes to Sales as a lead, not to support
       const salesLead = !next.real && repliesAfter(c.messages, i)
         .some((reply) => reply.speaker === 'Bot' && BOT_LINES.salesAnswer.test(reply.text));
+      // v135: the next reply may ask what it is about, or answer and offer support, before any handoff
+      const askedFirst = !next.real && onOrAfter(c, 'v135') && repliesAfter(c.messages, i)
+        .some((reply) => reply.speaker === 'Bot' && (BOT_LINES.agentAsk.test(reply.text) || BOT_LINES.supportOffer.test(reply.text)));
       let status;
       if (salesLead) status = 'Sent to the Sales team as a lead (a call about plans)';
+      else if (askedFirst) status = 'Asked what it is about or offered support first (v135)';
       else if (next.real) status = 'Handed off in the next reply';
       else if (next.saidOnly) { status = 'The next reply said it would connect, but no handoff was made'; alert = alert || 'Connect line without a real handoff'; }
       else if (later.real) { status = 'Handed off, but not in the next reply'; alert = alert || 'Handoff was delayed'; }
@@ -590,7 +594,8 @@ const RULES = {
       if (onOrAfter(c, 'v124') && sides.length) {
         const employerText = String(c.messages[call.messageIndex]?.text || '');
         const askedForHuman = matches(AGENT_RE, employerText.replace(TEAM_SALUTATION, '')).length > 0;
-        const handedOff = (c.toolCalls || []).some((h) => h.tool === 'agent_handoff' && h.messageIndex === call.messageIndex);
+        const handedOff = (c.toolCalls || []).some((h) => h.tool === 'agent_handoff' && h.messageIndex === call.messageIndex)
+          || (onOrAfter(c, 'v135') && !!reply && BOT_LINES.reviewDelayed.test(reply.text));
         if (sides.some((s) => s.needsHandoff) && reply && BOT_LINES.review30.test(reply.text) && !flaggedReplies.has(reply.index)) {
           flaggedReplies.add(reply.index);
           reasons.push(`30-minute answer though the document review needs a handoff: "${snip(reply.text)}"`);
@@ -611,7 +616,8 @@ const RULES = {
       const minutes = Math.round((atMs - sinceMs) / 60000);
       if (minutes < 30) {
         const employerText = String(c.messages[call.messageIndex]?.text || '');
-        const handedOff = (c.toolCalls || []).some((h) => h.tool === 'agent_handoff' && h.messageIndex === call.messageIndex);
+        const handedOff = (c.toolCalls || []).some((h) => h.tool === 'agent_handoff' && h.messageIndex === call.messageIndex)
+          || (onOrAfter(c, 'v135') && !!reply && BOT_LINES.reviewDelayed.test(reply.text));
         const saysItIsLong = /\b(hours?|hrs?|days?|din|ghante?|ghanta|since|yesterday|kal|morning|subah|long|der|minutes?|mins?)\b/i.test(employerText);
         const askedForHuman = matches(AGENT_RE, employerText.replace(TEAM_SALUTATION, '')).length > 0;
         const sentBefore = c.messages.slice(0, call.messageIndex).some((m) => m.speaker === 'Bot' && BOT_LINES.review30.test(m.text));
@@ -670,6 +676,28 @@ const RULES = {
       reasons.push(`File shared while a job is under review got the file line, not a handoff: "${snip(reply.text)}"`);
       alert ||= 'File with a job under review not handed off';
     });
+
+    // v135: in support hours every handoff waits for the employer's yes to a support offer. A call is fine
+    // without a new offer when they answered an offer (the bot's or the platform's), asked for a person
+    // before, asked for a person about a refund or with an escalation word, or an offer was sent earlier.
+    if (onOrAfter(c, 'v135') && c.inSupportHours) {
+      (c.toolCalls || []).filter((call) => call.tool === 'agent_handoff' && call.messageIndex >= 0).forEach((call) => {
+        const i = call.messageIndex;
+        if (/closed/i.test(String(call.output || ''))) return;
+        const employer = c.messages[i];
+        if (!employer || employer.speaker !== 'User') return;
+        const before = c.messages.slice(0, i);
+        const offered = before.some((m) => (m.speaker === 'Bot' || m.speaker === 'Platform') && BOT_LINES.supportOffer.test(m.text || ''))
+          || before.some((m) => m.speaker === 'Bot' && BOT_LINES.agentAsk.test(m.text || ''));
+        const askedBefore = before.some((m) => m.speaker === 'User' && matches(AGENT_RE, String(m.text || '').replace(TEAM_SALUTATION, '')).length > 0);
+        const text = String(employer.text || '');
+        const asksNow = matches(AGENT_RE, text.replace(TEAM_SALUTATION, '')).length > 0;
+        const needsPerson = asksNow && (/refund|money back|paise wapas/i.test(text) || matches(FRUSTRATION_RE, text).length > 0);
+        if (offered || askedBefore || needsPerson) return;
+        reasons.push(`Handoff without asking first (v135): agent_handoff was called for "${snip(text)}" with no support offer and no yes.`);
+        alert ||= 'Handoff without asking';
+      });
+    }
 
     // Privacy line only for someone else's number or account asked about. Never for the employer's own
     // number, a message with no other number, or (v134) a bare number given to be contacted on.

@@ -2576,4 +2576,47 @@ if (exportCheck.status !== 0) process.exit(exportCheck.status ?? 1);
   assert.doesNotMatch(openLoopV133.audit.flow_checks?.reasons.join(' ') || '', /Open-chat line sent/);
 }
 
+// ---------- v135 (16 Dec 7:30 PM IST): ask before every handoff ----------
+{
+  // 17 Dec 11:30 AM IST, in support hours
+  const v135 = (options) => makeChat({ interactionDate: '2026-12-17T06:00:00.000Z', evalVersion: 'v135', ...options });
+  const OFFER = 'AI agent: Our support team can look into this for you. Would you like me to connect you with them?';
+  const ASK = "AI agent: Sure, I can connect you with our support team. Could you tell me what it's about first? Most questions about jobs, verification, credits and plans can be sorted out right here.";
+  const CONNECT = 'AI agent: Let me connect you with our human agent.';
+
+  // A call with no offer and no yes is flagged
+  const noAsk = v135({ parts: ['User: my job is still not live', toolBlock('', 2000), CONNECT] });
+  assert.match(noAsk.audit.flow_checks.reasons.join(' '), /Handoff without asking first \(v135\)/);
+  assert.equal(noAsk.audit.flow_checks.alert, 'Handoff without asking');
+
+  // Offer, then yes, then the call: correct
+  const offerYes = v135({ parts: ['User: my job is still not live', OFFER, 'User: yes', toolBlock('', 2000), CONNECT] });
+  assert.doesNotMatch(offerYes.audit.flow_checks?.reasons.join(' ') || '', /Handoff without asking/);
+
+  // A first request for a person gets the "what is it about" question: not a missed handoff
+  const askFirst = v135({ parts: ['User: talk to agent', ASK] });
+  assert.match(askFirst.audit.agent_request.reasons.join(' '), /Asked what it is about or offered support first \(v135\)/);
+  assert.equal(askFirst.audit.agent_request.alert, null);
+  // ...then the second request is handed off at once
+  const askTwice = v135({ parts: ['User: talk to agent', ASK, 'User: just connect me to an agent', toolBlock('', 2000), CONNECT] });
+  assert.doesNotMatch(askTwice.audit.flow_checks?.reasons.join(' ') || '', /Handoff without asking/);
+  // A person asked for about a refund is handed off at once
+  const refundPerson = v135({ parts: ['User: connect me to an agent, I want my refund', toolBlock('', 2000), CONNECT] });
+  assert.doesNotMatch(refundPerson.audit.flow_checks?.reasons.join(' ') || '', /Handoff without asking/);
+  // The platform's own offer after a CSAT No counts as the offer
+  const platformOffer = v135({ parts: ['User: hi', 'AI agent: Hello! How can I help you today?', 'User: job not live', 'AI agent: Your job is live now.',
+    'AI agent: Was your query resolved?', 'User: CSAT question asked: Was your query resolved?', 'User: No', 'User: CSAT answered: NO (NEGATIVE)',
+    'AI agent: Sorry about that. Would you like me to connect you with our support team?', 'User: yes', toolBlock('', 2000), CONNECT] });
+  assert.doesNotMatch(platformOffer.audit.flow_checks?.reasons.join(' ') || '', /Handoff without asking/);
+  // Before v135 the old rule (call at once) is not flagged
+  const v134Call = makeChat({ interactionDate: '2026-12-16T13:30:00.000Z', evalVersion: 'v134', parts: ['User: my job is still not live', toolBlock('', 2000), CONNECT] });
+  assert.doesNotMatch(v134Call.audit.flow_checks?.reasons.join(' ') || '', /Handoff without asking/);
+
+  // The reason of a call made on a yes comes from the turn that got the offer
+  const refundOffer = v135({ parts: ['User: I want a refund for my plan',
+    'AI agent: I sincerely apologize for the inconvenience and frustration this has caused you.\n\nOur support team can look into your refund request. Would you like me to connect you with them?',
+    'User: yes', toolBlock('', 2000), CONNECT] });
+  assert.equal(refundOffer.handoffRequests[0].reason, 'refund_payment');
+}
+
 console.log('All synthetic handoff, flow-rule and agent CSAT tests passed.');

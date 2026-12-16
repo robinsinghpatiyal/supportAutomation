@@ -103,7 +103,9 @@ export const BOT_LINES = {
   // "Which plan should I take" answer: the lead is created in the same turn
   whichPlan: /the right plan depends on your hiring needs/i,
   // An offer to connect to support (not to Sales). Outside support hours the bot drops the offer and asks nothing.
-  supportOffer: /would you like (me )?to connect (you )?with (them|our support team)|i can connect you with our support team|support team se [^.?\n]*(connect|baat)[^.?\n]*\?/i,
+  supportOffer: /would you like (me )?to connect (you )?with (them|our support team)|i can connect you with our support team|i can connect you\. would you like that|support team se [^.?\n]*(connect|baat)[^.?\n]*\?|unse connect karun/i,
+  // v135: a first request for a person gets this question before any handoff
+  agentAsk: /could you tell me what it'?s about first|pehle bataiye, baat kis baare mein hai/i,
   // Exact Sales confirmation with no other text (wrong when the employer had asked something)
   salesOnly: /^Our sales team will reach out to you within 24 hours\.\s*$/i,
   // Steps to post a job (wrong for an employer with no jobs or no plan and no sales lead)
@@ -150,6 +152,7 @@ export const RULES_LIVE_FROM = {
   v126: '2026-12-16T12:40',
   v133: '2026-12-16T12:40', // first prompt pasted into the Text tab, which web chat runs on
   v134: '2026-12-16T18:30', // v134 in the Text tab from this time (given by the team)
+  v135: '2026-12-16T19:30', // ask before every handoff; pricing stays with Sales
 };
 
 // Until this IST time the web chat ran on an older prompt in BlueMachines' Text tab: prompts v126 to
@@ -163,6 +166,7 @@ export const BOT_PROMPT_SYNCED = '2026-12-16T12:40';
 export const TEXT_PROMPT_LIVE = [
   { version: 'v133', from: '2026-12-16T12:40' },
   { version: 'v134', from: '2026-12-16T18:30' },
+  { version: 'v135', from: '2026-12-16T19:30' },
 ];
 
 // BlueMachines platform events written into the bot transcript as User: or AI agent: lines.
@@ -213,7 +217,7 @@ export const HANDOFF_REASONS = [
 export const HANDOFF_REASON_RES = {
   angerPunctuation: /!{2,}|\?{3,}/,
   refundPayment: /refund|money|paisa|paise|payment|\bpaid\b|\bpay\b|pay kiya|bought|purchas|kharid|deduct|debit|charged|transaction|\btxn\b|\butr\b|invoice|amount|\brs\.?\s?\d|₹/i,
-  txnConnect: /thank you for sharing the details\. please wait a moment while i connect/i,
+  txnConnect: /thank you for sharing the details\. (please wait a moment while i connect|our support team can check this payment)/i,
   askedForPerson: /\b(call|calls? me|phone|connect|talk|speak|baat|human|person|executive|agent|customer care|support team|manager|representative|contact me|arrange|callback|insaan)\b/i,
   candidateWords: /\b(candidates?|applicants?|applications?|respons\w*|profiles?|resumes?|cvs?|female|male|staff|workers?)\b/i,
   reviewDelayed: /review is taking longer than usual/i,
