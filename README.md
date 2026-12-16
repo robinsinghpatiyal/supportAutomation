@@ -71,7 +71,7 @@ It understands both record shapes in the collection:
 | Early Drop-off | Employer left after ≥ 3 bot replies (welcome not counted) and ≤ 5 messages of their own, last message from the bot, no resolution, no handoff | Answers too long, irrelevant or unhelpful |
 | High-Volume Abandonment | Employer sent > 5 messages, no resolution, no handoff | Complex queries the bot could not solve |
 | Support Team Escalations | Marked in the app (detail page) or imported from a CSV with a `conversation_id` column (optional `note`, `by`) | Issues reported by the support team |
-| Chat Flow & Handoff Checks | Missing replies, handoff calls with no reply, requested handoffs with no agent in hours or Freshchat failed, fake connect lines, premature closing, and language: a message with Devanagari or a clear Hindi word should get Hinglish and any other full message English (short words such as "ji" or "h" do not count), a short reply ("ok", "ye", "?", an attachment) keeps the chat's language, "speak in Hindi" or "English please" holds for the rest of the chat, and one reply never mixes both; Sales leads: "which plan should I take" makes the lead in the same turn, and a yes to the Sales Team question makes one unless it was made earlier. Support offers out of hours use the evaluator's out-of-hours rule broken tag, or the chat-start clock when there is no evaluation | Broken flow and operational handoff failures |
+| Chat Flow & Handoff Checks | Missing replies, handoff calls with no reply, requested handoffs with no agent in hours or Freshchat failed, fake connect lines, premature closing, and language: a message with Devanagari or a clear Hindi word should get Hinglish and any other full message English (short words such as "ji" or "h" do not count), a short reply ("ok", "ye", "?", an attachment) keeps the chat's language, "speak in Hindi" or "English please" holds for the rest of the chat, and one reply never mixes both; Sales leads: "which plan should I take" makes the lead in the same turn, and a yes to the Sales Team question makes one unless it was made earlier. Support offers out of hours use the evaluator's out-of-hours rule broken tag, or the chat-start clock when there is no evaluation. Not counted as a missing reply: "ok", "thanks" or "resolved" answered by the platform's own CSAT question (v133 on), and messages sent while waiting for an agent who then joined. Privacy line where it does not apply: the employer's own number, no other number or account named, or (v134 on) a bare number. From v134: the open-chat line sent twice, or a handoff call after it | Broken flow and operational handoff failures |
 
 "Resolution" on the Overview (the older combined meaning) is: the employer answered the resolve question with yes (older chats), answered Yes to the platform CSAT, the closing line was sent, or the human or evaluator CSAT was yes.
 
@@ -80,6 +80,8 @@ On the **audit and full exports**, `explicitly_resolved` is only the platform "W
 Handoff **requests** are built from `agent_handoff` tool calls, a platform CSAT No with no tool call, and leftover agent sessions. Screens, filters and overview metrics use the **disposition** on each chat: needed, requested, happened, why requested (topic + trigger), why it didn't happen, and out-of-hours handling. **Support closed** comes only from the platform's reply, because hours vary. Outcome on Review is Agent joined, Resolved by bot, Partly resolved by bot, No query, Not resolved, Not resolved: handoff didn't happen, or Not evaluated — never the raw evaluator values `handed_off` / `handoff_closed_hours`.
 
 All thresholds, keyword lists and fixed bot lines are in **`js/config.js`**.
+
+**Prompt version** (filter and Bot quality table) is the prompt the bot ran on. Web chat runs on BlueMachines' Text tab, and prompts v126 to v131 went only into the Voice tab, so until 16 Dec 2026 12:40 IST (`BOT_PROMPT_SYNCED`) a chat scored by a v126 or later evaluator is shown as **Old Text prompt** and judged by its date, not by the newer rules.
 
 ## Headline numbers
 
@@ -193,7 +195,7 @@ Column definitions (audit export; labels only, `—` if not applicable; only the
 | `js/config.js` | Thresholds, keyword lists, bot line patterns, queue names and rule text |
 | `js/csat.js` | Typed CSAT classifier and the seven display strings |
 | `js/version.js` | Build stamp shown in the page footer |
-| `js/versions.js` | Prompt version helper (`onOrAfter`) |
+| `js/versions.js` | Prompt version helpers: `onOrAfter` and `promptVersionOf` (the prompt the bot ran on) |
 | `js/data.js` | Reads exports and turns both record shapes into one conversation object |
 | `js/handoffs.js` | Handoff requests, disposition and outcome labels |
 | `js/audit.js` | The 9 queue rules and the reasons shown for each chat |

@@ -9,6 +9,7 @@
 
 import { BOT_LINES, TEST_CONVERSATION_PATTERNS, TEST_USER_IDS, ANSWER_NO, ANSWER_YES, SUPPORT_HOURS_IST, PLATFORM_LINES, END_REASON_LABEL, plainEvaluatorText } from './config.js';
 import { parseCSV } from './csv.js';
+import { promptVersionOf } from './versions.js';
 import { agentSessions, chatCsat, chatCsatSource, chatCsatState, chatCsatTypedText } from './agents.js';
 import { handoffRequests, deriveHandoffStatus, followupForAnswer } from './handoffs.js';
 import { classifyTypedCsat } from './csat.js';
@@ -949,6 +950,8 @@ function enrich(c) {
   const { date, time } = toIST(c.createdAt);
   c.dateIST = date;
   c.timeIST = time;
+  // The prompt the bot ran on: evalVersion, or "Old Text prompt" for v126+ evaluators before 16 Dec 12:40 IST
+  c.promptVersion = promptVersionOf(c);
   c.inSupportHours = isSupportHoursIST(time);
   c.userMessages = msgs.filter((m) => m.speaker === 'User').length;
   c.botMessages = msgs.filter((m) => m.speaker === 'Bot').length;

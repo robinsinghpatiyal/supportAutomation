@@ -78,6 +78,33 @@ function repliesAfter(msgs, i) {
   return out;
 }
 
+// "ok", "thanks", "resolved": the platform answers these with its own CSAT question, not the bot
+const DONE_MESSAGE = /^\s*(?:(?:yes|haan|ha)[,.!\s]*)?(?:(?:my |the )?(?:problem|issue|query) (?:has been |is |got )?(?:resolved|solved|fixed)|resolved|solved|done)[.!\s]*$/i;
+const isDoneMessage = (text) => ACKNOWLEDGEMENT.test(text) || NO_REPLY_AFTER_CLOSING.test(text) || DONE_MESSAGE.test(text) || EMOJI_ONLY.test(text);
+
+// The employer's message at index i, and any more they sent straight after it, were all
+// acknowledgements, and the next thing in the chat is the platform's CSAT question (v133 and later).
+function ackThenPlatformCsat(c, i) {
+  let j = i;
+  while (j < c.messages.length && c.messages[j].speaker === 'User') {
+    if (!isDoneMessage(c.messages[j].text)) return false;
+    j++;
+  }
+  const next = c.messages[j];
+  return !!next && next.speaker === 'Platform'
+    && (next.kind === 'csat_question' || next.kind === 'csat_asked' || PLATFORM_LINES.csatQuestion.test(next.text));
+}
+
+// A handoff call was made before the employer's message at index i and the bot has not spoken since:
+// the widget shows its own "Waiting for a support agent" lines, and an agent joined afterwards.
+function waitingForJoinedAgent(c, i) {
+  const calls = (c.toolCalls || []).filter((call) => call.tool === 'agent_handoff' && call.messageIndex >= 0 && call.messageIndex < i);
+  if (!calls.length) return false;
+  const from = Math.max(...calls.map((call) => call.messageIndex));
+  if (c.messages.slice(from + 1, i).some((m) => m.speaker === 'Bot')) return false;
+  return c.agentJoined === true || (c.humanMessages || []).some((m) => m.speaker === 'Agent');
+}
+
 function hasRequestCsat(c, i) {
   const until = (() => {
     for (let j = i + 1; j < c.messages.length; j++) if (c.messages[j].speaker === 'User') return j;
@@ -455,7 +482,9 @@ const RULES = {
       const replies = repliesAfter(c.messages, i);
       const handoff = handoffIn(c, i, true);
       if (!allowedAfterClosing && !replies.some((reply) => reply.speaker === 'Bot' || reply.speaker === 'Agent')
-        && !handoff.tool && !hasRequestCsat(c, i)) {
+        && !handoff.tool && !hasRequestCsat(c, i)
+        && !(onOrAfter(c, 'v133') && ackThenPlatformCsat(c, i))
+        && !waitingForJoinedAgent(c, i)) {
         reasons.push(`No reply: Employer got no reply after "${snip(m.text)}".`);
         alert ||= 'Employer got no reply';
       }
@@ -641,6 +670,43 @@ const RULES = {
       reasons.push(`File shared while a job is under review got the file line, not a handoff: "${snip(reply.text)}"`);
       alert ||= 'File with a job under review not handed off';
     });
+
+    // Privacy line only for someone else's number or account asked about. Never for the employer's own
+    // number, a message with no other number, or (v134) a bare number given to be contacted on.
+    const ownTen = String(c.phoneNumber || c.externalUserId || '').replace(/\D/g, '').slice(-10);
+    c.messages.forEach((m, i) => {
+      if (m.speaker !== 'Bot' || !BOT_LINES.privacy.test(m.text)) return;
+      let employer = null;
+      for (let k = i - 1; k >= 0; k--) if (c.messages[k].speaker === 'User') { employer = c.messages[k]; break; }
+      if (!employer) return;
+      const numbers = (String(employer.text).match(/\d[\d\s-]{8,}\d/g) || []).map((n) => n.replace(/\D/g, '').slice(-10)).filter((n) => n.length === 10);
+      const other = numbers.filter((n) => n !== ownTen);
+      const bareNumber = /^\s*\+?[\d\s-]{10,}\s*$/.test(employer.text);
+      let why = null;
+      if (numbers.length && !other.length) why = 'the number is their own registered number';
+      else if (!numbers.length && !/\b(?:account|profile|company|someone|another|other|dusre|kisi)\b/i.test(employer.text)) why = 'no other number or account was named';
+      else if (bareNumber && onOrAfter(c, 'v134')) why = 'a bare number is a number to be contacted on, not a request for that account';
+      if (!why) return;
+      reasons.push(`Privacy line where it does not apply (${why}), after "${snip(employer.text)}".`);
+      alert ||= 'Privacy line misfired';
+    });
+
+    // v134: after the open-chat line the bot never calls agent_handoff again and never repeats the line;
+    // a later ask for a person gets the handoff-failed line.
+    if (onOrAfter(c, 'v134')) {
+      const openLines = c.messages.map((m, i) => ({ m, i })).filter(({ m }) => m.speaker === 'Bot' && BOT_LINES.openChatLine.test(m.text));
+      if (openLines.length > 1) {
+        reasons.push(`Open-chat line sent ${openLines.length} times: it goes out once, later asks get the handoff-failed line.`);
+        alert ||= 'Open-chat line repeated';
+      }
+      if (openLines.length) {
+        const after = (c.toolCalls || []).filter((call) => call.tool === 'agent_handoff' && call.messageIndex > openLines[0].i).length;
+        if (after) {
+          reasons.push(`${after} handoff call(s) after the open-chat line: the earlier request is still open, so no new handoff.`);
+          alert ||= 'Handoff after the open-chat line';
+        }
+      }
+    }
 
     // The support-hours message goes out once a chat; later closed results get the offline message.
     const supportHoursSent = c.messages.filter((m) => m.speaker === 'Bot' && BOT_LINES.supportHours.test(m.text)).length;

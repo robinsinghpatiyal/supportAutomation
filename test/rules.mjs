@@ -2481,4 +2481,86 @@ const exportCheck = spawnSync(process.execPath, [
 ], { stdio: 'inherit' });
 if (exportCheck.status !== 0) process.exit(exportCheck.status ?? 1);
 
+// ---------- 16 Dec 2026: Text-tab prompt (v133), new welcome line, v134 rules ----------
+{
+  const { promptVersionOf, OLD_TEXT_PROMPT, onOrAfter } = await import('../js/versions.js');
+  // The welcome line changed in BlueMachines; both wordings are the platform's, not a bot reply
+  assert.match("Hi! I'm Apna Expert. I can help with your job posts, verification, credits and plans. What do you need help with today?", BOT_LINES.welcome);
+  assert.match("Welcome to Apna Support! I'm an Apna Expert. Let's sort out your hiring. How can I help you today?", BOT_LINES.welcome);
+  assert.doesNotMatch("Hi! I'm Apna Expert, how can I help?", BOT_LINES.welcome);
+
+  // Before 12:40 IST on 16 Dec the web chat ran the old Text-tab prompt, whatever the evaluator version
+  const morning = makeChat({ parts: ['User: hi', 'AI agent: Hello! How can I help you today?'], interactionDate: '2026-12-16T06:00:00.000Z', evalVersion: 'v133' });
+  const afternoon = makeChat({ parts: ['User: hi', 'AI agent: Hello! How can I help you today?'], interactionDate: '2026-12-16T08:00:00.000Z', evalVersion: 'v133' });
+  assert.equal(morning.promptVersion, OLD_TEXT_PROMPT);
+  assert.equal(afternoon.promptVersion, 'v133');
+  assert.equal(promptVersionOf({ evalVersion: 'v125', dateIST: '2026-12-10', timeIST: '10:00' }), 'v125');
+  assert.equal(onOrAfter(morning, 'v126'), false);
+  assert.equal(onOrAfter(morning, 'v124'), true);
+  assert.equal(onOrAfter(afternoon, 'v126'), true);
+  assert.equal(onOrAfter(afternoon, 'v134'), false);
+  const q = botQuality([morning, afternoon].map((c) => ({ ...c, engaged: true })));
+  if (q && Array.isArray(q.versions)) assert.deepEqual(q.versions.map((v) => v.version).sort(), [OLD_TEXT_PROMPT, 'v133'].sort());
+
+  const v133 = (options) => makeChat({ interactionDate: '2026-12-16T09:00:00.000Z', evalVersion: 'v133', ...options });
+  const v134 = (options) => makeChat({ interactionDate: '2026-12-17T09:00:00.000Z', evalVersion: 'v134', ...options });
+
+  // "yes resolved", "thank you", then the platform's CSAT question: expected, not a missing reply
+  const ackCsat = v133({
+    parts: [
+      'User: why is my job not live', 'AI agent: Your job is live now.',
+      'User: yes, my problem has been resolved.', 'User: thank you.',
+      'AI agent: Was your query resolved?', 'User: CSAT question asked: Was your query resolved?',
+    ],
+  });
+  assert.doesNotMatch(ackCsat.audit.flow_checks?.reasons.join(' ') || '', /No reply/);
+  // A real question answered only by the CSAT question is still a missing reply
+  const questionCsat = v133({
+    parts: [
+      'User: why is my job not live', 'AI agent: Your job is live now.',
+      'User: I already submitted my GST details, why is it pending?',
+      'AI agent: Was your query resolved?', 'User: CSAT question asked: Was your query resolved?',
+    ],
+  });
+  assert.match(questionCsat.audit.flow_checks.reasons.join(' '), /No reply: Employer got no reply after "I already submitted/);
+
+  // A message sent while waiting for the agent who then joined: the widget shows the waiting lines
+  const waiting = v133({
+    parts: ['User: my job is under review since yesterday', toolBlock('Request sent', 2000), 'User: Please fix this asap'],
+    humanTranscript: ['[2026-12-16T09:01:00.000Z] agent_handoff.requested', '[2026-12-16T09:01:02.000Z] agent_handoff.human_active', '[2026-12-16T09:01:03.000Z] Priya (Agent): Hello'].join('\n'),
+  });
+  assert.doesNotMatch(waiting.audit.flow_checks?.reasons.join(' ') || '', /No reply: Employer got no reply after "Please fix this asap"/);
+
+  // Privacy line: only for someone else's number or account
+  const PRIVACY = 'AI agent: For security and privacy reasons, I can only provide account details for your own registered number.';
+  const ownNumber = v133({ parts: ['User: Pls contact 9000000000', PRIVACY] });
+  assert.match(ownNumber.audit.flow_checks.reasons.join(' '), /Privacy line where it does not apply \(the number is their own registered number\)/);
+  assert.equal(ownNumber.audit.flow_checks.alert, 'Privacy line misfired');
+  const noNumber = v133({ parts: ['User: hi', 'AI agent: Hello! How can I help you today?', 'User: No', PRIVACY] });
+  assert.match(noNumber.audit.flow_checks.reasons.join(' '), /no other number or account was named/);
+  const otherAccount = v133({ parts: ['User: show me the jobs posted from 9811122233', PRIVACY] });
+  assert.doesNotMatch(otherAccount.audit.flow_checks?.reasons.join(' ') || '', /Privacy line where/);
+  const bareV133 = v133({ parts: ['User: 9811122233', PRIVACY] });
+  assert.doesNotMatch(bareV133.audit.flow_checks?.reasons.join(' ') || '', /Privacy line where/);
+  const bareV134 = v134({ parts: ['User: 9811122233', PRIVACY] });
+  assert.match(bareV134.audit.flow_checks.reasons.join(' '), /a bare number is a number to be contacted on/);
+
+  // v134: the open-chat line goes out once, and no handoff call follows it
+  const OPEN = "AI agent: Our support team already has your earlier request open, so I can't connect you again from this chat. They will get back to you on it. If it's urgent, please email employersupport@apna.co.";
+  const openLoop = v134({
+    parts: ['User: connect me to an agent', toolBlock('User already has an open support conversation', 2000), OPEN,
+      'User: please connect', toolBlock('User already has an open support conversation', 2000), OPEN],
+  });
+  const openReasons = openLoop.audit.flow_checks.reasons.join(' ');
+  assert.match(openReasons, /Open-chat line sent 2 times/);
+  assert.match(openReasons, /1 handoff call\(s\) after the open-chat line/);
+  const openOnce = v134({ parts: ['User: connect me to an agent', toolBlock('User already has an open support conversation', 2000), OPEN] });
+  assert.doesNotMatch(openOnce.audit.flow_checks?.reasons.join(' ') || '', /open-chat line/i);
+  const openLoopV133 = v133({
+    parts: ['User: connect me to an agent', toolBlock('User already has an open support conversation', 2000), OPEN,
+      'User: please connect', toolBlock('User already has an open support conversation', 2000), OPEN],
+  });
+  assert.doesNotMatch(openLoopV133.audit.flow_checks?.reasons.join(' ') || '', /Open-chat line sent/);
+}
+
 console.log('All synthetic handoff, flow-rule and agent CSAT tests passed.');

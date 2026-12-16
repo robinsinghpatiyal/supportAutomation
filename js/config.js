@@ -67,7 +67,9 @@ export const TEAM_SALUTATION = /^\s*(?:dear|hi|hello|hey|respected)\s+(?:[\w.&]+
 
 // Fixed bot lines (English and the approved Hinglish versions), used to read the transcript.
 export const BOT_LINES = {
-  welcome: /welcome to apna support/i,
+  // The platform's first message. Its wording is set in BlueMachines (Interaction Prompt > First message):
+  // "Welcome to Apna Support!..." until 16 Dec 2026, "Hi! I'm Apna Expert. I can help with..." after.
+  welcome: /welcome to apna support|^hi! i'm apna expert\. i can help with/i,
   resolveQuestion: /did this resolve your query|kya (isse|is se) aapki query (solve|resolve)/i,
   closing: /thank you for choosing apna|apna chunne ke liye dhanyavaad/i,
   salesAnswer: /thank you! our sales team will reach out to you within 24 hours|your request is already with our sales team|yes, our sales team will call you within 24 hours|hamari sales team 24 ghante mein aapko call karegi/i,
@@ -92,6 +94,10 @@ export const BOT_LINES = {
   // Lines the bot is allowed to repeat (never a loop)
   holdLong: /taking longer than usual to join|judne mein usual se zyada samay/i,
   handoffFailed: /couldn't connect you to our support team right now|connect nahi kiya ja saka/i,
+  // L-PRIVACY: only for another person's number or account, asked about by name or number
+  privacy: /for security and privacy reasons, i can only provide account details for your own registered number|privacy[^.]{0,60}(?:apne|aapke) registered number/i,
+  // L-OPEN-CHAT (v133 and v134 wording, English and Hinglish): the bot's own line for the open-conversation result
+  openChatLine: /already has your earlier request open|open request with our support team in another chat|pichhli request pehle se khuli|doosri chat mein hamari support team/i,
   // The Sales Team question ends a reply that offers Sales help; a yes to it must create a lead
   salesOffer: /connect you with our sales team|sales team se (connect|baat)/i,
   // "Which plan should I take" answer: the lead is created in the same turn
@@ -140,8 +146,16 @@ export const RULES_LIVE_FROM = {
   v123: '2026-12-02', // job tips never bring a handoff in the same turn
   v124: '2026-12-04T16:15', // bot CSAT removed; platform CSAT took over
   v125: '2026-12-07T14:10',
-  v126: 'TODO', // TODO: fill in the IST datetime (YYYY-MM-DDTHH:MM) when prompt v126 is published
+  // v126 to v131 went only into the Voice tab; web chat got their rules with v133 in the Text tab
+  v126: '2026-12-16T12:40',
+  v133: '2026-12-16T12:40', // first prompt pasted into the Text tab, which web chat runs on
+  v134: 'TODO', // TODO: fill in the IST datetime when prompt v134 is published
 };
+
+// Until this IST time the web chat ran on an older prompt in BlueMachines' Text tab: prompts v126 to
+// v131 were pasted only into the Voice tab. Chats before it whose evaluator was v126 or later show the
+// bot prompt as "Old Text prompt" (the evaluator version stays in evalVersion).
+export const BOT_PROMPT_SYNCED = '2026-12-16T12:40';
 
 // BlueMachines platform events written into the bot transcript as User: or AI agent: lines.
 export const PLATFORM_LINES = {

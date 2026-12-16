@@ -573,9 +573,9 @@ export function botQuality(convs) {
     name, count, share: pct(count, evaluated.length),
   })).sort((a, b) => b.count - a.count);
 
-  const versionIds = [...new Set(engaged.map((c) => c.evalVersion).filter(Boolean))].sort();
+  const versionIds = [...new Set(engaged.map((c) => c.promptVersion || c.evalVersion).filter(Boolean))].sort();
   const versions = versionIds.map((v) => {
-    const list = engaged.filter((c) => c.evalVersion === v);
+    const list = engaged.filter((c) => (c.promptVersion || c.evalVersion) === v);
     const ev = list.filter((c) => c.hasEval);
     const answers = list.filter((c) => c.botCsatState === 'yes' || c.botCsatState === 'no');
     const yes = answers.filter((c) => c.botCsatState === 'yes').length;

@@ -223,7 +223,7 @@ function inRange(c) {
   if (f.hideTests && c.isTest) return false;
   if (f.from && c.dateIST < f.from) return false;
   if (f.to && c.dateIST > f.to) return false;
-  if (f.evalVersion && c.evalVersion !== f.evalVersion) return false;
+  if (f.evalVersion && c.promptVersion !== f.evalVersion) return false;
   return true;
 }
 
@@ -336,7 +336,7 @@ function daysAgo(n) {
 }
 
 function promptVersions() {
-  return [...new Set(state.convs.map((c) => c.evalVersion).filter(Boolean))].sort();
+  return [...new Set(state.convs.map((c) => c.promptVersion).filter(Boolean))].sort();
 }
 
 function addIstDays(iso, n) {
@@ -460,7 +460,7 @@ function previousPeriodConvs() {
   const f = state.filters;
   const list = state.convs.filter((c) => {
     if (f.hideTests && c.isTest) return false;
-    if (f.evalVersion && c.evalVersion !== f.evalVersion) return false;
+    if (f.evalVersion && c.promptVersion !== f.evalVersion) return false;
     return c.dateIST >= span.from && c.dateIST <= span.to;
   });
   return list.length ? list : null;
@@ -472,7 +472,7 @@ function previousPeriodSessions() {
   const f = state.filters;
   const sessions = state.convs
     .filter((c) => !(f.hideTests && c.isTest))
-    .filter((c) => !f.evalVersion || c.evalVersion === f.evalVersion)
+    .filter((c) => !f.evalVersion || c.promptVersion === f.evalVersion)
     .flatMap((c) => c.agentSessions || [])
     .filter((s) => s.dateIST >= span.from && s.dateIST <= span.to);
   return sessions.length ? sessions : null;
@@ -794,7 +794,7 @@ function reportFilterOpts() {
 
 function reportUniverse() {
   const f = state.filters;
-  return state.convs.filter((c) => !f.evalVersion || c.evalVersion === f.evalVersion);
+  return state.convs.filter((c) => !f.evalVersion || c.promptVersion === f.evalVersion);
 }
 
 function currentReport() {
@@ -1813,7 +1813,7 @@ function renderDetail(id, { keepScroll } = {}) {
                 <span>Chat length <b>${esc(fmtDuration(c.durationSeconds))}</b></span>
                 <span>Bot score <b>${c.botScorePct === null ? '–' : Math.round(c.botScorePct) + '%'}</b></span>
                 <span>Helpfulness <b>${c.helpfulness10 === null ? '–' : c.helpfulness10 + '/10'}</b></span>
-                <span class="muted">${c.hasEval ? `Prompt ${esc(c.evalVersion || '')}` : 'Not evaluated'}</span>
+                <span class="muted">${c.hasEval ? `Prompt ${esc(c.promptVersion || c.evalVersion || '')}` : 'Not evaluated'}</span>
               </div>
             </div>
           </div>
@@ -2115,7 +2115,7 @@ function sessionsInRange() {
   const f = state.filters;
   return state.convs
     .filter((c) => !(f.hideTests && c.isTest))
-    .filter((c) => !f.evalVersion || c.evalVersion === f.evalVersion)
+    .filter((c) => !f.evalVersion || c.promptVersion === f.evalVersion)
     .flatMap((c) => c.agentSessions || [])
     .filter((s) => (!f.from || s.dateIST >= f.from) && (!f.to || s.dateIST <= f.to));
 }
