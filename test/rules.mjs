@@ -2498,12 +2498,25 @@ if (exportCheck.status !== 0) process.exit(exportCheck.status ?? 1);
   assert.equal(onOrAfter(morning, 'v126'), false);
   assert.equal(onOrAfter(morning, 'v124'), true);
   assert.equal(onOrAfter(afternoon, 'v126'), true);
-  assert.equal(onOrAfter(afternoon, 'v134'), false);
+  assert.equal(onOrAfter(afternoon, 'v134'), false); // v134 counts from 17 Dec 2 PM IST
   const q = botQuality([morning, afternoon].map((c) => ({ ...c, engaged: true })));
   if (q && Array.isArray(q.versions)) assert.deepEqual(q.versions.map((v) => v.version).sort(), [OLD_TEXT_PROMPT, 'v133'].sort());
 
   const v133 = (options) => makeChat({ interactionDate: '2026-12-16T09:00:00.000Z', evalVersion: 'v133', ...options });
+  // v134 counts from 17 Dec 2 PM IST; a v134 evaluator before then scored a v133 bot
   const v134 = (options) => makeChat({ interactionDate: '2026-12-17T09:00:00.000Z', evalVersion: 'v134', ...options });
+  const earlyV134 = makeChat({ parts: ['User: hi', 'AI agent: Hello! How can I help you today?'], interactionDate: '2026-12-16T13:00:00.000Z', evalVersion: 'v134' });
+  assert.equal(earlyV134.promptVersion, 'v133');
+  assert.equal(onOrAfter(earlyV134, 'v134'), false);
+  assert.equal(onOrAfter(earlyV134, 'v133'), true);
+  const lateV134 = makeChat({ parts: ['User: hi', 'AI agent: Hello! How can I help you today?'], interactionDate: '2026-12-17T09:00:00.000Z', evalVersion: 'v134' });
+  assert.equal(lateV134.promptVersion, 'v134');
+  const noEvalLate = makeChat({ parts: ['User: hi', 'AI agent: Hello! How can I help you today?'], interactionDate: '2026-12-17T09:00:00.000Z' });
+  assert.equal(onOrAfter(noEvalLate, 'v134'), true);
+  const openLoopEarly = makeChat({ interactionDate: '2026-12-16T13:00:00.000Z', evalVersion: 'v134',
+    parts: ['User: connect me to an agent', toolBlock('User already has an open support conversation', 2000), "AI agent: Our support team already has your earlier request open, so I can't connect you again from this chat.",
+      'User: please connect', toolBlock('User already has an open support conversation', 2000), "AI agent: Our support team already has your earlier request open, so I can't connect you again from this chat."] });
+  assert.doesNotMatch(openLoopEarly.audit.flow_checks?.reasons.join(' ') || '', /Open-chat line sent/);
 
   // "yes resolved", "thank you", then the platform's CSAT question: expected, not a missing reply
   const ackCsat = v133({

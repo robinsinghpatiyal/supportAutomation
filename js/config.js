@@ -149,13 +149,21 @@ export const RULES_LIVE_FROM = {
   // v126 to v131 went only into the Voice tab; web chat got their rules with v133 in the Text tab
   v126: '2026-12-16T12:40',
   v133: '2026-12-16T12:40', // first prompt pasted into the Text tab, which web chat runs on
-  v134: 'TODO', // TODO: fill in the IST datetime when prompt v134 is published
+  v134: '2026-12-17T14:00', // safe time given by the team: v134 in the Text tab by then
 };
 
 // Until this IST time the web chat ran on an older prompt in BlueMachines' Text tab: prompts v126 to
 // v131 were pasted only into the Voice tab. Chats before it whose evaluator was v126 or later show the
 // bot prompt as "Old Text prompt" (the evaluator version stays in evalVersion).
 export const BOT_PROMPT_SYNCED = '2026-12-16T12:40';
+
+// Prompts in the Text tab (the one web chat runs on) and when each went live, IST, oldest first.
+// The evaluator can be published before the bot prompt: a chat scored by a newer evaluator than the
+// Text-tab prompt live at that time is counted as that live prompt.
+export const TEXT_PROMPT_LIVE = [
+  { version: 'v133', from: '2026-12-16T12:40' },
+  { version: 'v134', from: '2026-12-17T14:00' },
+];
 
 // BlueMachines platform events written into the bot transcript as User: or AI agent: lines.
 export const PLATFORM_LINES = {
