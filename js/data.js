@@ -497,6 +497,7 @@ function platformKindFromText(text) {
   if (PLATFORM_LINES.csatQuestion.test(text)) return { kind: 'csat_question' };
   if (PLATFORM_LINES.csatThanks.test(text)) return { kind: 'csat_thanks' };
   if (PLATFORM_LINES.csatNoReply.test(text)) return { kind: 'csat_no_reply' };
+  if (PLATFORM_LINES.csatNoOffer.test(text)) return { kind: 'csat_no_offer' };
   if (PLATFORM_LINES.closedAfterCsat.test(text)) return { kind: 'closed_after_csat' };
   if (PLATFORM_LINES.csatClick.test(text)) return { kind: 'csat_click' };
   if (/^Back to the bot \(handed back by /i.test(text)) return { kind: 'agent_handback' };
@@ -512,7 +513,7 @@ function setPlatform(message, kind) {
 
 function precededByCsatNoThanks(messages, index) {
   let j = index - 1;
-  while (j >= 0 && (messages[j].kind === 'csat_thanks' || messages[j].kind === 'csat_no_reply')) j--;
+  while (j >= 0 && (messages[j].kind === 'csat_thanks' || messages[j].kind === 'csat_no_reply' || messages[j].kind === 'csat_no_offer')) j--;
   return j >= 0 && messages[j].kind === 'csat_answer' && messages[j].answer === 'no';
 }
 

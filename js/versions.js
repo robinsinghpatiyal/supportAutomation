@@ -40,5 +40,6 @@ export function promptVersionOf(c) {
   // Newer evaluator than the Text-tab prompt live then: count the live prompt
   const live = TEXT_PROMPT_LIVE.filter((p) => p.from <= when).pop();
   if (live && evNumber > versionNumber(live.version)) return live.version;
+  if (live && live.evaluator && String(ev).toLowerCase() === live.evaluator) return live.version;
   return ev;
 }

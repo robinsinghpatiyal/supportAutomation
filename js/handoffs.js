@@ -295,6 +295,7 @@ function resolveTopic(c, req, evalReq) {
 
 export function reasonFor(c, req, prior = []) {
   if (req.source === 'csat_no') return 'csat_no';
+  if (Number.isInteger(req.messageIndex) && answersCsatNoOffer(c, req.messageIndex)) return 'csat_no';
   const known = evalRequestFor(c, req, prior)?.reason;
   if (known && REASON_KEYS.has(known)) return known;
 
@@ -467,10 +468,30 @@ function closedAfter(c, from, until) {
     });
 }
 
+// True when the employer message at `index` answers the platform's CSAT No offer
+// ("Sorry about that. Would you like me to connect you with our support team?").
+export function answersCsatNoOffer(c, index) {
+  const messages = c.messages || [];
+  for (let j = Math.min(Number(index), messages.length) - 1; j >= 0; j--) {
+    const m = messages[j];
+    if (m.kind === 'csat_no_offer') return true;
+    if (m.speaker === 'User' || m.speaker === 'Bot') return false;
+  }
+  return false;
+}
+
+function csatNoOfferedAfter(c, index) {
+  const messages = c.messages || [];
+  const until = nextEmployerIndex(messages, index);
+  return messages.slice(index + 1, until).some((m) => m.kind === 'csat_no_offer');
+}
+
 function csatNoRequests(c) {
   const out = [];
   for (const ev of c.platformEvents || []) {
     if (ev.kind !== 'csat_answer' || ev.answer !== 'no') continue;
+    // Send message flow: the platform only offers support; any handoff is the bot's own call.
+    if (csatNoOfferedAfter(c, ev.index)) continue;
     const follow = followupForAnswer(c, ev.index);
     if (follow) {
       // New flow: only Yes is a handoff. No, and no answer, decline the handoff.

@@ -156,6 +156,7 @@ export const RULES_LIVE_FROM = {
   v134: '2026-12-16T18:30', // v134 in the Text tab from this time (given by the team)
   v135: '2026-12-16T19:30', // ask before every handoff; pricing stays with Sales
   v136: '2026-12-16T23:07', // no support offer after 7 PM; privacy fix for "connect me on <number>"
+  v137: '2026-12-17T13:46', // prod V342: handoff call check; CSAT No gets the platform's support offer
 };
 
 // Until this IST time the web chat ran on an older prompt in BlueMachines' Text tab: prompts v126 to
@@ -171,6 +172,8 @@ export const TEXT_PROMPT_LIVE = [
   { version: 'v134', from: '2026-12-16T18:30' },
   { version: 'v135', from: '2026-12-16T19:30' },
   { version: 'v136', from: '2026-12-16T23:07' },
+  // v137 shipped without a new evaluator: chats scored by the v136 evaluator after this time ran v137
+  { version: 'v137', from: '2026-12-17T13:46', evaluator: 'v136' },
 ];
 
 // BlueMachines platform events written into the bot transcript as User: or AI agent: lines.
@@ -178,8 +181,10 @@ export const PLATFORM_LINES = {
   employerSide: /^(Inactivity timer:|CSAT question asked:|CSAT answered:|CSAT follow-up asked:|CSAT follow-up answered:|Chat idle timeout|Idle timeout\b|Session (ended|timed out))/i,
   // BlueMachines' own reply to a CSAT "No" is written as a bot line; the platform makes that handoff itself.
   // The follow-up question is also a platform line. "CSAT follow-up asked:" is the authority for any wording.
-  botSide: /^(Are you still there\?|Was your query resolved\?\s*$|Thanks for your feedback!\s*$|Sorry about that\. Let me connect you with our support team\.\s*$|Sorry to hear that\. Do you want to connect with human agent\?)/i,
+  botSide: /^(Are you still there\?|Was your query resolved\?\s*$|Thanks for your feedback!\s*$|Sorry about that\. Let me connect you with our support team\.\s*$|Sorry about that\. Would you like me to connect you with our support team\?\s*$|Sorry to hear that\. Do you want to connect with human agent\?)/i,
   csatNoReply: /^Sorry about that\. Let me connect you with our support team\.\s*$/i,
+  // From 17 Dec (prod V342) a CSAT No gets this platform message instead of a handoff; the bot handles the reply.
+  csatNoOffer: /^Sorry about that\. Would you like me to connect you with our support team\?\s*$/i,
   csatFollowupAsked: /^CSAT follow-up asked:/i,
   csatFollowupAnswered: /^CSAT follow-up answered:\s*(yes|no)/i,
   csatFollowupQuestion: /^Sorry to hear that\. Do you want to connect with human agent\?/i,

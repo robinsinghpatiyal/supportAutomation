@@ -325,7 +325,9 @@ function botCsatNoToHuman(c) {
     return c.csatFollowup === 'yes' && reqs.some((r) => r.trigger === 'csat_followup_yes' && r.happened === true);
   }
   if (reqs.some((r) => r.source === 'csat_no' && r.happened === true)) return true;
-  if (c.botCsatAskedBy !== 'bot' || !Number.isInteger(c.botCsatAnswerIndex)) return false;
+  // Send message flow (prod V342): the platform offers support after the No and the bot connects on a yes.
+  const offered = (c.messages || []).some((m) => m.kind === 'csat_no_offer');
+  if ((c.botCsatAskedBy !== 'bot' && !offered) || !Number.isInteger(c.botCsatAnswerIndex)) return false;
   const at = c.botCsatAnswerIndex;
   return reqs.some((r) => r.source === 'bot' && r.happened === true
     && Number.isInteger(r.messageIndex) && r.messageIndex >= at);

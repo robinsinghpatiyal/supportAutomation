@@ -2651,11 +2651,31 @@ if (exportCheck.status !== 0) process.exit(exportCheck.status ?? 1);
   const { promptVersionOf: pv } = await import('../js/versions.js');
   assert.equal(pv({ evalVersion: 'v136', dateIST: '2026-12-16', timeIST: '22:30' }), 'v135');
   assert.equal(pv({ evalVersion: 'v136', dateIST: '2026-12-16', timeIST: '23:10' }), 'v136');
+  assert.equal(pv({ evalVersion: 'v136', dateIST: '2026-12-17', timeIST: '13:40' }), 'v136');
+  assert.equal(pv({ evalVersion: 'v136', dateIST: '2026-12-17', timeIST: '14:00' }), 'v137');
   // The reason of a call made on a yes comes from the turn that got the offer
   const refundOffer = v135({ parts: ['User: I want a refund for my plan',
     'AI agent: I sincerely apologize for the inconvenience and frustration this has caused you.\n\nOur support team can look into your refund request. Would you like me to connect you with them?',
     'User: yes', toolBlock('', 2000), CONNECT] });
   assert.equal(refundOffer.handoffRequests[0].reason, 'refund_payment');
+  // V342: a CSAT No gets the platform's offer ("Send message"); only the bot's own call on a yes is a handoff
+  const reasonBlock = (reason) => `[Tool: agent_handoff]\n${JSON.stringify({ details: { 'Tool name': 'agent_handoff', 'Tool input': JSON.stringify({ reason }), Output: '' }, metrics: ['Latency: 2000ms'] })}`;
+  const csatOffer = v135({ parts: ['User: how do I see applicants', 'AI agent: Open the job and check All Candidates.', 'User: ok',
+    'AI agent: Was your query resolved?', 'User: CSAT question asked: Was your query resolved?', 'User: No', 'User: CSAT answered: NO (NEGATIVE)',
+    'AI agent: Sorry about that. Would you like me to connect you with our support team?',
+    'User: yes', reasonBlock('bot_could_not_answer'), CONNECT] });
+  assert.ok(csatOffer.messages.some((m) => m.kind === 'csat_no_offer'), 'CSAT No offer line parsed as a platform line');
+  assert.equal(csatOffer.handoffRequests.filter((r) => r.source === 'csat_no').length, 0, 'no platform handoff for the offer');
+  assert.equal(csatOffer.handoffRequests.filter((r) => r.source === 'bot').length, 1);
+  assert.equal(csatOffer.handoffRequests[0].reason, 'csat_no');
+  assert.doesNotMatch(csatOffer.audit.flow_checks?.reasons.join(' ') || '', /Handoff without asking/);
+  const { handoffReasonCodes } = await import('../js/exports.js');
+  assert.equal(handoffReasonCodes(csatOffer), 'bot_could_not_answer');
+  const csatOfferNo = v135({ parts: ['User: how do I see applicants', 'AI agent: Open the job and check All Candidates.', 'User: ok',
+    'AI agent: Was your query resolved?', 'User: CSAT question asked: Was your query resolved?', 'User: No', 'User: CSAT answered: NO (NEGATIVE)',
+    'AI agent: Sorry about that. Would you like me to connect you with our support team?',
+    'User: no', 'AI agent: Thank you for choosing Apna! Have a great day. Let me know if you need anything else.'] });
+  assert.equal(csatOfferNo.handoffRequests.length, 0, 'a no to the CSAT offer is not a handoff');
 }
 
 console.log('All synthetic handoff, flow-rule and agent CSAT tests passed.');

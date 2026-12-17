@@ -82,6 +82,7 @@ export const FULL_HEADERS = [
   'handoff_needed', 'handoff_requested', 'handoff_happened', 'handoff_reason', 'handoff_topic_source',
   'not_happened_reason', 'ooo_handling', 'missed_handoffs', 'unneeded_requests',
   'bot_csat_reason', 'bot_csat_source', 'agent_csat_source', 'agent_csat_triggered',
+  'handoff_reason_codes',
 ];
 
 const dash = (v) => (v === null || v === undefined || v === '' ? DASH : v);
@@ -291,6 +292,24 @@ function handoffReason(c) {
     return 'Needed, not requested';
   }
   return DASH;
+}
+
+// The reason code the bot passed to agent_handoff (refund, payment_issue, review_delay,
+// verification_issue, bot_could_not_answer, customer_request; codes added in prod V342).
+export function handoffReasonCodes(c) {
+  const codes = (c.toolCalls || []).filter((call) => call.tool === 'agent_handoff').map((call) => {
+    const raw = call.input;
+    let obj = raw;
+    if (typeof raw === 'string') {
+      try { obj = JSON.parse(raw); } catch { obj = null; }
+      if (!obj) {
+        const m = raw.match(/"reason"\s*:\s*"([a-z_]+)"/i);
+        return m ? m[1] : null;
+      }
+    }
+    return obj && typeof obj.reason === 'string' ? obj.reason : null;
+  }).filter(Boolean);
+  return codes.length ? codes.join('; ') : DASH;
 }
 
 function angerFlag(c) {
@@ -619,6 +638,7 @@ export function fullRows(convs, { escalations } = {}) {
       bot_csat_source: csatSourceLabel(c.botCsatSource),
       agent_csat_source: hasAgentSession(c) ? csatSourceLabel(c.agentCsatSource) : DASH,
       agent_csat_triggered: v.agent_csat_triggered,
+      handoff_reason_codes: handoffReasonCodes(c),
     };
     rows.push(FULL_HEADERS.map((h) => values[h]));
   }

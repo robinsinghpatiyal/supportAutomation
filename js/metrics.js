@@ -109,7 +109,7 @@ export const METRICS = Object.fromEntries([
   metric('bot_csat_no', 'CSAT No', 'Either question answered No, by a platform button or typed. A platform button wins over a typed reply. CSAT No passed to human Count is part of this number.', {
     section: G.botCsat, group: 'Bot CSAT', where: 'Reports, Overview',
   }),
-  metric('bot_csat_no_to_human', 'CSAT No passed to human Count', 'Part of CSAT No. In the new flow the employer said Yes to the follow-up and an agent joined. In the older flow the platform passed the chat to a human and an agent joined. A No to the bot\'s own question also counts when a handoff after that answer had an agent join.', {
+  metric('bot_csat_no_to_human', 'CSAT No passed to human Count', 'Part of CSAT No. In the new flow the employer said Yes to the follow-up and an agent joined. In the older flow the platform passed the chat to a human and an agent joined. From 17 Dec (V342) the platform asks "Would you like me to connect you with our support team?" and it counts when the bot then connected them and an agent joined. A No to the bot\'s own question also counts when a handoff after that answer had an agent join.', {
     section: G.botCsat, group: 'Bot CSAT', where: 'Reports, Overview',
     identity: 'CSAT No passed to human Count ≤ CSAT No',
   }),
