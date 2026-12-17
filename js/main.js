@@ -635,11 +635,17 @@ function renderOverviewBody() {
   const q = botQuality(convs);
   const t = report.total;
   const pt = prevReport ? prevReport.total : null;
-  const botTile = csatValueAndBase(t.bot_csat_yes, t.bot_csat_no, t.bot_csat_triggered);
-  const prevBotPct = pt && (pt.bot_csat_yes + pt.bot_csat_no) >= THRESHOLDS.minCsatAnswers
-    ? (100 * pt.bot_csat_yes) / (pt.bot_csat_yes + pt.bot_csat_no) : null;
-  const botPct = (t.bot_csat_yes + t.bot_csat_no) >= THRESHOLDS.minCsatAnswers
-    ? (100 * t.bot_csat_yes) / (t.bot_csat_yes + t.bot_csat_no) : null;
+  // Headline bot CSAT: the question asked after "ok" / "thanks" only (the timer and End Chat
+  // questions reach employers with no query or who are leaving); all triggers shown beside it.
+  const ackPctOf = (r) => (r && (r.bot_csat_yes_ack + r.bot_csat_no_ack) >= THRESHOLDS.minCsatAnswers
+    ? (100 * r.bot_csat_yes_ack) / (r.bot_csat_yes_ack + r.bot_csat_no_ack) : null);
+  const ackTile = csatValueAndBase(t.bot_csat_yes_ack, t.bot_csat_no_ack, t.bot_csat_after_ack);
+  const allAnswers = t.bot_csat_yes + t.bot_csat_no;
+  const allPctText = allAnswers >= THRESHOLDS.minCsatAnswers
+    ? `${Math.round((1000 * t.bot_csat_yes) / allAnswers) / 10}%` : `${t.bot_csat_yes} Yes · ${t.bot_csat_no} No`;
+  const botTile = { value: ackTile.value, base: `${ackTile.base} · all triggers ${allPctText}` };
+  const prevBotPct = ackPctOf(pt);
+  const botPct = ackPctOf(t);
   const humanValue = `${t.human_csat_yes} Yes · ${t.human_csat_no} No`;
   const funnelMax = Math.max(t.handshake_needed_or_requested, t.handshake_requested, t.handshake_done, 1);
   const notDone = [
@@ -657,7 +663,7 @@ function renderOverviewBody() {
     metricTile('typed_chats', t.typed_chats, `of ${t.total_chats} Total Chats`, countDelta(t.typed_chats, pt && pt.typed_chats), reportHref('total', 'typed_chats')),
     metricTile('handshake_done', t.handshake_done, `of ${t.typed_chats} Chats where employer responded`, countDelta(t.handshake_done, pt && pt.handshake_done), reportHref('total', 'handshake_done')),
     metricTile('handshake_failed_wh', t.handshake_failed_wh, `of ${t.handshake_needed_or_requested} needed or requested`, countDelta(t.handshake_failed_wh, pt && pt.handshake_failed_wh), reportHref('total', 'handshake_failed_wh')),
-    metricTile('bot_csat_yes_pct', botTile.value, botTile.base, pctDelta(botPct, prevBotPct), reportHref('total', 'bot_csat_yes')),
+    metricTile('bot_csat_ack_yes_pct', botTile.value, botTile.base, pctDelta(botPct, prevBotPct), reportHref('total', 'bot_csat_after_ack')),
     metricTile('overviewAgentCsat', humanValue, `${t.human_csat_triggered} Human connect CSAT triggered`, countDelta(t.human_csat_yes, pt && pt.human_csat_yes), reportHref('total', 'human_csat_triggered')),
     metricTile('needsCheck', s.alerts, 'chats', countDelta(s.alerts, prev ? summarize(prev).alerts : null), '#/list?view=alerts'),
   ];
@@ -730,7 +736,8 @@ function renderOverviewBody() {
             <tr><td>Handshake needed or requested %</td>${q.versions.map((v) => `<td class="num">${esc(fmtPct(v.neededPct))}</td>`).join('')}</tr>
             <tr><td>No. of Handshake done working hrs %</td>${q.versions.map((v) => `<td class="num">${esc(fmtPct(v.joinedPct))}</td>`).join('')}</tr>
             <tr><td>Unresolved by bot %</td>${q.versions.map((v) => `<td class="num">${esc(fmtPct(v.unresolvedPct))}</td>`).join('')}</tr>
-            <tr><td>Bot CSAT Yes %</td>${q.versions.map((v) => `<td class="num">${v.botCsatYesPct === null ? `${v.botCsatYes} of ${v.botCsatAnswers}` : esc(fmtPct(v.botCsatYesPct))}</td>`).join('')}</tr>
+            <tr><td>Bot CSAT Yes % (after ok / thanks)</td>${q.versions.map((v) => `<td class="num">${v.ackCsatYesPct === null ? `${v.ackCsatYes} of ${v.ackCsatAnswers}` : esc(fmtPct(v.ackCsatYesPct))}</td>`).join('')}</tr>
+            <tr><td>Bot CSAT Yes %, all triggers</td>${q.versions.map((v) => `<td class="num">${v.botCsatYesPct === null ? `${v.botCsatYes} of ${v.botCsatAnswers}` : esc(fmtPct(v.botCsatYesPct))}</td>`).join('')}</tr>
             <tr><td>Top failures</td>${q.versions.map((v) => `<td class="small">${v.topFailures.length ? v.topFailures.map((t) => esc(plainLabel(t.name, FAILURE_TAG_LABEL))).join(', ') : '–'}</td>`).join('')}</tr>
           </tbody>
         </table></div>

@@ -119,6 +119,10 @@ export const METRICS = Object.fromEntries([
   metric('unresolvedByBotPct', 'Unresolved by bot %', 'Chats the evaluator marked Not resolved ÷ chats.', {
     section: G.overview, where: 'the topic table and prompt versions', unit: 'percent',
   }),
+  metric('bot_csat_ack_yes_pct', 'Bot CSAT Yes % (after ok / thanks)', 'The headline bot CSAT: only the question the platform asks after the employer says "ok", "thanks" or that they need nothing else. CSAT Yes after acknowledgement divided by Yes + No after acknowledgement. The inactivity-timer question mostly reaches employers who never asked anything, and the End Chat question mostly reaches employers who are leaving, so both are left out here. Below 20 answers the tile shows the counts.', {
+    section: G.overview, where: 'Overview, prompt versions',
+    identity: 'Bot CSAT Yes % (after ok / thanks) = CSAT Yes after acknowledgement ÷ (CSAT Yes + CSAT No after acknowledgement)',
+  }),
   metric('bot_csat_yes_pct', 'Bot CSAT Yes %', 'CSAT Yes divided by CSAT Yes + CSAT No. Below 20 answers the tile shows the counts.', {
     section: G.overview, where: 'Overview, topic table, prompt versions', unit: 'percent',
     identity: 'Bot CSAT Yes % = CSAT Yes ÷ (CSAT Yes + CSAT No)',
@@ -579,6 +583,8 @@ export function botQuality(convs) {
     const ev = list.filter((c) => c.hasEval);
     const answers = list.filter((c) => c.botCsatState === 'yes' || c.botCsatState === 'no');
     const yes = answers.filter((c) => c.botCsatState === 'yes').length;
+    const ackAnswers = answers.filter((c) => c.botCsatTrigger === 'after_ack' && !c.botCsatNoMessage);
+    const ackYes = ackAnswers.filter((c) => c.botCsatState === 'yes').length;
     const tagCounts = new Map();
     for (const c of ev) for (const t of new Set(c.failureTags || [])) tagCounts.set(t, (tagCounts.get(t) || 0) + 1);
     const topFailures = [...tagCounts.entries()].sort((a, b) => b[1] - a[1]).slice(0, 3).map(([name, n]) => ({ name, n }));
@@ -592,6 +598,9 @@ export function botQuality(convs) {
       botCsatYes: yes,
       botCsatAnswers: answers.length,
       botCsatYesPct: answers.length >= THRESHOLDS.minCsatAnswers ? pct(yes, answers.length) : null,
+      ackCsatYes: ackYes,
+      ackCsatAnswers: ackAnswers.length,
+      ackCsatYesPct: ackAnswers.length >= THRESHOLDS.minCsatAnswers ? pct(ackYes, ackAnswers.length) : null,
       topFailures,
     };
   });
