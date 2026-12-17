@@ -378,6 +378,7 @@ const OOO_WORST = [
 const MISSED_ALERTS = [
   'Request for a human was not handed off',
   'Not passed to support',
+  'Yes to the CSAT offer not handed off',
   'Delayed review not handed off',
   'File with a job under review not handed off',
 ];

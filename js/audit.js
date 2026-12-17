@@ -387,6 +387,32 @@ const RULES = {
       nos.forEach((ev) => {
         const follow = followupForAnswer(c, ev.index);
         const prefix = 'Employer answered No to the platform\'s "Was your query resolved?".';
+        // V342: the platform offers support ("Would you like me to connect you...") and the bot handles the reply
+        const msgs = c.messages || [];
+        let offerAt = -1;
+        for (let k = ev.index + 1; k < msgs.length; k++) {
+          if (msgs[k].kind === 'csat_no_offer') { offerAt = k; break; }
+          if (msgs[k].speaker === 'User' && !msgs[k].kind) break;
+        }
+        if (offerAt >= 0) {
+          const replyAt = msgs.findIndex((m, k) => k > offerAt && m.speaker === 'User' && !m.kind);
+          const reply = replyAt >= 0 ? String(msgs[replyAt].text || '') : '';
+          const called = replyAt >= 0 && (c.toolCalls || []).some((call) => call.tool === 'agent_handoff' && call.messageIndex === replyAt);
+          if (replyAt < 0) {
+            reasons.push(`${prefix} The platform offered support; the employer did not reply.`);
+          } else if (called) {
+            reasons.push(`${prefix} The platform offered support; the employer replied and the bot passed it to support.`);
+          } else if (/^\s*(no|nahi|nope|no thanks|not now)\b/i.test(reply)) {
+            reasons.push(`${prefix} The platform offered support; the employer declined.`);
+          } else if (/^\s*(yes|yeah|haan|han|ha|ji|ok|okay|sure|please|connect)\b/i.test(reply) && c.inSupportHours) {
+            alert ||= 'Yes to the CSAT offer not handed off';
+            reasons.push(`${prefix} The employer said "${snip(reply, 40)}" to the platform's support offer, but the bot did not call agent_handoff.`);
+          } else {
+            reasons.push(`${prefix} The platform offered support; the employer wrote "${snip(reply, 40)}" and the bot answered it.`);
+          }
+          if (c.botCsatNoMessage) reasons.push('The No came from a chat where the employer never typed.');
+          return;
+        }
         if (follow && follow.answer !== 'yes') {
           reasons.push(follow.answer === 'no'
             ? `${prefix} The employer declined a human agent.`

@@ -2676,6 +2676,17 @@ if (exportCheck.status !== 0) process.exit(exportCheck.status ?? 1);
     'AI agent: Sorry about that. Would you like me to connect you with our support team?',
     'User: no', 'AI agent: Thank you for choosing Apna! Have a great day. Let me know if you need anything else.'] });
   assert.equal(csatOfferNo.handoffRequests.length, 0, 'a no to the CSAT offer is not a handoff');
+  assert.doesNotMatch((csatOfferNo.alerts || []).join(' '), /Not passed to support/);
+  assert.match(csatOfferNo.audit.unresolved.reasons.join(' '), /offered support; the employer declined/);
+  const csatOfferQuestion = v135({ parts: ['AI agent: Was your query resolved?', 'User: CSAT question asked: Was your query resolved?', 'User: No', 'User: CSAT answered: NO (NEGATIVE)',
+    'AI agent: Sorry about that. Would you like me to connect you with our support team?',
+    'User: database is not unlocking', 'AI agent: To unlock candidates, buy Database Credits under View Plans.'] });
+  assert.doesNotMatch((csatOfferQuestion.alerts || []).join(' '), /Not passed to support/);
+  const csatOfferYesIgnored = v135({ parts: ['User: how do I see applicants', 'AI agent: Open the job and check All Candidates.',
+    'AI agent: Was your query resolved?', 'User: CSAT question asked: Was your query resolved?', 'User: No', 'User: CSAT answered: NO (NEGATIVE)',
+    'AI agent: Sorry about that. Would you like me to connect you with our support team?',
+    'User: yes', 'AI agent: Open the job and check All Candidates.'] });
+  assert.match((csatOfferYesIgnored.alerts || []).join(' '), /Yes to the CSAT offer not handed off/);
 }
 
 console.log('All synthetic handoff, flow-rule and agent CSAT tests passed.');
