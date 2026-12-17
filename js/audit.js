@@ -21,6 +21,7 @@ function termRegex(terms) {
 }
 const FRUSTRATION_RE = termRegex(FRUSTRATION_TERMS);
 const AGENT_RE = termRegex(AGENT_REQUEST_TERMS);
+const THIRD_PARTY_AGENT = /\b(?:by|from)\s+(?:the\s+|your\s+|an?\s+|apna\s+)?agents?\b|\bagents?\s+(?:said|told|mentioned|called|promised|is calling|was calling|ne)\b|\bagents?\s+to\s+(?:speak|reply|talk|chat|answer)\s+in\b/i;
 
 function matches(re, text) {
   re.lastIndex = 0;
@@ -355,6 +356,8 @@ const RULES = {
       if (m.speaker !== 'User') return;
       const words = matches(AGENT_RE, String(m.text || '').replace(TEAM_SALUTATION, ''));
       if (!words.length) return;
+      // "Salary mentioned by agent", "I want agent to speak in English": not a request for a person
+      if (words.every((w) => /^agents?$/i.test(w)) && THIRD_PARTY_AGENT.test(String(m.text || ''))) return;
       const next = handoffIn(c, i, true);
       const later = next.real ? null : handoffIn(c, i, false);
       // A call about plans, prices or offers goes to Sales as a lead, not to support
@@ -643,12 +646,24 @@ const RULES = {
         reasons.push(`Out-of-hours rule broken (evaluator): "${snip(turn.botOutput || '')}"`);
         alert ||= 'Out-of-hours rule broken';
       }
-    } else if (c.timeIST && !c.inSupportHours) {
-      c.messages.forEach((m) => {
-        if (m.speaker !== 'Bot' || !BOT_LINES.supportOffer.test(m.text)) return;
-        reasons.push(`Support offer outside support hours (chat started out of hours): "${snip(m.text)}"`);
-        alert ||= 'Support offer outside support hours';
-      });
+    }
+    // The tool's own check: for chats with no evaluation, and from v135 (when offers became the
+    // default) for every chat, since the evaluator can miss one. The chat-start clock is used;
+    // a chat that started in the last half hour before 9 AM counts only if support answered "closed".
+    if (c.timeIST && !c.inSupportHours && (!c.hasEval || onOrAfter(c, 'v135'))) {
+      const closedResult = (c.toolCalls || []).some((call) => call.tool === 'agent_handoff' && /closed/i.test(String(call.output || '')));
+      const nearOpening = c.timeIST >= '08:30' && c.timeIST < '09:00';
+      if (!nearOpening || closedResult) {
+        const seen = new Set(reasons);
+        c.messages.forEach((m) => {
+          if (m.speaker !== 'Bot' || !(BOT_LINES.supportOffer.test(m.text) || BOT_LINES.agentAsk.test(m.text))) return;
+          const reason = `Support offer outside support hours (chat started ${c.timeIST}): "${snip(m.text)}"`;
+          if (seen.has(reason)) return;
+          seen.add(reason);
+          reasons.push(reason);
+          alert ||= 'Support offer outside support hours';
+        });
+      }
     }
 
     // An account whose documents are submitted (state "submitted", nothing pending) is under review:
@@ -676,6 +691,26 @@ const RULES = {
       reasons.push(`File shared while a job is under review got the file line, not a handoff: "${snip(reply.text)}"`);
       alert ||= 'File with a job under review not handed off';
     });
+
+    // Platform CSAT: asked again straight after a Yes (the End Chat button asks even after an answer),
+    // or the bot's CSAT question straight after a handback (the support team has just asked for feedback).
+    {
+      const kinds = c.messages.map((m) => m.kind || '');
+      const thanksAt = kinds.indexOf('csat_thanks');
+      if (thanksAt >= 0 && kinds.slice(thanksAt + 1).includes('csat_question')
+        && !c.messages.slice(thanksAt + 1, kinds.indexOf('csat_question', thanksAt + 1)).some((m) => m.speaker === 'User' && !m.kind)) {
+        reasons.push('CSAT question repeated right after the employer answered it (platform End Chat question).');
+        alert ||= 'CSAT question repeated';
+      }
+      const backAt = kinds.indexOf('agent_handback');
+      if (backAt >= 0) {
+        const nextQ = kinds.indexOf('csat_question', backAt + 1);
+        if (nextQ > 0 && !c.messages.slice(backAt + 1, nextQ).some((m) => m.speaker === 'User' && !m.kind)) {
+          reasons.push('Bot CSAT question straight after the handback, before the employer wrote anything (the support team already asked for feedback).');
+          alert ||= 'CSAT right after handback';
+        }
+      }
+    }
 
     // v135: in support hours every handoff waits for the employer's yes to a support offer. A call is fine
     // without a new offer when they answered an offer (the bot's or the platform's), asked for a person

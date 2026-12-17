@@ -398,7 +398,7 @@ const offerAfterHours = makeChat({
   parts: ['User: can i login using my mail id', `${S88} Would you like to connect with our support team?`],
 });
 assert.equal(offerAfterHours.inSupportHours, false);
-assert.match(offerAfterHours.audit.flow_checks.reasons.join(' '), /Support offer outside support hours \(chat started out of hours\)/);
+assert.match(offerAfterHours.audit.flow_checks.reasons.join(' '), /Support offer outside support hours \(chat started 19:50\)/);
 assert.equal(offerAfterHours.audit.flow_checks.alert, 'Support offer outside support hours');
 const offerInHours = makeChat({
   parts: ['User: can i login using my mail id', `${S88} Would you like to connect with our support team?`],
@@ -2620,6 +2620,33 @@ if (exportCheck.status !== 0) process.exit(exportCheck.status ?? 1);
   const freshAnswer = v135({ parts: ['User: why is my job not live', queryBlock('GET_JOB_STATUS', 'why is my job not live', fresh135('17 Dec 2026, 11:25 AM IST')),
     'AI agent: Your job is under review. It usually takes around 30 minutes.'] });
   assert.doesNotMatch(freshAnswer.audit.flow_checks?.reasons.join(' ') || '', /Handoff for a review only/);
+  // Platform CSAT asked again right after a Yes (End Chat question)
+  const csatTwice = v135({ parts: ['User: how do I post a job', 'AI agent: Click Post a Job under Jobs.',
+    'AI agent: Was your query resolved?', 'User: CSAT question asked: Was your query resolved?', 'User: Yes', 'User: CSAT answered: YES (POSITIVE)', 'AI agent: Thanks for your feedback!',
+    'AI agent: Was your query resolved?', 'User: CSAT question asked: Was your query resolved?'] });
+  assert.match(csatTwice.audit.flow_checks.reasons.join(' '), /CSAT question repeated right after the employer answered it/);
+  // Bot CSAT straight after a handback
+  const csatAfterBack = v135({ parts: ['User: my job is still not live', OFFER, 'User: yes', toolBlock('', 2000), CONNECT,
+    'Platform: Back to the bot (handed back by Live Support Specialist; 10 turn(s) of support context given to the assistant)',
+    'AI agent: Hope the support team has resolved your queries. I can continue to help you from here',
+    'AI agent: Was your query resolved?', 'User: CSAT question asked: Was your query resolved?'] });
+  assert.ok(csatAfterBack.messages.some((m) => m.kind === 'agent_handback'), 'handback line parsed');
+  assert.match(csatAfterBack.audit.flow_checks.reasons.join(' '), /Bot CSAT question straight after the handback/);
+  // Out of hours (9:30 PM IST), an evaluated v135 chat: a support offer is flagged by the tool itself
+  const lateOffer = makeChat({ interactionDate: '2026-12-17T16:00:00.000Z', evalVersion: 'v136', parts: ['User: unable to edit my job', OFFER] });
+  assert.match(lateOffer.audit.flow_checks.reasons.join(' '), /Support offer outside support hours \(chat started 21:30\)/);
+  const lateAsk = makeChat({ interactionDate: '2026-12-17T16:00:00.000Z', evalVersion: 'v136', parts: ['User: talk to agent', ASK] });
+  assert.match(lateAsk.audit.flow_checks.reasons.join(' '), /Support offer outside support hours/);
+  // 8:45 AM start: only flagged when support answered "closed"
+  const earlyOffer = makeChat({ interactionDate: '2026-12-17T03:15:00.000Z', evalVersion: 'v136', parts: ['User: unable to edit my job', OFFER] });
+  assert.doesNotMatch(earlyOffer.audit.flow_checks?.reasons.join(' ') || '', /Support offer outside support hours/);
+  // "agent" meaning someone else or the bot is not a request for a person
+  const thirdParty = v135({ parts: ['User: Salary mentioned by agent is 15k but I have mentioned much higher', 'AI agent: You can change the salary from Edit Job.'] });
+  assert.equal(thirdParty.audit.agent_request?.alert ?? null, null);
+  const botLanguage = v135({ parts: ['User: I want agent to speak in English not Hindi', 'AI agent: Sure! I will continue in English. How can I help you today?'] });
+  assert.equal(botLanguage.audit.agent_request?.alert ?? null, null);
+  const realAsk = v135({ parts: ['User: connect me to an agent please', 'AI agent: You can change the salary from Edit Job.'] });
+  assert.notEqual(realAsk.audit.agent_request?.alert ?? null, null);
   // v136 counts from 16 Dec 11:07 PM IST; a v136 evaluator before then scored a v135 bot
   const { promptVersionOf: pv } = await import('../js/versions.js');
   assert.equal(pv({ evalVersion: 'v136', dateIST: '2026-12-16', timeIST: '22:30' }), 'v135');
