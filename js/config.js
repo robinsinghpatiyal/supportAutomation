@@ -93,6 +93,8 @@ export const BOT_LINES = {
   handback: /hope the support team has resolved your queries/i,
   // Lines the bot is allowed to repeat (never a loop)
   holdLong: /taking longer than usual to join|judne mein usual se zyada samay/i,
+  // [L-REVIEW-DELAYED]: from v135 it ends with a support offer instead of a connect line
+  reviewDelayed: /review is taking longer than usual|review mein usual se zyada samay/i,
   handoffFailed: /couldn't connect you to our support team right now|connect nahi kiya ja saka/i,
   // L-PRIVACY: only for another person's number or account, asked about by name or number
   privacy: /for security and privacy reasons, i can only provide account details for your own registered number|privacy[^.]{0,60}(?:apne|aapke) registered number/i,

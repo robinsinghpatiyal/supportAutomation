@@ -2612,6 +2612,14 @@ if (exportCheck.status !== 0) process.exit(exportCheck.status ?? 1);
   const v134Call = makeChat({ interactionDate: '2026-12-16T13:30:00.000Z', evalVersion: 'v134', parts: ['User: my job is still not live', toolBlock('', 2000), CONNECT] });
   assert.doesNotMatch(v134Call.audit.flow_checks?.reasons.join(' ') || '', /Handoff without asking/);
 
+  // From v135 the review-delayed offer for a fresh review counts as handing it off (lookup at 11:30 AM IST, 17 Dec)
+  const fresh135 = (since) => JSON.stringify({ intent: 'GET_JOB_STATUS', context: { job: { status: 'under_review', under_review_since: since, verification: { verification_status: 'APPROVED', pending_steps: [] } } }, timestamp: '2026-12-17T06:00:00.000Z' });
+  const freshOffer = v135({ parts: ['User: why is my job not live', queryBlock('GET_JOB_STATUS', 'why is my job not live', fresh135('17 Dec 2026, 11:25 AM IST')),
+    'AI agent: Sorry for the delay. Your documents are uploaded, but the review is taking longer than usual. Our support team can check it for you. Would you like me to connect you with them?'] });
+  assert.match(freshOffer.audit.flow_checks.reasons.join(' '), /Handoff for a review only 5 minutes old/);
+  const freshAnswer = v135({ parts: ['User: why is my job not live', queryBlock('GET_JOB_STATUS', 'why is my job not live', fresh135('17 Dec 2026, 11:25 AM IST')),
+    'AI agent: Your job is under review. It usually takes around 30 minutes.'] });
+  assert.doesNotMatch(freshAnswer.audit.flow_checks?.reasons.join(' ') || '', /Handoff for a review only/);
   // v136 counts from 16 Dec 11:07 PM IST; a v136 evaluator before then scored a v135 bot
   const { promptVersionOf: pv } = await import('../js/versions.js');
   assert.equal(pv({ evalVersion: 'v136', dateIST: '2026-12-16', timeIST: '22:30' }), 'v135');
