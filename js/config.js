@@ -157,6 +157,7 @@ export const RULES_LIVE_FROM = {
   v135: '2026-12-16T19:30', // ask before every handoff; pricing stays with Sales
   v136: '2026-12-16T23:07', // no support offer after 7 PM; privacy fix for "connect me on <number>"
   v137: '2026-12-17T13:46', // prod V342: handoff call check; CSAT No gets the platform's support offer
+  v138: '2026-12-19T20:25', // prod V346: offer before every daytime handoff; still-not-solved and Sales promise checks
 };
 
 // Until this IST time the web chat ran on an older prompt in BlueMachines' Text tab: prompts v126 to
@@ -174,6 +175,7 @@ export const TEXT_PROMPT_LIVE = [
   { version: 'v136', from: '2026-12-16T23:07' },
   // v137 shipped without a new evaluator: chats scored by the v136 evaluator after this time ran v137
   { version: 'v137', from: '2026-12-17T13:46', evaluator: 'v136' },
+  { version: 'v138', from: '2026-12-19T20:25', evaluator: 'v136' },
 ];
 
 // BlueMachines platform events written into the bot transcript as User: or AI agent: lines.
